@@ -1,82 +1,54 @@
 # SCORD
 
-P2P-öncelikli bir topluluk ve sohbet uygulaması. Metin, sesli sohbet, ekran paylaşımı, roller/izinler, müzik botu, arkadaşlar ve DM içeriyor. Medya ve mesajlar mümkün olduğunda **peer-to-peer** (WebRTC) akar; merkezi servis kimlik, alan metadata'sı, sinyalleşme, mesaj geçmişi ve bağlantı kurulamadığında WebSocket fallback'i sağlar.
+Discord benzeri sunucu ve kanal arayüzünü WebRTC bağlantılarıyla birleştiren deneysel sohbet uygulaması. Python/FastAPI sinyalleşme servisi ve derleme gerektirmeyen HTML/CSS/JavaScript istemcisinden oluşur.
 
-Canlısı burada: `https://scord.onrender.com` gibi bir Render adresinde host'lanıyor (kendi deploy'unu yaparsan URL değişir).
+## Çalıştırma
 
-## Nasıl çalışıyor
+Python 3.10 veya üstü gerekir. Proje kökünde:
 
-Üç katman var:
-
-1. **Kalıcı SCORD veritabanı** (SQLite cache + opsiyonel Supabase mirror) — hesaplar, oturumlar,
-   arkadaşlıklar, sunucular, üyelikler, roller, kanallar ve mesaj geçmişi aynı
-   transactional veritabanında tutulur. Supabase ayarlandığında her yazma atomik
-   bir uzak snapshot'a aktarılır ve boş Render instance'ı açılışta buradan geri
-   yüklenir. Gerçek üyelik: e-posta ile kayıt ol / giriş yap. Görünen adlar aynı
-   olabilir; hesaplar `kullanici#1234` etiketiyle ayrılır. Şifreler pbkdf2 ile hash'lenip saklanıyor, girişte oturum token'ı
-   veriliyor. Avatar, biyografi ve banner hesaba bağlı — başka tarayıcıdan
-   girsen de profilin seninle gelir. (Peer ID hâlâ eski deterministik formülle
-   üretiliyor ki mevcut sunucu sahiplikleri kırılmasın.)
-
-2. **Sinyal / kayıt sunucusu** (`static/server.py`, FastAPI) — Render'da 7/24 açık duran tek sunucu. İşi şu:
-   - Hangi sunucuların (server/guild) var olduğunu tutar (`/api/rooms`), oluşturma/silme/davet kodu gibi işlemleri yönetir.
-   - WebRTC bağlantısını kurmak için gereken signaling'i (offer/answer/ICE candidate mesajlarını iki peer arasında forward etmek) yapar. Metin mesajları deduplikasyon için kimlikli olarak hem açık DataChannel'lara hem WebSocket hattına gönderilir; WebSocket yoksa açık DataChannel tek başına çalışabilir.
-   - Kanal listesi, roller, üyelikler ve mesaj geçmişi gibi *sunucu metadata'sını*
-     SQLite'a yazar. Eski kurulumdaki `rooms.json` varsa ilk açılışta otomatik
-     içeri aktarılır. Silinen sunucuların tombstone kayıtları da aynı veritabanında
-     tutulur; istemci kopyaları silinmiş bir sunucuyu geri diriltemez.
-
-3. **P2P mesh** (`static/p2p.js`) — chat tesliminin P2P kolu, ses, ekran paylaşımı ve kamera burada. Odaya giren her peer, odadaki diğer herkesle ayrı ayrı `RTCPeerConnection` açar (full mesh). Ses/görüntü track'leri mümkün olduğunda doğrudan akar; metin ise DataChannel + WebSocket çift teslim ve merkezi geçmiş kullanır.
-
-Yani kısaca: kimlik ve alan durumu için backend otoritesi, gerçek zamanlı medya için doğrudan WebRTC mesh, metin içinse P2P + merkezi geçmiş/fallback birlikte kullanılır. Bu sürüm uçtan uca şifreli mesajlaşma iddiasında bulunmaz.
-
-## Kurulum
-
-```bash
-pip install -r requirements.txt
-python -m uvicorn app:app --reload --port 8000
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 
-Windows'ta `run.bat` aynısını yapıyor. `http://localhost:8000` açılınca giriş ekranı geliyor — hesabın yoksa "Kayıt Ol" sekmesinden bir tane oluştur.
+Tarayıcıda `http://127.0.0.1:8000` adresini açın. Sistem Python'una bağımlılıklar kuruluysa `run.bat` da kullanılabilir. Giriş noktası kökteki **`server:app`**; `static/server.py` eski kopyadır. Sayfayı dosya olarak açmayın.
 
-### Render'a deploy
+## Özellikler ve dosyalar
 
-`Procfile` ve `requirements.txt` hazır. Render ayarları:
+- `index.html`, `app.js`: kimlik, sunucular, metin/ses kanalları, mesajlaşma ve ayarlar.
+- `static/p2p.js`: WebRTC bağlantıları, sinyalleşme, ses ve medya taşıması.
+- `static/social.js`: onay gerektiren arkadaş istekleri; kabul, reddetme, iptal, arkadaşlıktan çıkarma, engelleme ve bekleyen işlemleri yeniden gönderme. Arkadaşlık verisi kimliğe göre tarayıcıda tutulur.
+- `static/community.js`, `server.py`: sunucuda ortak anketler, oy değiştirme, anket kapatma, etkinlikler ve katılım. Oluşturma/yönetim işlemleri sahip, yönetici ve moderatör rolleriyle sınırlıdır.
+- `static/design.css`, `static/design.js`: Varsayılan klasik tema ve isteğe bağlı Gece, Okyanus, Orman ve Gün Batımı temaları; görünüm yoğunluğu ve uyarlanabilir arayüz.
+- `static/settings.js`: aranabilir profil, görünüm, ses/video, bildirim ve gizlilik ayarları.
+- `static/chat-workspace.js`: mesaj araması/filtreleri, güvenli biçimlendirme ve üye araması. Kanal taslakları ayrı saklanır.
+- `static/reliable-dm.js`: kimliğe özel kalıcı özel mesaj kuyruğu; alıcı cihazı alındı onayı, bekleme durumu, tekrar deneme/durdurma ve özel mesaj taslakları. Kuyruk doğrudan bağlantı kurulduğunda gönderilir; çevrimdışı sunucu teslimatı değildir.
+- `static/ui-icons.js`, `static/ui-polish.css`, `static/workspace-polish.css`: 30 SVG ikon, temalı sürgüler/kaydırma çubukları ve azaltılmış hareket desteği.
+- `static/profile-panel.js`: kullanıcı profilleri, ortak sunucular, özel notlar ve arkadaş işlemleri.
+- `static/server-menus.js`: sunucu oluşturma/katılma, davet ve yönetim menüleri.
+- `server.py`: oda keşfi, davetler, kanal/rol ayarları, WebSocket olayları ve JSON kalıcılığı.
 
-- Build Command: `pip install -r requirements.txt`
-- Start Command: `uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers` (`--proxy-headers` şart: yoksa login rate-limit tüm kullanıcıları tek IP kovasına koyar)
-- Persistent Disk mount path: `/var/data`
-- Environment: `SCORD_DATA_DIR=/var/data`
-- Environment: `SCORD_BOOTSTRAP_ADMIN_USERNAME=sherlock`
-- Secret: `SCORD_BOOTSTRAP_ADMIN_PASSWORD=<yalnız Render'a yazacağın parola>`
-- Environment: `SCORD_BOOTSTRAP_ADMIN_EMAIL=<kendi e-posta adresin>`
+Odalar ve topluluk verileri varsayılan olarak `rooms.json` içine yazılır. Farklı dosya için `SCORD_DATABASE_FILE` ortam değişkenini ayarlayın. Örnek sunucular yalnızca `SCORD_SEED_DEMO_ROOMS=true` olduğunda oluşturulur; bu ayar mevcut kayıtlı odaları silmez.
 
-`SCORD_DATA_DIR` yerelde zorunlu değildir; verilmezse veritabanı proje kökünde
-oluşur. Render'da yeniden deploy sonrası hesap/sunucu verisinin kalması için
-persistent disk ve yukarıdaki environment değeri gereklidir. Ayrıca
-`SCORD_TURN_URLS` / `SCORD_TURN_USERNAME` / `SCORD_TURN_CREDENTIAL` değerlerini
-set edersen kendi TURN sunucunu devreye sokabilirsin.
+## Bağlantı ve güvenlik sınırları
 
-### Supabase kalıcı yedek
+SCORD tamamen sunucusuz değildir. WebRTC bağlantılarının kurulması için sinyalleşme servisi gerekir. Mesaj geçmişi ve bazı uygulama durumları sunucuda tutulur; doğrudan bağlantı kurulamadığında bazı mesajlar WebSocket üzerinden aktarılabilir. Bu nedenle tüm trafiğin yalnızca P2P veya uçtan uca şifreli olduğu varsayılmamalıdır.
 
-Supabase projesinde `create_scord_persistence_v2` ve
-`add_scord_atomic_snapshot` migration'ları uygulanmıştır. Render'da şu iki
-değeri eklediğinde uzak kalıcılık otomatik açılır:
+Arkadaş istekleri bağlantı mevcut olduğunda iletilir; çevrimdışı işlemler yerel kuyrukta bekler. Kuyruğun yeniden gönderilmesi için gönderenin uygulamayı yeniden açması ve alıcıya bağlantı kurabilmesi gerekir. Merkezi, sürekli çalışan bir çevrimdışı teslimat hizmeti yoktur.
 
-- `SCORD_SUPABASE_URL=https://wmvahbyjyahpqkffisbt.supabase.co`
-- `SCORD_SUPABASE_SERVICE_ROLE_KEY=<Supabase service_role secret>`
+Kimlikler tarayıcıda saklanan istemci kimlikleridir; doğrulanmış hesap, parola, güvenilir kimlik doğrulama veya cihazlar arası hesap kurtarma sistemi yoktur. Rol kontrolleri bu kimliklere dayanır ve kötü niyetli kimlik taklidine karşı hesap güvenliği sağlamaz. Mevcut HTTP uçlarının tamamı güçlü yetkilendirmeyle korunmaz. Hassas veriler veya güvenilmeyen kullanıcılara açık üretim hizmeti için önce kimlik doğrulama, tüm uçlarda yetkilendirme, hız sınırı ve güvenlik incelemesi gerekir.
 
-`service_role` anahtarını frontend'e, GitHub'a veya normal environment çıktısına
-yazma; Render'da **Secret** olarak ekle. Anahtar yoksa uygulama güvenli biçimde
-yalnız SQLite ile çalışmaya devam eder. Supabase tablolarında RLS açık ve public
-policy yoktur; hesap hash/salt verisine yalnız backend servis anahtarı erişir.
+Mikrofon, kamera ve ekran paylaşımı tarayıcı izinlerine bağlıdır; localhost dışında HTTPS kullanın. NAT/güvenlik duvarı nedeniyle doğrudan WebRTC bağlantısı her ağda çalışmayabilir; TURN altyapısı ayrıca ele alınmalıdır. JSON depolama tek servis örneğine yöneliktir; çok işlemli veya yüksek trafikli kullanım için veritabanı gerekir.
 
-## Bilinen sınırlar
+## Testler
 
-- Full-mesh P2P olduğu için sesli kanaldaki kişi sayısı arttıkça her istemcinin CPU/bant genişliği yükü doğrusal artıyor. Büyük sunucular için SFU'ya geçmek gerekir ama bu proje o ölçek için tasarlanmadı.
-- TURN sunucusu ayarlamazsan bazı ağlarda (simetrik NAT, kurumsal firewall) bağlantı kurulamayabilir.
-- `app.js` tek dosya, epeyce büyüdü. Yeni özellik eklerken önce mevcut fonksiyonu ara, üstüne yeni bir patch yığma — kod tabanı zaten bunun izlerini taşıyor.
+```powershell
+.\.venv\Scripts\python -m pip install httpx
+.\.venv\Scripts\python -m unittest discover -s tests -p "test_*.py" -v
+node --test --test-isolation=none tests/*.test.cjs
+```
 
-## Katkı
+Python testleri anket/etkinlik kurallarını, kalıcılığı, doğru giriş sayfası ve varlıkların sunulmasını, iki WebSocket istemcisi arasında oy eşitlemesini ve yetkisiz yönetim işlemlerinin reddini kapsar. Entegrasyon testleri gerçek oda dosyasına yazmaz. Node testleri arkadaşlık protokolünü ve çevrimdışı kuyruğu sınar. Bunlar gerçek iki cihaz arasında ses, kamera veya farklı NAT ağlarındaki bağlantı testlerinin yerine geçmez.
 
-Repo hâlâ aktif geliştiriliyor, issue/PR açabilirsin.
+Yeni mesaj arşivi kimlik başına bu tarayıcıda en fazla 4000 kayıt tutar; kapasite veya depolama hatasında metin silinmez. Teslim edildi göstergesi alıcı cihazında kayıt anlamına gelir, okundu anlamına gelmez. Ayar yedeği yalnızca görünüm/ses/bildirim tercihlerini taşır; hesap, parola ve mesaj içermez.

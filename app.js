@@ -7,34 +7,8 @@
 "use strict";
 
 /* ── Constants ────────────────────────────────────────────── */
-/* Backend base URL: same-origin by default. For split hosting (static
-   frontend on Netlify/Vercel + Python backend on Render), pass
-   ?api=https://scord.onrender.com once — it is remembered in localStorage.
-   ?api=local (or empty value) clears the override. */
-function resolveApiBase() {
-    try {
-        const params = new URLSearchParams(location.search);
-        if (params.has("api")) {
-            const raw = (params.get("api") || "").trim().replace(/\/+$/, "");
-            try {
-                if (!raw || raw === "local" || raw === "same-origin") localStorage.removeItem("scord_api_base");
-                else if (/^https?:\/\//i.test(raw)) localStorage.setItem("scord_api_base", raw);
-            } catch (e) {}
-        }
-    } catch (e) {}
-    let base = "";
-    try { base = localStorage.getItem("scord_api_base") || ""; } catch (e) {}
-    base = base.trim().replace(/\/+$/, "");
-    if (base) return base + "/api";
-    return (location.protocol === "file:" ? "http://localhost:8000" : "") + "/api";
-}
-const API_BASE = resolveApiBase();
-function resolveWsBase() {
-    const m = API_BASE.match(/^(https?):\/\/([^/]+)\/api$/);
-    if (m) return (m[1] === "https" ? "wss" : "ws") + "://" + m[2] + "/ws";
-    return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
-}
-const WS_BASE = resolveWsBase();
+const WS_BASE = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+const API_BASE = "/api";
 
 const CHAT_INITIAL_LIMIT = 200;
 const CHAT_LOAD_MORE_STEP = 150;
@@ -69,14 +43,12 @@ const EMOJIS = ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", 
 /* ── Local state (Store-backed Proxy) ────────────────────── */
 var __rawState = {
     peerId: null,
-    authToken: "",
-    isPlatformAdmin: false,
     username: "",
     avatarColor: "#7c3aed",
     _appliedTheme: null,
     avatarImage: null,
     appBackground: null,
-    voiceSettings: { micId: "default", volume: 1, filter: "none", noiseSuppression: true, echoCancellation: true, autoGainControl: true, gateEnabled: false, gateThreshold: 8, gateAttack: 0.008, gateRelease: 0.05 },
+    voiceSettings: { micId: "default", volume: 1, filter: "none", noiseSuppression: true, echoCancellation: false, autoGainControl: false, gateThreshold: 8, gateAttack: 0.008, gateRelease: 0.05 },
     screenShareQuality: "720p",
     cameraQuality: "720p",
     roomCreatedAt: {}, // roomId -> timestamp
@@ -123,7 +95,7 @@ var __rawState = {
     targetLang: "tr",
     theme: "sapphire",
     recentVoiceToasts: new Set(),
-    userVolumes: (() => { try { return JSON.parse(localStorage.getItem("scord_user_volumes") || "{}"); } catch (e) { return {}; } })(),
+    userVolumes: JSON.parse(localStorage.getItem("scord_user_volumes") || "{}"),
     /** @type {{ messageId: string, author: string, authorId: string, text: string } | null} */
     replyTo: null,
     _p2pOutbox: [],
@@ -154,12 +126,6 @@ let state = __rawState;
 
 // fixes.js patches rely on window.state
 window.state = state;
-
-// Default settings: animations OFF, sound effects ON
-if (!state.settings) state.settings = {};
-if (state.settings.animations === undefined) state.settings.animations = false;
-if (state.settings.soundEffects === undefined) state.settings.soundEffects = true;
-document.documentElement.setAttribute("data-animations", "off");
 
 const ENABLE_SERVER_SYSTEM_CHAT_NOTICES = false;
 
@@ -256,9 +222,6 @@ function meshBroadcastReliable(payload) {
 /** Fetch with kullanıcıya kısa hata bildirimi */
 async function scordFetch(url, options = {}) {
     try {
-        options.headers = { ...(options.headers || {}) };
-        const token = state.authToken || localStorage.getItem("scord_token");
-        if (token && !options.headers.Authorization) options.headers.Authorization = `Bearer ${token}`;
         const res = await fetch(url, options);
         if (!res.ok) {
             const msg = `${res.status} ${res.statusText || ""}`.trim();
@@ -297,50 +260,6 @@ function startMeshHealthPoll() {
             if (state.mesh) refreshConnectionBadge();
         });
     }, 2000);
-    startAuthoritativeResync();
-}
-
-/* ── Sunucu-otoriter periyodik resync ─────────────────────────
-   P2P mesajları kaçabilir (DC henüz açık değil, sekme uykuda, glare...):
-   üye listesi / kanal listesi / mesaj geçmişi / ses üyeleri bayatlıyordu.
-   Tek doğruluk kaynağı backend; 10 sn'de bir taze durumu çekip yereli
-   düzeltiyoruz. Ses kanalındayken ayrıca varlık heartbeat'i yollanır ki
-   sunucudaki voice_members kaydımız düşmüşse kendini onarsın. */
-function startAuthoritativeResync() {
-    if (state._authResyncTimer) clearInterval(state._authResyncTimer);
-    state._authResyncTimer = setInterval(async () => {
-        const sid = state.activeServerId;
-        if (!sid || document.hidden) return;
-        // ponytail: 10sn sabit poll; oda başına websocket push'a geçilebilir
-        try {
-            const res = await scordFetch(`${API_BASE}/rooms/${encodeURIComponent(sid)}`);
-            const room = await res.json();
-            if (room && room.error === "deleted") { purgeLocalServer(sid); return; }
-            if (!room || room.error || room.room_id !== sid) return;
-            const server = state.servers.find(s => s.id === sid);
-            if (!server) return;
-            normalizeServerLivePayload(server, room);
-            updateMembersPanel(sid);
-            updatePeerCountBadge(sid);
-            updateChannelSidebar(sid);
-            if (state.voiceChannelId) {
-                renderVoiceParticipants(sid, state.voiceChannelId);
-                updateMuteStates();
-            }
-        } catch (e) { /* offline — sessiz geç */ }
-        // Ses varlık heartbeat'i
-        if (state.voiceChannelId && state.mesh) {
-            sendServerEvent({
-                type: "voice_join",
-                channelId: state.voiceChannelId,
-                username: state.username,
-                avatarColor: state.avatarColor,
-                avatarImage: state.avatarImage,
-                isSharingScreen: !!getLocalShareStream(),
-                isSharingCamera: !!state.cameraStream,
-            });
-        }
-    }, 10000);
 }
 
 function resetConnectionState() {
@@ -427,11 +346,11 @@ function _refreshConnectionBadgeImpl() {
                 label = "Henüz kimse yok";
             } else {
                 extra = "warn";
-                label = "Uçtan uca bağlantı kuruluyor…";
+                label = "P2P veri yolu bekleniyor…";
             }
         } else {
             extra = "ok";
-            label = `Bağlı · ${n} kanal`;
+            label = `P2P · ${n} kanal`;
         }
         el.textContent = label;
         const base = el.id === "voice-connection-badge" ? "connection-badge connection-badge--voice" : "connection-badge";
@@ -444,34 +363,6 @@ function _refreshConnectionBadgeImpl() {
     };
     apply(chatEl);
     apply(voiceEl);
-    updateMeshPulse();
-}
-
-function updateMeshPulse() {
-    const label = document.getElementById("mesh-pulse-label");
-    if (!label) return;
-
-    const mesh = state.mesh;
-    const peers = Object.values(mesh?.peers || {});
-    const directCount = peers.filter(peer => peer.dc?.readyState === "open").length;
-    const wsOpen = Boolean(mesh?.ws && mesh.ws.readyState === WebSocket.OPEN);
-    const latencyValues = Object.values(state.peerLatencyMs || {}).filter(value => Number.isFinite(value));
-    const averageLatency = latencyValues.length
-        ? Math.round(latencyValues.reduce((sum, value) => sum + value, 0) / latencyValues.length)
-        : null;
-
-    document.getElementById("mesh-direct-count").textContent = String(directCount);
-    document.getElementById("mesh-signal-state").textContent = mesh ? (wsOpen ? "Bağlı" : "Aranıyor") : "Hazır";
-    document.getElementById("mesh-latency").textContent = averageLatency == null ? "—" : `${averageLatency} ms`;
-    label.textContent = directCount > 0
-        ? `${directCount} doğrudan bağlantı aktif`
-        : mesh && !wsOpen
-            ? "Sinyal bağlantısı kuruluyor"
-            : "Bağlantıya hazır";
-
-    const pulse = document.getElementById("mesh-pulse");
-    pulse?.classList.toggle("is-live", directCount > 0);
-    pulse?.classList.toggle("is-connecting", Boolean(mesh) && !wsOpen);
 }
 
 function flushP2pOutbox() {
@@ -619,6 +510,7 @@ function startRttPingTimer() {
 }
 
 function applyAvatarToElement(el, color, image, name) {
+    if (!el) return;
     if (image) {
         el.style.backgroundColor = "transparent";
         el.style.backgroundImage = `url(${image})`;
@@ -643,7 +535,6 @@ function toast(message, type = "info") {
 }
 
 function playSound(frequency = 440, duration = 200, type = "sine") {
-    if (state.settings?.soundEffects === false) return; // ayar gerçekten sussun
     try {
         const audioContext = new (window.AudioContext || window.webkitAudioContext)();
         const oscillator = audioContext.createOscillator();
@@ -655,9 +546,7 @@ function playSound(frequency = 440, duration = 200, type = "sine") {
         oscillator.frequency.value = frequency;
         oscillator.type = type;
 
-        const notifVol = Math.max(0, Math.min(100, state.settings?.notificationVolume ?? 50)) / 100;
-        if (notifVol === 0) return;
-        gainNode.gain.setValueAtTime(0.2 * notifVol, audioContext.currentTime);
+        gainNode.gain.setValueAtTime(0.1, audioContext.currentTime);
         gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + duration / 1000);
 
         oscillator.start(audioContext.currentTime);
@@ -673,7 +562,6 @@ function showModal(title, bodyHTML, footerHTML) {
     const modal = document.getElementById("modal");
     modal?.classList.toggle("modal--wide-settings", typeof bodyHTML === "string" && bodyHTML.includes("scord-settings-shell"));
     modal?.classList.toggle("modal--profile", typeof bodyHTML === "string" && bodyHTML.includes("profile-pro-card"));
-    modal?.classList.toggle("modal--wide-social", typeof bodyHTML === "string" && (bodyHTML.includes("scord-social-inbox") || bodyHTML.includes("scord-connections")));
     const mb = document.getElementById("modal-body");
     if (mb) {
         mb.innerHTML = "";
@@ -686,26 +574,11 @@ function showModal(title, bodyHTML, footerHTML) {
     if (backdrop) backdrop.classList.remove("hidden");
 }
 
-function normalizeLegacyRoomLabels(channels, roles) {
-    const normalizedChannels = Array.isArray(channels)
-        ? channels.map(channel => ({
-            ...channel,
-            name: channel?.name === "m├╝zik" ? "müzik" : channel?.name,
-        }))
-        : channels;
-    const normalizedRoles = roles && typeof roles === "object" ? { ...roles } : roles;
-    if (normalizedRoles?.member?.name === "├£ye") {
-        normalizedRoles.member = { ...normalizedRoles.member, name: "Üye" };
-    }
-    return { channels: normalizedChannels, roles: normalizedRoles };
-}
-
 function mergeRoomPayloadIntoServer(server, payload) {
     if (!server || !payload) return;
-    const normalized = normalizeLegacyRoomLabels(payload.channels, payload.roles);
     if (payload.name != null && String(payload.name).trim() !== "") server.name = payload.name;
-    if (normalized.channels) server.channels = normalized.channels;
-    if (normalized.roles) server.roles = normalized.roles;
+    if (payload.channels) server.channels = payload.channels;
+    if (payload.roles) server.roles = payload.roles;
     if (payload.peer_roles) server.peer_roles = payload.peer_roles;
     if (payload.channel_backgrounds) server.channel_backgrounds = payload.channel_backgrounds;
     if (payload.voicePermissionMode) server.voicePermissionMode = payload.voicePermissionMode;
@@ -718,42 +591,13 @@ function mergeRoomPayloadIntoServer(server, payload) {
 /** Modüler UI: `data-scord-palette` renk seti, `data-scord-chat` balon / klasik */
 function applyScordAppearance() {
     const pal = localStorage.getItem("scord_palette") || "glass";
-    // 8259fc1 tasarımı: varsayılan sohbet görünümü balon (bubbles).
     const chat = localStorage.getItem("scord_chat_layout") || "bubbles";
     const density = localStorage.getItem("scord_msg_density") || "cozy";
     document.documentElement.setAttribute("data-scord-palette", pal);
     document.documentElement.setAttribute("data-scord-chat", chat);
     document.documentElement.setAttribute("data-msg-density", density);
     document.documentElement.setAttribute("data-scord-chat-style", density);
-    // Kayıtlı kullanıcı ayarlarını geri yükle ve GERÇEKTEN uygula.
-    // (Önceden scord_settings sadece yazılıyordu, açılışta hiç okunmuyordu —
-    // yazı boyutu / kompakt mod / animasyon / ses efektleri kalıcı değildi.)
-    try { state.settings = { ...(state.settings || {}), ...(JSON.parse(localStorage.getItem("scord_settings") || "{}")) }; } catch (e) { }
-    applyUserSettingEffects();
 }
-
-function applyUserSettingEffects() {
-    const s = state.settings || {};
-    if (s.fontSize) document.documentElement.style.fontSize = s.fontSize + "px";
-    document.documentElement.setAttribute("data-compact", s.compactMode ? "true" : "false");
-    document.body?.classList.toggle("streamer-mode", !!s.streamerMode);
-    document.documentElement.setAttribute("data-animations", s.animations === false ? "off" : "on");
-    document.body?.classList.toggle("no-animations", s.animations === false);
-    if (s.emojiSize) {
-        document.body.className = document.body.className.replace(/emoji-size-\w+/g, "").trim();
-        document.body.classList.add("emoji-size-" + s.emojiSize);
-    }
-}
-window.applyUserSettingEffects = applyUserSettingEffects;
-
-/** Ayar değiştir + kaydet + anında uygula (modal onchange'leri bunu kullanır). */
-function setUserSetting(key, value) {
-    if (!state.settings) state.settings = {};
-    state.settings[key] = value;
-    try { localStorage.setItem("scord_settings", JSON.stringify(state.settings)); } catch (e) { }
-    applyUserSettingEffects();
-}
-window.setUserSetting = setUserSetting;
 
 function applyChannelBackground(serverId, channelId) {
     const server = state.servers.find(s => s.id === serverId);
@@ -778,7 +622,6 @@ function applyChannelBackground(serverId, channelId) {
 
 function getMyEffectiveRole(server) {
     if (!server) return "member";
-    if (isSuperAdmin()) return "owner";
     if (server.ownerId === state.peerId) return "owner";
     return server.peer_roles?.[state.peerId] || "member";
 }
@@ -796,9 +639,9 @@ function normalizeReactionsMap(raw) {
 
 function escapeHtml(s) {
     if (s == null) return "";
-    const d = document.createElement("div");
-    d.textContent = String(s);
-    return d.innerHTML;
+    return String(s).replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
 }
 
 // Status System Functions
@@ -927,8 +770,8 @@ function updateStatusBar() {
             <span class="status-text">${statusInfo.text}</span>
         </div>
         <div class="status-custom">
-            ${state.statusEmoji ? `<span class="status-emoji">${escapeHtml(state.statusEmoji)}</span>` : ""}
-            ${state.customStatus ? `<span class="custom-status-text">${escapeHtml(state.customStatus)}</span>` : ""}
+            ${state.statusEmoji ? `<span class="status-emoji">${state.statusEmoji}</span>` : ""}
+            ${state.customStatus ? `<span class="custom-status-text">${state.customStatus}</span>` : ""}
         </div>
         ${activityHtml}
     `;
@@ -947,7 +790,7 @@ function updateMemberList() {
 }
 
 function updateMemberStatusDisplay(memberEl, member) {
-    const statusDot = memberEl.querySelector(".member-status-dot, .member-avatar .status-dot");
+    const statusDot = memberEl.querySelector(".member-status-dot");
     const statusText = memberEl.querySelector(".member-status-text");
 
     if (statusDot && member.status) {
@@ -1006,8 +849,8 @@ function showStatusPicker() {
             <div class="custom-status-input">
                 <div class="status-picker-header">Özel Durum</div>
                 <div class="custom-status-input-row">
-                    <input type="text" id="custom-status-input" placeholder="Ne yapıyorsun?" maxlength="50" value="${escapeHtml(state.customStatus)}">
-                    <button type="button" class="emoji-picker-btn" id="status-emoji-btn" title="Emoji Seç">${escapeHtml(state.statusEmoji || '😀')}</button>
+                    <input type="text" id="custom-status-input" placeholder="Ne yapıyorsun?" maxlength="50" value="${state.customStatus}">
+                    <button type="button" class="emoji-picker-btn" id="status-emoji-btn" title="Emoji Seç">${state.statusEmoji || '😀'}</button>
                 </div>
             </div>
         </div>
@@ -1332,7 +1175,7 @@ function _renderMessageReactionsImpl(serverId, channelId, messageId) {
         if (userReacted) pill.classList.add('reacted');
 
         pill.innerHTML = `
-            <span class="reaction-emoji">${escapeHtml(emoji)}</span>
+            <span class="reaction-emoji">${emoji}</span>
             <span class="reaction-count">${users.size}</span>
         `;
 
@@ -1409,7 +1252,7 @@ function showReactionPicker(serverId, channelId, messageId) {
         if (query.length === 1) {
             // Replace grid with matching emojis
             const grid = picker.querySelector('.reaction-picker-grid');
-            grid.innerHTML = `<button class="reaction-emoji-btn" data-emoji="${escapeHtml(query)}">${escapeHtml(query)}</button>`;
+            grid.innerHTML = `<button class="reaction-emoji-btn" data-emoji="${query}">${query}</button>`;
             grid.querySelector('.reaction-emoji-btn').addEventListener('click', () => {
                 addReaction(serverId, channelId, messageId, query);
                 picker.remove();
@@ -1445,9 +1288,9 @@ function showReactionContextMenu(ev, serverId, channelId, messageId, emoji, user
     }).join(', ');
 
     menu.innerHTML = `
-        <div class="ctx-section">${escapeHtml(emoji)} - ${users.size} tepki</div>
+        <div class="ctx-section">${emoji} - ${users.size} tepki</div>
         <div class="ctx-item" style="font-size: 12px; color: var(--text-muted); max-width: 200px; word-break: break-all;">
-            ${escapeHtml(userNames)}
+            ${userNames}
         </div>
     `;
 
@@ -1680,14 +1523,14 @@ function renderThreadMessages(serverId, threadId) {
         parentEl.innerHTML = `
             <div class="thread-parent-header">Ana Mesaj</div>
             <div class="msg-row msg-row--other">
-                <div class="msg-avatar" style="background: ${escapeHtml(parentMsg.avatarColor || '#7c3aed')}; color: white;">
-                    ${(parentMsg.avatarImage ? `<img src="${escapeHtml(parentMsg.avatarImage)}" alt="${escapeHtml(parentMsg.author)}" />` : escapeHtml((parentMsg.author || "?")[0].toUpperCase()))}
+                <div class="msg-avatar" style="background: ${parentMsg.avatarColor || '#7c3aed'}; color: white;">
+                    ${(parentMsg.avatarImage ? `<img src="${parentMsg.avatarImage}" alt="${parentMsg.author}" />` : (parentMsg.author || "?")[0].toUpperCase())}
                 </div>
                 <div class="msg-stack">
                     <div class="msg-bubble msg-bubble--other">
                         <div class="msg-header">
-                            <span class="msg-author">${escapeHtml(parentMsg.author)}</span>
-                            <span class="msg-time">${escapeHtml(parentMsg.time)}</span>
+                            <span class="msg-author">${parentMsg.author}</span>
+                            <span class="msg-time">${parentMsg.time}</span>
                         </div>
                         <div class="msg-text">${parseMessageText(parentMsg.text, serverId)}</div>
                     </div>
@@ -1712,17 +1555,15 @@ function createThreadMessageDOM(msg, serverId) {
     const el = document.createElement("div");
     el.className = "thread-message msg-row" + (isSelf ? " msg-row--self" : " msg-row--other");
 
-    // innerHTML kullanıldığı için tırnaklar dahil tam escape
-    const esc = (s) => escapeHtml(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     el.innerHTML = `
         <div class="msg-avatar" style="background: ${msg.avatarColor || '#7c3aed'}; color: white;">
-            ${(msg.avatarImage ? `<img src="${esc(msg.avatarImage)}" alt="${esc(msg.author)}" />` : (msg.author || "?")[0].toUpperCase())}
+            ${(msg.avatarImage ? `<img src="${msg.avatarImage}" alt="${msg.author}" />` : (msg.author || "?")[0].toUpperCase())}
         </div>
         <div class="msg-stack">
             <div class="msg-bubble${isSelf ? " msg-bubble--self" : " msg-bubble--other"}">
                 <div class="msg-header">
-                    <span class="msg-author${isSelf ? " is-you" : ""}">${esc(msg.author)}</span>
-                    <span class="msg-time">${esc(msg.time)}</span>
+                    <span class="msg-author${isSelf ? " is-you" : ""}">${msg.author}</span>
+                    <span class="msg-time">${msg.time}</span>
                 </div>
                 <div class="msg-text">${parseMessageText(msg.text, serverId)}</div>
             </div>
@@ -1881,6 +1722,148 @@ function handleActivityUpdate(data) {
     updateMemberList();
 }
 
+function getActivityDisplay(member) {
+    const activities = [];
+
+    if (member.gameActivity) {
+        activities.push({
+            type: "playing",
+            icon: member.gameActivity.icon,
+            name: member.gameActivity.game,
+            color: member.gameActivity.color
+        });
+    }
+
+    if (member.spotifyActivity) {
+        activities.push({
+            type: "listening",
+            icon: member.spotifyActivity.icon,
+            name: `${member.spotifyActivity.song} - ${member.spotifyActivity.artist}`,
+            details: member.spotifyActivity.album,
+            color: member.spotifyActivity.color
+        });
+    }
+
+    return activities;
+}
+
+function showActivityPicker() {
+    const modalContent = `
+        <div class="activity-picker">
+            <div class="activity-picker-header">Aktivite Ayarla</div>
+            
+            <div class="activity-section">
+                <div class="activity-section-title">🎮 Oyun Aktivitesi</div>
+                <div class="activity-input-group">
+                    <input type="text" id="game-name-input" placeholder="Oyun adı..." maxlength="50" 
+                           value="${state.gameActivity?.game || ""}">
+                    <button type="button" class="activity-btn" id="set-game-btn">Ayarla</button>
+                    ${state.gameActivity ? `<button type="button" class="activity-btn danger" id="clear-game-btn">Temizle</button>` : ""}
+                </div>
+            </div>
+            
+            <div class="activity-section">
+                <div class="activity-section-title">🎵 Spotify Aktivitesi</div>
+                <div class="activity-input-group">
+                    <input type="text" id="song-name-input" placeholder="Şarkı adı..." maxlength="50" 
+                           value="${state.spotifyActivity?.song || ""}">
+                    <input type="text" id="artist-name-input" placeholder="Sanatçı..." maxlength="30" 
+                           value="${state.spotifyActivity?.artist || ""}">
+                    <input type="text" id="album-name-input" placeholder="Albüm..." maxlength="30" 
+                           value="${state.spotifyActivity?.album || ""}">
+                    <button type="button" class="activity-btn" id="set-spotify-btn">Ayarla</button>
+                    ${state.spotifyActivity ? `<button type="button" class="activity-btn danger" id="clear-spotify-btn">Temizle</button>` : ""}
+                </div>
+            </div>
+            
+            <div class="activity-section">
+                <div class="activity-section-title">Hızlı Aktiviteler</div>
+                <div class="quick-activities">
+                    <button type="button" class="quick-activity-btn" data-activity="working">💻 Çalışıyor</button>
+                    <button type="button" class="quick-activity-btn" data-activity="studying">📚 Öğreniyor</button>
+                    <button type="button" class="quick-activity-btn" data-activity="watching">📺 İzliyor</button>
+                    <button type="button" class="quick-activity-btn" data-activity="clear">❌ Tümünü Temizle</button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    showModal("Aktivite Ayarları", modalContent, `
+        <button class="btn-secondary" onclick="hideModal()">İptal</button>
+        <button class="btn-primary" onclick="hideModal()">Tamam</button>
+    `);
+
+    // Add event listeners
+    setTimeout(() => {
+        const setGameBtn = document.getElementById('set-game-btn');
+        const clearGameBtn = document.getElementById('clear-game-btn');
+        const setSpotifyBtn = document.getElementById('set-spotify-btn');
+        const clearSpotifyBtn = document.getElementById('clear-spotify-btn');
+        const quickActivityBtns = document.querySelectorAll('.quick-activity-btn');
+
+        if (setGameBtn) {
+            setGameBtn.addEventListener('click', () => {
+                const gameInput = document.getElementById('game-name-input');
+                if (gameInput && gameInput.value.trim()) {
+                    setGameActivity(gameInput.value.trim());
+                    toast("Oyun aktivitesi ayarlandı!", "success");
+                }
+            });
+        }
+
+        if (clearGameBtn) {
+            clearGameBtn.addEventListener('click', () => {
+                clearActivity('game');
+                toast("Oyun aktivitesi temizlendi!", "info");
+            });
+        }
+
+        if (setSpotifyBtn) {
+            setSpotifyBtn.addEventListener('click', () => {
+                const songInput = document.getElementById('song-name-input');
+                const artistInput = document.getElementById('artist-name-input');
+                const albumInput = document.getElementById('album-name-input');
+
+                if (songInput && artistInput && songInput.value.trim() && artistInput.value.trim()) {
+                    setSpotifyActivity(
+                        songInput.value.trim(),
+                        artistInput.value.trim(),
+                        albumInput?.value.trim() || ""
+                    );
+                    toast("Spotify aktivitesi ayarlandı!", "success");
+                }
+            });
+        }
+
+        if (clearSpotifyBtn) {
+            clearSpotifyBtn.addEventListener('click', () => {
+                clearActivity('spotify');
+                toast("Spotify aktivitesi temizlendi!", "info");
+            });
+        }
+
+        quickActivityBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const activity = btn.dataset.activity;
+                if (activity === 'clear') {
+                    clearActivity('all');
+                    toast("Tüm aktiviteler temizlendi!", "info");
+                } else {
+                    const activityInfo = ACTIVITY_TYPES[activity];
+                    if (activity === 'working') {
+                        setGameActivity("Çalışıyor", "💻");
+                    } else if (activity === 'studying') {
+                        setGameActivity("Öğreniyor", "📚");
+                    } else if (activity === 'watching') {
+                        setGameActivity("İzliyor", "📺");
+                    }
+                    toast(`${activityInfo.text} olarak ayarlandı!`, "success");
+                }
+            });
+        });
+    }, 100);
+}
+
 function chMuteStorageKey(serverId) {
     return `scord_ch_mute_${serverId}`;
 }
@@ -1917,22 +1900,7 @@ function markChannelRead(serverId, channelId) {
     if (!server) return;
     if (!server.unread) server.unread = {};
     server.unread[channelId] = 0;
-    if (server.mentions) delete server.mentions[channelId];
-    _recomputeUnreadTotals();
     updateChannelSidebar(serverId);
-}
-
-function _recomputeUnreadTotals() {
-    if (typeof state === "undefined" || !state) return;
-    let n = 0, m = 0;
-    (state.servers || []).forEach(s => {
-        Object.values(s.unread || {}).forEach(v => { if (v > 0) n += v; });
-        Object.values(s.mentions || {}).forEach(v => { if (v) m++; });
-    });
-    Object.values(state._dmUnread || {}).forEach(v => { if (v > 0) n += v; });
-    state._unreadCount = n;
-    state._mentionCount = m;
-    document.title = (m ? "(@" + m + ") " : n ? "(" + n + ") " : "") + "Scord — by Sherlock";
 }
 
 function showChannelContextMenu(ev, channel, serverId) {
@@ -1950,7 +1918,7 @@ function showChannelContextMenu(ev, channel, serverId) {
     const addItem = (icon, label, action) => {
         const item = document.createElement("div");
         item.className = "ctx-item";
-        item.innerHTML = `<span class="ctx-icon">${icon}</span>${escapeHtml(label)}`;
+        item.innerHTML = `<span class="ctx-icon">${icon}</span>${label}`;
         item.onclick = () => { closeContextMenu(); action(); };
         menu.appendChild(item);
     };
@@ -1986,7 +1954,7 @@ function showChannelContextMenu(ev, channel, serverId) {
                     setChannelBackground(serverId, channel.id, url.trim());
                 } else {
                     // Fallback
-                    scordFetch(`${API_BASE}/rooms/${serverId}/channel_background`, {
+                    fetch(`${API_BASE}/rooms/${serverId}/channel_background`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ channel_id: channel.id, url: url.trim() || null })
@@ -2098,365 +2066,72 @@ function hideModal() {
     document.getElementById("modal-backdrop").classList.add("hidden");
 }
 
-/* ── Setup overlay — gerçek üyelik sistemi ───────────────────
-   Eskiden kullanıcı adı+şifre sadece yerel bir hash üretip localStorage'a
-   yazıyordu, sunucu hiç doğrulamıyordu. Artık /api/auth/register ve
-   /api/auth/login gerçek hesap oluşturuyor/doğruluyor; avatar/bio/banner
-   sunucudaki hesaba bağlı, tarayıcı değiştirince de geliyor. */
-
-var _authMode = "login";
-
-function switchAuthTab(mode) {
-    _authMode = mode;
-    const loginTab = document.getElementById("auth-tab-login");
-    const registerTab = document.getElementById("auth-tab-register");
-    loginTab?.classList.toggle("active", mode === "login");
-    registerTab?.classList.toggle("active", mode === "register");
-    loginTab?.setAttribute("aria-pressed", String(mode === "login"));
-    registerTab?.setAttribute("aria-pressed", String(mode === "register"));
-    document.getElementById("auth-email-group")?.classList.toggle("hidden", mode !== "register");
-    document.getElementById("auth-confirm-group")?.classList.toggle("hidden", mode !== "register");
-    const hint = document.getElementById("auth-hint");
-    if (hint) hint.textContent = mode === "register"
-        ? "Yeni hesabın oluşturulunca otomatik giriş yapılır."
-        : "Giriş yaptıktan sonra ayarlardan profilini özelleştirebilirsin.";
-    const btn = document.getElementById("enter-btn");
-    if (btn) btn.textContent = mode === "register" ? "Kayıt Ol" : "Giriş Yap";
-    hideAuthError();
-}
-window.switchAuthTab = switchAuthTab;
-
-function showAuthError(msg) {
-    const el = document.getElementById("auth-error");
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.remove("hidden");
-}
-function hideAuthError() {
-    document.getElementById("auth-error")?.classList.add("hidden");
-}
-
-async function checkBackendOnBoot() {
-    // Reachability badge for the setup card. On a static host without /api
-    // (or a sleeping backend) login/register silently fail; this says why.
-    const el = document.getElementById("backend-status");
-    if (!el) return;
-    try {
-        const ctrl = ("AbortController" in window) ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
-        const res = await fetch(`${API_BASE}/config`, {
-            cache: "no-store",
-            ...(ctrl ? { signal: ctrl.signal } : {}),
-        });
-        if (timer) clearTimeout(timer);
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        el.classList.add("hidden");
-    } catch (e) {
-        el.textContent = "Sunucuya (API) ulaşılamıyor: " + API_BASE +
-            " — giriş/kayıt çalışmaz. Backend adresin farklıysa site URL'sine ?api=https://backend-adresin ekle.";
-        el.classList.remove("hidden");
-    }
-}
-
-function legacyIdentityStorageKey(username, password) {
-    var hash = 0;
-    var source = String(username || "").toLowerCase().trim() + ":" + String(password || "");
-    for (var i = 0; i < source.length; i++) {
-        hash = ((hash << 5) - hash) + source.charCodeAt(i);
-        hash |= 0;
-    }
-    return "scord_identity_id_" + Math.abs(hash).toString(36);
-}
-
-function migrateLegacyIdentityStore(username, password, peerId) {
-    if (!username || !password || !peerId) return;
-    var oldKey = legacyIdentityStorageKey(username, password);
-    var newKey = "scord_identity_" + peerId;
-    if (oldKey === newKey || localStorage.getItem(newKey)) return;
-    var legacyValue = localStorage.getItem(oldKey);
-    if (!legacyValue) return;
-    localStorage.setItem(newKey, legacyValue);
-    localStorage.removeItem(oldKey);
-}
-
-/** Hesap verisini (sunucudan gelen) state + localStorage'a uygula. */
-function applyAccountToState(acc) {
-    state.peerId = acc.peer_id;
-    if (acc.token) state.authToken = acc.token;
-    state.username = acc.username;
-    state.isPlatformAdmin = acc.platform_admin === true;
-    state._discriminator = acc.discriminator || state._discriminator || "0000";
-    state.email = acc.email || state.email || "";
-    state.avatarImage = acc.avatar_image || "";
-    state.avatarColor = acc.avatar_color || state.avatarColor;
-    state.bio = acc.bio || "";
-    state.bannerUrl = acc.banner_url || "";
-    state.bannerColor = acc.banner_color || "";
-    localStorage.setItem("scord_username", acc.username);
-    localStorage.setItem("scord_discriminator", state._discriminator);
-    localStorage.setItem("scord_peer_id", acc.peer_id);
-    localStorage.setItem("scord_color", state.avatarColor);
-    localStorage.setItem("scord_avatar_image", state.avatarImage);
-    localStorage.setItem("scord_bio", state.bio);
-    localStorage.setItem("scord_banner_url", state.bannerUrl);
-    localStorage.setItem("scord_banner_color", state.bannerColor);
-    loadPersistentFriends();
-}
-
-/** Profil alanlarını hem localStorage'a hem hesaba (sunucuya) yazar. */
-function syncProfileField(fields) {
-    Object.keys(fields).forEach(k => { state[k] = fields[k]; });
-    if ("avatarImage" in fields) localStorage.setItem("scord_avatar_image", fields.avatarImage || "");
-    if ("avatarColor" in fields) localStorage.setItem("scord_color", fields.avatarColor || "");
-    if ("bio" in fields) localStorage.setItem("scord_bio", fields.bio || "");
-    if ("bannerUrl" in fields) localStorage.setItem("scord_banner_url", fields.bannerUrl || "");
-    if ("bannerColor" in fields) localStorage.setItem("scord_banner_color", fields.bannerColor || "");
-    const token = localStorage.getItem("scord_token");
-    if (!token) return;
-    const body = { token };
-    if ("avatarImage" in fields) body.avatar_image = fields.avatarImage || "";
-    if ("avatarColor" in fields) body.avatar_color = fields.avatarColor || "";
-    if ("bio" in fields) body.bio = fields.bio || "";
-    if ("bannerUrl" in fields) body.banner_url = fields.bannerUrl || "";
-    if ("bannerColor" in fields) body.banner_color = fields.bannerColor || "";
-    fetch(`${API_BASE}/account/update`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-    }).catch(e => console.warn("[Account] profile sync failed:", e));
-    // Bağlı peer'lara da anında yay — üye listesindeki avatar/bio canlı güncellensin.
-    if (state.mesh) {
-        state.mesh.broadcast({
-            type: "profile_sync",
-            peerId: state.peerId,
-            username: state.username,
-            avatarImage: state.avatarImage || "",
-            avatarColor: state.avatarColor || "#7c3aed",
-            bannerUrl: state.bannerUrl || "",
-            bannerColor: state.bannerColor || "",
-            bio: state.bio || "",
-        });
-    }
-}
-window.syncProfileField = syncProfileField;
-
-/* Single guarded Enter-to-send binding. Previously initSetup() AND the
-   patch pack each added their own chat-input keydown listener (one calling
-   sendMessage() directly, one via sendBtn.click()), so a single Enter
-   dispatched 2-3 sends with different ids (proven: 3x POST /messages).
-   Every path must go through bindChatInputOnce(). */
-function handleChatInputKeydown(e) {
-    const chatInput = document.getElementById("chat-input");
-    if (!chatInput) return;
-    // Handle mention popup navigation
-    const mentionPopup = document.getElementById("mention-popup");
-    if (mentionPopup && !mentionPopup.classList.contains("hidden") && _mentionSuggestions.length > 0) {
-        if (e.key === "ArrowDown") {
-            e.preventDefault();
-            _mentionActiveIndex = (_mentionActiveIndex + 1) % _mentionSuggestions.length;
-            renderMentionSuggestions(chatInput, chatInput.value.lastIndexOf("@"), "");
-            return;
-        }
-        if (e.key === "ArrowUp") {
-            e.preventDefault();
-            _mentionActiveIndex = (_mentionActiveIndex - 1 + _mentionSuggestions.length) % _mentionSuggestions.length;
-            renderMentionSuggestions(chatInput, chatInput.value.lastIndexOf("@"), "");
-            return;
-        }
-        if (e.key === "Enter" || e.key === "Tab") {
-            e.preventDefault();
-            const member = _mentionSuggestions[_mentionActiveIndex];
-            if (member) {
-                insertMention(chatInput, chatInput.value.lastIndexOf("@"), member.username);
-            }
-            return;
-        }
-        if (e.key === "Escape") {
-            hideMentionSuggestions();
-            return;
-        }
-    }
-
-    if (e.key === "ArrowUp" && chatInput.selectionStart === 0 && !e.shiftKey && !chatInput.value.trim()) {
-        e.preventDefault();
-        fillLastOwnChatLine();
-        return;
-    }
-    if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        console.log("[ChatInput] Enter pressed. Calling sendMessage()...");
-        sendMessage();
-    }
-}
-
-function bindChatInputOnce() {
-    const chatInput = document.getElementById("chat-input");
-    if (!chatInput || chatInput.dataset.sendBound === "1") return false;
-    chatInput.dataset.sendBound = "1";
-    chatInput.addEventListener("keydown", handleChatInputKeydown);
-    return true;
-}
-
-async function initSetup() {
-    document.querySelectorAll(".auth-password-toggle[data-password-target]").forEach(toggle => {
-        if (toggle.dataset.bound === "true") return;
-        toggle.dataset.bound = "true";
-        toggle.addEventListener("click", () => {
-            const input = document.getElementById(toggle.dataset.passwordTarget);
-            if (!input) return;
-            const reveal = input.type === "password";
-            input.type = reveal ? "text" : "password";
-            toggle.setAttribute("aria-pressed", String(reveal));
-            toggle.setAttribute("aria-label", reveal ? "Şifreyi gizle" : "Şifreyi göster");
-            input.focus({ preventScroll: true });
-        });
-    });
-
-    checkBackendOnBoot();
-
-    const token = localStorage.getItem("scord_token");
-    const savedId = localStorage.getItem("scord_peer_id");
-    const savedNick = localStorage.getItem("scord_username");
-
-    if (token && savedId && savedNick) {
-        // Hızlı yol: yerelden hemen başla, arka planda hesabı doğrula/tazele.
-        state.username = savedNick;
-        state.peerId = savedId;
-        state.authToken = token;
-        state.isPlatformAdmin = false;
-        state._discriminator = localStorage.getItem("scord_discriminator") || "0000";
-        state.avatarColor = localStorage.getItem("scord_color") || state.avatarColor;
-        state.avatarImage = localStorage.getItem("scord_avatar_image") || "";
-        state.bio = localStorage.getItem("scord_bio") || "";
-        state.bannerUrl = localStorage.getItem("scord_banner_url") || "";
-        state.bannerColor = localStorage.getItem("scord_banner_color") || "";
-        var savedTheme = localStorage.getItem("scord_theme");
-        if (savedTheme) { state.theme = savedTheme; document.documentElement.setAttribute("data-theme", savedTheme); if (typeof applyTheme === "function") applyTheme(savedTheme); }
-        if (typeof startApp === "function") {
-            startApp();
-            // Bir kullanıcı yeni giriş/kayıt yaparken önceki oturumun doğrulama
-            // isteği geç dönebilir. O eski yanıt yeni token'ı silmemeli veya
-            // yeni hesabın state'ini geri almamalı.
-            const verificationToken = token;
-            fetch(`${API_BASE}/account/me?token=${encodeURIComponent(verificationToken)}`)
-                .then(r => r.json())
-                .then(data => {
-                    if (localStorage.getItem("scord_token") !== verificationToken) return;
-                    if (data && data.success) {
-                        applyAccountToState(data);
-                        const ua = document.getElementById("user-bar-avatar");
-                        if (ua && typeof applyAvatarToElement === "function") applyAvatarToElement(ua, state.avatarColor, state.avatarImage, state.username);
-                    } else {
-                        // Token artık geçersiz (örn. başka yerden çıkış yapıldı).
-                        // Hızlı başlangıç form listener'larını bu dalda kurmadığı
-                        // için temiz bir açılış yapıp giriş ekranına dönüyoruz.
-                        localStorage.removeItem("scord_token");
-                        localStorage.removeItem("scord_peer_id");
-                        localStorage.removeItem("scord_username");
-                        state.mesh?.disconnect();
-                        location.reload();
-                    }
-                })
-                .catch(() => { });
-            return;
-        }
-    }
-
+/* ── Setup overlay ────────────────────────────────────────── */
+function initSetup() {
     const nameInput = document.getElementById("username-input");
     const enterBtn = document.getElementById("enter-btn");
     const passInput = document.getElementById("scord-pass-input");
-    const confirmInput = document.getElementById("scord-pass-confirm-input");
-    const emailInput = document.getElementById("scord-email-input");
 
+    // Enable button when both username and password have values
     function updateBtnState() {
         var nick = nameInput ? nameInput.value.trim() : "";
         var pass = passInput ? passInput.value : "";
+        console.log("[Setup] Nick:", nick.length, "Pass:", pass.length);
         if (enterBtn) {
-            const emailReady = _authMode !== "register" || !!emailInput?.validity.valid && !!emailInput?.value.trim();
-            enterBtn.disabled = nick.length < 2 || pass.length < 1 || !emailReady;
+            enterBtn.disabled = nick.length < 1 || pass.length < 1;
             enterBtn.style.opacity = enterBtn.disabled ? "0.5" : "1";
         }
     }
 
-    if (nameInput) nameInput.addEventListener("input", updateBtnState);
-    if (passInput) passInput.addEventListener("input", updateBtnState);
-    if (confirmInput) confirmInput.addEventListener("input", updateBtnState);
-    if (emailInput) emailInput.addEventListener("input", updateBtnState);
-    if (nameInput) nameInput.addEventListener("keydown", e => { if (e.key === "Enter" && enterBtn && !enterBtn.disabled) enterBtn.click(); });
-    if (passInput) passInput.addEventListener("keydown", e => { if (e.key === "Enter" && enterBtn && !enterBtn.disabled) enterBtn.click(); });
-            
-    async function submitAuth() {
-        var nick = nameInput.value.trim();
-        var pass = passInput ? passInput.value : "";
-        var email = emailInput ? emailInput.value.trim() : "";
-        if (!nick || !pass) { showAuthError("Kullanıcı adı ve şifre gerekli."); return; }
-        if (_authMode === "register") {
-            var confirmPass = confirmInput ? confirmInput.value : "";
-            if (pass !== confirmPass) { showAuthError("Şifreler eşleşmiyor."); return; }
-            if (pass.length < 4) { showAuthError("Şifre en az 4 karakter olmalı."); return; }
-            if (!emailInput?.validity.valid || !email) { showAuthError("Geçerli bir e-posta adresi gir."); return; }
-        }
-        hideAuthError();
-        enterBtn.disabled = true;
-        var origLabel = enterBtn.textContent;
-        enterBtn.textContent = _authMode === "register" ? "Kayıt olunuyor..." : "Giriş yapılıyor...";
-        try {
-            var res = await fetch(`${API_BASE}/auth/${_authMode}`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username: nick, password: pass, email: _authMode === "register" ? email : undefined }),
-            });
-            var data = await res.json();
-            // Sunucu diski sıfırlanmışsa (Render restart) kayıtlı hesap "yok"
-            // görünür. peer_id kullanıcıadı+şifreden deterministik türediği
-            // için aynı bilgilerle yeniden kayıt AYNI kimliği geri getirir —
-            // sunucu sahiplikleri dahil hiçbir şey kaybolmaz.
-            if (_authMode === "login" && data && data.error === "not_found" && localStorage.getItem("scord_username") === nick) {
-                var rr = await fetch(`${API_BASE}/auth/register`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ username: nick, password: pass }),
-                });
-                var rrData = await rr.json();
-                if (rrData && rrData.success) {
-                    data = rrData;
-                    toast("Hesabın sunucuda tazelendi, kimliğin aynen geri geldi.", "info");
-                }
-            }
-            if (!data || !data.success) {
-                var messages = {
-                    username_taken: "Bu kullanıcı adıyla kayıt açılamadı. Tekrar dene.",
-                    ambiguous_username: "Bu görünen adı kullanan birden fazla hesap var. ad#1234 ile giriş yap.",
-                    already_registered: "Bu hesap zaten kayıtlı. Giriş yapmayı dene.",
-                    not_found: "Böyle bir hesap yok. Önce kayıt ol.",
-                    wrong_password: "Şifre yanlış.",
-                    invalid_username: "Kullanıcı adı 2-32 karakter olmalı.",
-                    invalid_password: "Geçerli bir şifre gir.",
-                    invalid_email: "Geçerli bir e-posta adresi gir.",
-                    email_taken: "Bu e-posta zaten başka bir hesapta kullanılıyor.",
-                };
-                showAuthError((data && messages[data.error]) || "Bir şeyler ters gitti, tekrar dene.");
-                enterBtn.disabled = false;
-                enterBtn.textContent = origLabel;
-                return;
-            }
-            applyAccountToState(data);
-            localStorage.setItem("scord_token", data.token);
-            state.authToken = data.token;
-            migrateLegacyIdentityStore(nick, pass, data.peer_id);
-            startApp();
-        } catch (e) {
-            console.error("[Auth] error", e);
-            showAuthError("Sunucuya ulaşılamadı. Bağlantını kontrol et.");
-            enterBtn.disabled = false;
-            enterBtn.textContent = origLabel;
-        }
+    if (nameInput) {
+        nameInput.addEventListener("input", updateBtnState);
+    }
+    if (passInput) {
+        passInput.addEventListener("input", updateBtnState);
     }
 
-    if (enterBtn) enterBtn.addEventListener("click", submitAuth);
+    if (nameInput) {
+        nameInput.addEventListener("keydown", e => {
+            if (e.key === "Enter" && !enterBtn.disabled) enterBtn.click();
+        });
+    }
 
-    // Hesaba bağlı olmayan yerel tercihler (tema/arkaplan/ses ayarları vb.)
+    if (enterBtn) {
+        enterBtn.addEventListener("click", () => {
+            var nick = nameInput.value.trim();
+            var pass = passInput ? passInput.value : "";
+            
+            if (!nick || !pass) {
+                toast("Kullanıcı adı ve şifre gerekli!", "error");
+                return;
+            }
+            
+            // Generate unique ID from nick+pass
+            var h = 0;
+            var str = nick.toLowerCase().trim() + ":" + pass;
+            for (var i = 0; i < str.length; i++) {
+                h = ((h << 5) - h) + str.charCodeAt(i);
+                h |= 0;
+            }
+            var identityId = "id_" + Math.abs(h).toString(36);
+            
+            state.username = nick;
+            state.peerId = identityId;
+            localStorage.setItem("scord_username", nick);
+            localStorage.setItem("scord_pass", pass);
+            localStorage.setItem("scord_identity_id", identityId);
+            localStorage.setItem("scord_color", state.avatarColor);
+            localStorage.setItem("scord_peer_id", identityId);
+            startApp();
+        });
+    }
+
+    // Restore saved identity
     const saved = {
+        username: localStorage.getItem("scord_username"),
+        color: localStorage.getItem("scord_color"),
+        peerId: localStorage.getItem("scord_peer_id"),
+        image: localStorage.getItem("scord_avatar_image"),
         theme: localStorage.getItem("scord_theme"),
         bg: localStorage.getItem("scord_bg_image"),
         voice: localStorage.getItem("scord_voice_settings"),
@@ -2465,16 +2140,21 @@ async function initSetup() {
     };
     loadStatusFromStorage();
     loadActivitiesFromStorage();
-    if (saved.friends) { try { state.friends = JSON.parse(saved.friends); } catch (e) { } }
-    if (saved.recentDMs) { try { state.recentDMs = JSON.parse(saved.recentDMs); } catch (e) { } }
+    if (saved.friends) {
+        try { state.friends = JSON.parse(saved.friends); } catch (e) { }
+    }
+    if (saved.recentDMs) {
+        try { state.recentDMs = JSON.parse(saved.recentDMs); } catch (e) { }
+    }
     const savedBlocks = localStorage.getItem("scord_blocked_peers");
-    if (savedBlocks) { try { state.blockedPeers = JSON.parse(savedBlocks); } catch (e) { } }
+    if (savedBlocks) {
+        try { state.blockedPeers = JSON.parse(savedBlocks); } catch (e) { }
+    }
     if (saved.theme) {
         state.theme = saved.theme;
         document.documentElement.className = saved.theme;
-        document.documentElement.setAttribute("data-theme", saved.theme);
-        if (typeof applyTheme === "function") applyTheme(saved.theme);
     }
+    applyScordAppearance();
     if (saved.bg) {
         state.appBackground = saved.bg;
         document.body.style.backgroundImage = `url(${saved.bg})`;
@@ -2484,26 +2164,27 @@ async function initSetup() {
     if (saved.voice) {
         try { state.voiceSettings = { ...state.voiceSettings, ...JSON.parse(saved.voice) }; } catch (e) { }
     }
+    if (saved.image) {
+        state.avatarImage = saved.image;
+    }
+    if (saved.username) {
+        nameInput.value = saved.username;
+        enterBtn.disabled = false;
+        if (saved.color) {
+            state.avatarColor = saved.color;
+        }
+        if (saved.peerId) state.peerId = saved.peerId;
+    }
 }
 
 /* ── Start app after identity chosen ─────────────────────── */
 function startApp() {
     document.getElementById("setup-overlay").classList.remove("active");
+    document.getElementById("setup-overlay").style.display = "none";
     document.getElementById("app").classList.remove("hidden");
     loadUserPrefs();
     applyScordAppearance();
-    // Restore saved theme, default sapphire
-    var st = localStorage.getItem("scord_theme") || "sapphire";
-    state.theme = st;
-    if (typeof applyTheme === "function") { applyTheme(st); document.documentElement.setAttribute("data-theme", st); }
-    // Animations always OFF by default
-    document.documentElement.setAttribute("data-animations", "off");
     applyFocusModeButton();
-    // Re-apply theme after short delay (avoids gray flash on refresh)
-    setTimeout(function() {
-        var savedTheme = localStorage.getItem("scord_theme") || "sapphire";
-        if (typeof applyTheme === "function") { applyTheme(savedTheme); document.documentElement.setAttribute("data-theme", savedTheme); }
-    }, 100);
     // Load runtime config (ICE/TURN) for better P2P reliability.
     loadRuntimeConfig();
 
@@ -2565,78 +2246,7 @@ function startApp() {
     if (typeof window.ServerRailComponent !== "undefined") {
         window.ServerRailComponent.mount("#server-icons");
     }
-    // Multi-device recovery: pull durable memberships the local cache may
-    // be missing (fresh login / new browser). Never touches left servers.
-    pullMyServers();
 }
-
-async function pullMyServers() {
-    let leftIds = [];
-    try { leftIds = JSON.parse(localStorage.getItem("scord_left_servers") || "[]"); } catch (e) {}
-    let mine = [];
-    try {
-        const res = await scordFetch(`${API_BASE}/me/rooms`);
-        if (!res.ok) return;
-        const data = await res.json();
-        mine = (data && data.rooms) || [];
-    } catch (e) {
-        console.warn("[MyRooms] pull failed:", e);
-        return;
-    }
-    let added = 0;
-    for (const card of mine) {
-        const id = card.room_id;
-        if (!id || leftIds.includes(id)) continue;
-        if ((state.servers || []).some(s => s.id === id)) continue;
-        try {
-            const res = await scordFetch(`${API_BASE}/rooms/${encodeURIComponent(id)}`);
-            if (!res.ok) continue;
-            const data = await res.json();
-            if (!data || data.error || !data.room_id) continue;
-            const peerList = (data.peers || []).map(p => ({
-                peer_id: p.peer_id,
-                username: p.username,
-                avatar_color: p.avatar_color,
-                avatar_image: p.avatar_image ?? null,
-            }));
-            if (!peerList.some(m => m.peer_id === state.peerId)) {
-                peerList.push({
-                    peer_id: state.peerId,
-                    username: state.username,
-                    avatar_color: state.avatarColor,
-                    avatar_image: state.avatarImage,
-                });
-            }
-            const server = {
-                id: data.room_id,
-                name: data.name,
-                ownerId: data.owner_id,
-                channels: data.channels || [],
-                members: peerList,
-                roles: data.roles || {},
-                peer_roles: data.peer_roles || {},
-                pinned_messages: data.pinned_messages || [],
-                messages: data.messages || {},
-                inviteCode: data.invite_code,
-                icon_url: data.icon_url,
-                voiceMembers: {},
-                voiceSessionHost: {},
-                unread: {},
-                channel_backgrounds: data.channel_backgrounds || {},
-            };
-            state.servers.push(server);
-            if (typeof saveServerToStorage === "function") saveServerToStorage(server);
-            added++;
-        } catch (e) {
-            console.warn("[MyRooms] fetch failed for", id, e);
-        }
-    }
-    if (added > 0) {
-        if (typeof renderServerRail === "function") renderServerRail();
-        toast(`${added} sunucu hesabından geri yüklendi.`, "success");
-    }
-}
-window.pullMyServers = pullMyServers;
 
 let _runtimeCfgLoaded = false;
 async function loadRuntimeConfig() {
@@ -2662,34 +2272,6 @@ function initMobileNav() {
     const menuBtn = document.getElementById("mobile-menu-btn");
     const mask = document.getElementById("mobile-nav-mask");
     const membersBtn = document.getElementById("members-toggle-btn");
-
-    // Discord tarzı mobil alt sekme çubuğu (CSS sadece <=768px'te gösterir)
-    if (!document.getElementById("mobile-tabbar")) {
-        const bar = document.createElement("nav");
-        bar.id = "mobile-tabbar";
-        bar.className = "mobile-tabbar";
-        bar.innerHTML = `
-          <button type="button" data-mt="servers"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span>Sunucular</button>
-          <button type="button" data-mt="home"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 11 9-8 9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg></span>Ana Sayfa</button>
-          <button type="button" data-mt="dms"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg></span>DM'ler</button>
-          <button type="button" data-mt="settings"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.09A1.7 1.7 0 0 0 9 19.36a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.63 15 1.7 1.7 0 0 0 3.08 14H3v-4h.09A1.7 1.7 0 0 0 4.64 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.63 1.7 1.7 0 0 0 10 3.08V3h4v.09A1.7 1.7 0 0 0 15 4.64a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.37 9 1.7 1.7 0 0 0 20.92 10H21v4h-.09A1.7 1.7 0 0 0 19.4 15z"/></svg></span>Ayarlar</button>`;
-        document.getElementById("app")?.appendChild(bar);
-        bar.addEventListener("click", e => {
-            const b = e.target.closest("button[data-mt]");
-            if (!b) return;
-            const act = b.dataset.mt;
-            if (act === "servers") {
-                document.body.classList.toggle("nav-open");
-                const m = document.getElementById("mobile-nav-mask");
-                if (m) {
-                    m.classList.toggle("hidden", !document.body.classList.contains("nav-open"));
-                    m.classList.toggle("active", document.body.classList.contains("nav-open"));
-                }
-            } else if (act === "home") { closeMobileNav(); showHomeView(); }
-            else if (act === "dms") { closeMobileNav(); showHomeView(); document.getElementById("room-list-home")?.scrollIntoView(); }
-            else if (act === "settings") { closeMobileNav(); if (typeof showUserSettingsModal === "function") showUserSettingsModal(); }
-        });
-    }
 
     if (menuBtn) {
         menuBtn.onclick = () => {
@@ -2721,7 +2303,7 @@ function initMobileNav() {
     if (settingsBtn) {
         settingsBtn.onclick = (e) => {
             console.log("[App] Settings icon clicked");
-            (window.openServerSettingsPanel || openServerSettingsPanel)();
+            openServerSettingsModal();
         };
     }
 }
@@ -2729,10 +2311,6 @@ function initMobileNav() {
 function closeMobileNav() {
     document.body.classList.remove("nav-open");
     document.getElementById("members-panel").classList.remove("mobile-active");
-    if (window.innerWidth <= 980) {
-        state.membersOpen = false;
-        document.getElementById("members-toggle-btn")?.setAttribute("aria-pressed", "false");
-    }
     const mask = document.getElementById("mobile-nav-mask");
     mask.classList.add("hidden");
     mask.classList.remove("active");
@@ -2747,9 +2325,7 @@ function showHomeView() {
         persistChatDraftFor(state.activeServerId, state.activeChannelId);
     }
     refreshConnectionBadge();
-    const homeView = document.getElementById("home-view");
-    homeView.classList.remove("hidden", "home-discovery-active");
-    document.getElementById("scord-server-discovery")?.classList.add("hidden");
+    document.getElementById("home-view").classList.remove("hidden");
     document.getElementById("chat-view").classList.add("hidden");
     document.getElementById("voice-view").classList.add("hidden");
     hideDMMainView(true);
@@ -2759,7 +2335,6 @@ function showHomeView() {
     document.querySelectorAll(".rail-icon").forEach(el => el.classList.remove("active"));
     document.getElementById("home-btn").classList.add("active");
     document.getElementById("sidebar-server-name").textContent = "SCORD";
-    if (typeof showScordFriendsDirectory === "function") showScordFriendsDirectory();
 }
 
 // Message search state
@@ -2776,7 +2351,6 @@ function showChatView(serverId, channelId) {
 
     closeMobileNav();
     hideDMMainView(false);
-    document.getElementById("home-view")?.classList.remove("home-discovery-active");
 
     const server = state.servers.find(s => s.id === serverId);
     if (!server) {
@@ -2785,7 +2359,7 @@ function showChatView(serverId, channelId) {
         return;
     }
 
-    const channel = server.channels.find(c => c.id === channelId);
+    let channel = server.channels.find(c => c.id === channelId);
     if (!channel) {
         console.error("[ChatView] Channel not found:", channelId);
         // Try to find first text channel as fallback
@@ -2793,6 +2367,7 @@ function showChatView(serverId, channelId) {
         if (firstText) {
             console.log("[ChatView] Using fallback channel:", firstText.id);
             channelId = firstText.id;
+            channel = firstText;
         } else {
             toast("Kanal bulunamadı.", "error");
             return;
@@ -2801,10 +2376,19 @@ function showChatView(serverId, channelId) {
 
     const wasInVoice = !!state.voiceChannelId;
 
+    if (state.activeServerId !== serverId || state.activeChannelId !== channelId) {
+        persistChatDraftFor(state.activeServerId, state.activeChannelId);
+        const composer = document.getElementById("chat-input");
+        if (composer) {
+            composer.value = localStorage.getItem(draftStorageKey(serverId, channelId)) || "";
+            composer.style.height = "auto";
+            composer.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        clearReplyTarget();
+    }
+
     state.activeServerId = serverId;
     state.activeChannelId = channelId;
-    const sidebarName = document.getElementById("sidebar-server-name");
-    if (sidebarName) sidebarName.textContent = server.name;
     updateChannelSidebar(serverId);
     renderMessages(serverId, channelId);
     updateMembersPanel(serverId);
@@ -2822,11 +2406,11 @@ function showChatView(serverId, channelId) {
     // Update channel name in header
     const channelNameEl = document.getElementById("active-channel-name");
     if (channelNameEl) channelNameEl.textContent = channel.name;
-    const chatInput = document.getElementById("chat-input");
-    if (chatInput) chatInput.placeholder = `#${channel.name} kanalına mesaj gönder`;
+    const serverNameEl = document.getElementById("sidebar-server-name");
+    if (serverNameEl) serverNameEl.textContent = server.name;
 
     // Auto-focus chat input
-    setTimeout(() => chatInput?.focus(), 100);
+    setTimeout(() => document.getElementById("chat-input")?.focus(), 100);
 
     // If we were in voice and this is a voice channel, show voice view instead
     if (wasInVoice && channel.type === "voice") {
@@ -2844,6 +2428,11 @@ function showVoiceView(serverId, channelId) {
     const channel = server?.channels.find(c => c.id === channelId);
     if (!server || !channel) return;
 
+    // Preserve voice state - don't leave existing voice channel unnecessarily
+    if (state.voiceChannelId && state.voiceChannelId !== channelId) {
+        // Only switch channels if different
+        leaveVoiceChannel();
+    }
 
     state.activeServerId = serverId;
     // Don't set activeChannelId for voice channels to preserve DM functionality
@@ -2915,13 +2504,12 @@ async function startScreenShare() {
 
     try {
         const quality = state.screenShareQuality || "720p";
-        const fps = state.screenShareFPS || 30;
         const qualityConstraints = {
-            "4k": { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: fps } },
-            "1080p": { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: fps } },
-            "720p": { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: fps } },
-            "480p": { width: { ideal: 854 }, height: { ideal: 480 }, frameRate: { ideal: Math.min(fps, 24) } },
-            "360p": { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: Math.min(fps, 24) } },
+            "4k": { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } },
+            "1080p": { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+            "720p": { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+            "480p": { width: { ideal: 854 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
+            "360p": { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } },
         };
         const stream = await navigator.mediaDevices.getDisplayMedia({
             video: { ...qualityConstraints[quality], cursor: "always" },
@@ -2929,21 +2517,39 @@ async function startScreenShare() {
         });
         state.screenStream = stream;
         state.mesh.screenStream = stream;
-        const screenVideoTrack = stream.getVideoTracks()[0];
-        if (screenVideoTrack) screenVideoTrack.contentHint = fps >= 60 ? "motion" : "detail";
 
-        // Her track için AYRI sender eklenir (asla replaceTrack yok) — aksi halde
-        // mevcut mikrofon/kamera sender'ının track'i sessizce ekran paylaşımınkiyle
-        // değişir ve mikrofon herkes için susar.
+        // Add tracks to all existing peer connections
         for (const [, peerObj] of Object.entries(state.mesh.peers)) {
             const pc = peerObj.pc;
             if (!pc || pc.connectionState === "closed") continue;
+
             stream.getTracks().forEach(track => {
-                try { pc.addTrack(track, stream); } catch (e) { console.warn("[Screen] addTrack error", e); }
+                // Check if a sender for this track kind (video) already exists
+                const existingSender = pc.getSenders().find(s => s.track && s.track.kind === track.kind);
+                if (existingSender) {
+                    existingSender.replaceTrack(track).catch(e => console.warn("replaceTrack error", e));
+                } else {
+                    pc.addTrack(track, stream);
+                }
             });
         }
 
-        stream.getVideoTracks()[0].onended = () => stopScreenShare();
+        stream.getVideoTracks()[0].onended = () => {
+            stream.getTracks().forEach(t => t.stop());
+            state.screenStream = null;
+            if (state.mesh) {
+                state.mesh.screenStream = null;
+                state.mesh.broadcast({
+                    type: "screen_status",
+                    sharing: false,
+                    channelId: state.voiceChannelId || state.activeChannelId,
+                });
+            }
+            document.getElementById("voice-screen-btn")?.classList.remove("active");
+            if (state.activeServerId && state.voiceChannelId) {
+                renderVoiceParticipants(state.activeServerId, state.voiceChannelId);
+            }
+        };
 
         document.getElementById("voice-screen-btn").classList.add("active");
         if (state.mesh) {
@@ -2966,49 +2572,21 @@ async function startScreenShare() {
     }
 }
 
-// Global stopScreenShare: `force_stop_screen` (moderasyon) ve diğer çağrı
-// yerleri bu ismi global fonksiyon olarak bekliyordu ama hiç tanımlanmamıştı —
-// state.mesh.stopScreenShare() (p2p.js, artık video+audio sender'larının
-// tümünü temizliyor) üzerinden tek noktadan kapatma sağlanır.
-function stopLocalScreenShare() {
-    if (state.mesh && state.mesh.screenStream) { state.mesh.stopScreenShare(); }
-    if (state.screenStream) { state.screenStream.getTracks().forEach(t => t.stop()); state.screenStream = null; }
-    if (state.mesh) state.mesh.screenStream = null;
-    if (state.localVideoEl) { state.localVideoEl.srcObject = null; state.localVideoEl.remove(); state.localVideoEl = null; }
-    const btn = document.getElementById("voice-screen-btn");
-    if (btn) btn.classList.remove("active");
-    const preview = document.getElementById("local-screen-preview");
-    if (preview) preview.classList.add("hidden");
-    if (state.mesh) state.mesh.broadcast({ type: "screen_status", sharing: false, channelId: state.voiceChannelId || state.activeChannelId });
-    if (state.activeServerId && state.voiceChannelId) { renderVoiceParticipants(state.activeServerId, state.voiceChannelId); }
-}
-window.stopLocalScreenShare = stopLocalScreenShare;
-
-function stopScreenShare() {
-    // Kapatma sesi — tüm global stop yolları (vt.onended dahil) buradan geçer.
-    if (typeof window.playDiscordSFX === "function") {
-        try { window.playDiscordSFX("screen_stop"); } catch (e) { /* noop */ }
-    }
-    stopLocalScreenShare();
-}
-window.stopScreenShare = stopScreenShare;
-
 /* ── Camera Sharing ───────────────────────────────────────── */
 async function startCameraShare() {
     if (!state.mesh || !state.mesh.voiceActive) return toast("Önce sesli kanala katıl.", "error");
 
     try {
         const quality = state.cameraQuality || "720p";
-        const camFps = Math.max(15, Math.min(60, state.cameraFPS || 30));
         const qualityConstraints = {
-            "4k": { width: { ideal: 3840 }, height: { ideal: 2160 } },
-            "1080p": { width: { ideal: 1920 }, height: { ideal: 1080 } },
-            "720p": { width: { ideal: 1280 }, height: { ideal: 720 } },
-            "480p": { width: { ideal: 854 }, height: { ideal: 480 } },
-            "360p": { width: { ideal: 640 }, height: { ideal: 360 } },
+            "4k": { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } },
+            "1080p": { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+            "720p": { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+            "480p": { width: { ideal: 854 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
+            "360p": { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } },
         };
         const stream = await navigator.mediaDevices.getUserMedia({
-            video: { ...(qualityConstraints[quality] || qualityConstraints["720p"]), frameRate: { ideal: camFps } },
+            video: { ...qualityConstraints[quality] },
             audio: false
         });
         state.cameraStream = stream;
@@ -3017,11 +2595,14 @@ async function startCameraShare() {
         for (const [, peerObj] of Object.entries(state.mesh.peers)) {
             const pc = peerObj.pc;
             if (!pc || pc.connectionState === "closed") continue;
-            // Asla replaceTrack yok: ekran paylaşımı aktifken kamera açılırsa
-            // "kind===video" eşleşen ilk sender'ı (ekran paylaşımınınkini)
-            // ele geçirmesin — her ikisi de kendi sender'ında kalmalı.
+
             stream.getTracks().forEach(track => {
-                try { pc.addTrack(track, stream); } catch (e) { console.warn("[Camera] addTrack error", e); }
+                const existingSender = pc.getSenders().find(s => s.track && s.track.kind === track.kind);
+                if (existingSender) {
+                    existingSender.replaceTrack(track).catch(console.warn);
+                } else {
+                    pc.addTrack(track, stream);
+                }
             });
         }
 
@@ -3062,15 +2643,14 @@ async function startCameraShare() {
 
 function stopCameraShare() {
     if (state.cameraStream) {
-        const cameraTracks = state.cameraStream.getTracks();
-        cameraTracks.forEach(t => t.stop());
+        state.cameraStream.getTracks().forEach(t => t.stop());
         state.cameraStream = null;
         if (state.mesh) state.mesh.cameraStream = null;
 
         for (const [, peerObj] of Object.entries(state.mesh?.peers || {})) {
             const pc = peerObj.pc;
             if (!pc) continue;
-            pc.getSenders().filter(s => s.track && cameraTracks.includes(s.track)).forEach(s => {
+            pc.getSenders().filter(s => s.track?.kind === "video").forEach(s => {
                 try { pc.removeTrack(s); } catch (e) { }
             });
         }
@@ -3120,14 +2700,6 @@ function _updateChannelSidebarImpl(serverId) {
         return;
     }
 
-    // Sol panel başlığı her zaman aktif sunucunun adını göstersin — tüm
-    // görünüm geçişleri (chat/voice/home) buradan geçtiği için tek nokta.
-    const _hdr = document.getElementById("sidebar-server-name");
-    if (_hdr) {
-        const _srv = serverId ? state.servers.find(s => s.id === serverId) : null;
-        _hdr.textContent = _srv ? _srv.name : "SCORD";
-    }
-
     list.innerHTML = "";
     if (!serverId) {
         console.log("[Sidebar] No serverId, rendering Home");
@@ -3148,11 +2720,8 @@ function _updateChannelSidebarImpl(serverId) {
         return;
     }
 
-    // Gizli odalar: görme izni olmayan kullanıcının listesinde hiç görünmez
-    const visibleChannels = server.channels.filter(c =>
-        typeof canViewChannel !== "function" || canViewChannel(server, state.peerId, c.id));
-    const textChannels = visibleChannels.filter(c => c.type === "text");
-    const voiceChannels = visibleChannels.filter(c => c.type === "voice");
+    const textChannels = server.channels.filter(c => c.type === "text");
+    const voiceChannels = server.channels.filter(c => c.type === "voice");
 
     if (textChannels.length) {
         const cat = document.createElement("div");
@@ -3162,7 +2731,7 @@ function _updateChannelSidebarImpl(serverId) {
         cat.style.alignItems = "center";
         cat.innerHTML = `<span><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg> METİN KANALLARI</span>`;
 
-        const isAdmin = isSuperAdmin() || server.ownerId === state.peerId || server.peer_roles?.[state.peerId] === "admin";
+        const isAdmin = server.ownerId === state.peerId || server.peer_roles?.[state.peerId] === "admin";
         if (isAdmin) {
             const addBtn = document.createElement("span");
             addBtn.className = "add-ch-btn";
@@ -3188,7 +2757,7 @@ function _updateChannelSidebarImpl(serverId) {
         cat.style.alignItems = "center";
         cat.innerHTML = `<span><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg> SESLİ KANALLAR</span>`;
 
-        const isAdmin = isSuperAdmin() || server.ownerId === state.peerId || server.peer_roles?.[state.peerId] === "admin";
+        const isAdmin = server.ownerId === state.peerId || server.peer_roles?.[state.peerId] === "admin";
         if (isAdmin) {
             const addBtn = document.createElement("span");
             addBtn.className = "add-ch-btn";
@@ -3298,9 +2867,7 @@ function createChannelItem(channel, serverId) {
 
     const icon = document.createElement("span");
     icon.className = "ch-icon";
-    icon.innerHTML = channel.type === "voice"
-        ? '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><path d="M11 5 6.8 8.5H4v7h2.8L11 19V5Z" fill="currentColor"/><path d="M14.5 8.2a5.2 5.2 0 0 1 0 7.6M17.2 5.7a8.7 8.7 0 0 1 0 12.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
-        : '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><path d="m9 3-2 18M17 3l-2 18M4 9h16M3 15h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    icon.textContent = channel.type === "voice" ? "🔊" : "#";
 
     const name = document.createElement("span");
     name.className = "ch-name";
@@ -3314,7 +2881,6 @@ function createChannelItem(channel, serverId) {
     if (unread > 0) {
         const badge = document.createElement("span");
         badge.className = "ch-badge";
-        if (server?.mentions?.[channel.id]) badge.classList.add("ch-badge--mention");
         badge.textContent = unread > 99 ? "99+" : unread;
         item.appendChild(badge);
     }
@@ -3529,7 +3095,7 @@ function _renderMessagesImpl(serverId, channelId) {
     if (!server) {
         console.error("[Messages] Server not found:", serverId);
         area.innerHTML = `<div class="messages-welcome">
-            <div class="messages-welcome-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none"><path d="M7 7l10 10M17 7 7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
+            <div class="messages-welcome-icon">❌</div>
             <h3>Sunucu bulunamadı</h3>
             <p>Bu sunucu mevcut değil veya erişim izniniz yok.</p>
         </div>`;
@@ -3548,15 +3114,13 @@ function _renderMessagesImpl(serverId, channelId) {
             if (lb) lb.onclick = null;
         }
         area.innerHTML = `<div class="messages-welcome">
-    <div class="messages-welcome-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none"><path d="M6.5 18.2 3.8 20l.8-3.7A8 8 0 1 1 6.5 18.2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></div>
-    <h3># ${escapeHtml(server?.channels.find(c => c.id === cid)?.name || channelId)}</h3>
+    <div class="messages-welcome-icon">💬</div>
+    <h3># ${server?.channels.find(c => c.id === cid)?.name || channelId}</h3>
     <p>Bu kanalın başlangıcı. Merhaba! 👋</p>
   </div>`;
         if (server) {
             if (!server.unread) server.unread = {};
             server.unread[cid] = 0;
-            if (server.mentions) delete server.mentions[cid];
-            _recomputeUnreadTotals();
             updateChannelSidebar(serverId);
         }
         return;
@@ -3588,14 +3152,10 @@ function _renderMessagesImpl(serverId, channelId) {
 
     area.innerHTML = "";
     let lastAuthor = null;
-    const ckey = serverId + ":" + cid;
-    delete _lastRenderedDay[ckey];
 
     const pins = server?.pinned_messages || [];
     messages.forEach(msg => {
         const grouped = msg.authorId === lastAuthor && !msg.replyTo;
-        const sep = _maybeDateSeparator(ckey, msg.timestamp);
-        if (sep) area.appendChild(sep);
         const copy = { ...msg };
         if (pins.find(p => p.id === msg.id)) copy.isPinned = true;
         appendMessageDOM(copy, grouped, serverId, { scrollToBottom: true });
@@ -3605,8 +3165,6 @@ function _renderMessagesImpl(serverId, channelId) {
     if (server) {
         if (!server.unread) server.unread = {};
         server.unread[cid] = 0;
-        if (server.mentions) delete server.mentions[cid];
-        _recomputeUnreadTotals();
         updateChannelSidebar(serverId);
     }
     requestAnimationFrame(() => {
@@ -3622,35 +3180,6 @@ function hydrateMessageReactions(bubbleEl, msg) {
     updateReactionBar(msg.id, norm);
 }
 
-let _lastRenderedDay = {};
-
-function _dateKey(ts) {
-    const d = new Date(ts);
-    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
-}
-
-function _dateLabel(ts) {
-    const d = new Date(ts);
-    const startOfDay = t => new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
-    const diff = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86400000);
-    if (diff === 0) return "Bugün";
-    if (diff === 1) return "Dün";
-    return d.toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" });
-}
-
-function _maybeDateSeparator(key, ts) {
-    if (!ts) return null;
-    const k = _dateKey(ts);
-    if (_lastRenderedDay[key] === k) return null;
-    _lastRenderedDay[key] = k;
-    const div = document.createElement("div");
-    div.className = "date-separator";
-    const label = document.createElement("span");
-    label.textContent = _dateLabel(ts);
-    div.appendChild(label);
-    return div;
-}
-
 function appendMessageDOM(msg, grouped = false, serverId = null, opts = {}) {
     // Check if author is blocked
     if (state.blockedPeers?.includes(msg.authorId)) return;
@@ -3658,27 +3187,11 @@ function appendMessageDOM(msg, grouped = false, serverId = null, opts = {}) {
     const forceBottom = opts.scrollToBottom === true;
     const area = document.getElementById("messages-area");
     const sid = serverId || state.activeServerId;
-    if (area && msg.timestamp) {
-        const sep = _maybeDateSeparator(sid + ":" + (msg.channelId || state.activeChannelId), msg.timestamp);
-        if (sep) area.appendChild(sep);
-    }
     const isSelf = msg.authorId === state.peerId;
     const el = document.createElement("div");
     el.className = "message message-bubble msg-row" + (isSelf ? " msg-row--self" : " msg-row--other") + (grouped ? " grouped" : "");
     el.dataset.msgId = msg.id;
     el.style.position = "relative";
-
-    if (msg.deleted) {
-        el.classList.add("msg-row--deleted");
-        const tombstone = document.createElement("div");
-        tombstone.className = "msg-tombstone";
-        tombstone.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M5 7h14M9 7V4.8h6V7m-8 0 .7 12h8.6L17 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Mesaj silindi</span>';
-        tombstone.title = msg.deletedAt ? `Silinme: ${new Date(msg.deletedAt).toLocaleString("tr-TR")}` : "Mesaj silindi";
-        el.appendChild(tombstone);
-        area.appendChild(el);
-        if (forceBottom) area.scrollTop = area.scrollHeight;
-        return;
-    }
 
     const inner = document.createElement("div");
     inner.className = "msg-row-inner";
@@ -3732,13 +3245,6 @@ function appendMessageDOM(msg, grouped = false, serverId = null, opts = {}) {
     const textDiv = document.createElement("div");
     textDiv.className = "msg-text";
     textDiv.innerHTML = parseMessageText(msg.text, sid);
-    if (msg.edited) {
-        const edited = document.createElement("span");
-        edited.className = "msg-edited-badge";
-        edited.textContent = "düzenlendi";
-        edited.title = msg.editedAt ? `Düzenlenme: ${new Date(msg.editedAt).toLocaleString("tr-TR")}` : "Mesaj düzenlendi";
-        textDiv.appendChild(edited);
-    }
     bubble.appendChild(textDiv);
 
     // Add reactions if they exist
@@ -3780,47 +3286,9 @@ function appendMessageDOM(msg, grouped = false, serverId = null, opts = {}) {
     }
 
     bubble.appendChild(textDiv);
-    if (msg.poll && typeof createPollMessage === "function") {
-        const pollHost = document.createElement("div");
-        pollHost.className = "msg-poll-host";
-        pollHost.innerHTML = createPollMessage(msg.poll);
-        bubble.appendChild(pollHost);
-    }
     stack.appendChild(bubble);
     inner.appendChild(avatarDiv);
     inner.appendChild(stack);
-    const messageActions = document.createElement("div");
-    messageActions.className = "msg-quick-actions";
-    messageActions.setAttribute("aria-label", "Mesaj işlemleri");
-    const addQuickAction = (label, svg, handler, danger = false) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "msg-quick-action" + (danger ? " danger" : "");
-        button.setAttribute("aria-label", label);
-        button.title = label;
-        button.innerHTML = svg;
-        button.onclick = (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            handler(button);
-        };
-        messageActions.appendChild(button);
-    };
-    addQuickAction("Yanıtla", '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="m10 8-5 4 5 4v-2.5h3.5c2.5 0 4.2 1.1 5.5 3.5-.2-5-2.8-7.5-7.2-7.5H10V8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>', () => setReplyTarget(msg));
-    addQuickAction("Tepki ekle", '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 14.5s1.2 2 3.5 2 3.5-2 3.5-2M8.7 9.4h.01M15.3 9.4h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>', button => showReactionPicker(sid, msg.channelId || state.activeChannelId, msg.id, button));
-    if (isSelf) {
-        addQuickAction("Mesajı düzenle", '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="m14.5 5.5 4 4M4 20l3.8-.8L19 8a1.8 1.8 0 0 0 0-2.5l-.5-.5A1.8 1.8 0 0 0 16 5L4.8 16.2 4 20Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>', () => startMessageEdit(msg));
-    }
-    addQuickAction("Thread, rapor ve diğer mesaj işlemleri", '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>', (button) => {
-        const rect = button.getBoundingClientRect();
-        showMsgContextMenu(msg, rect.right - 8, rect.bottom + 6);
-    });
-    const activeServer = state.servers.find(server => server.id === sid);
-    const canDeleteMessage = isSelf || ["owner", "admin", "mod"].includes(getMyEffectiveRole(activeServer));
-    if (canDeleteMessage) {
-        addQuickAction("Mesajı sil", '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M5 7h14M9 7V4.8h6V7m-8 0 .7 12h8.6L17 7M10 10.5v5M14 10.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>', () => deleteChatMessage(msg), true);
-    }
-    inner.appendChild(messageActions);
     el.appendChild(inner);
 
     if (msg.isPinned) {
@@ -3875,22 +3343,9 @@ async function sendMessage() {
     }
     if (!state.activeServerId || !state.activeChannelId) {
         console.error("[sendMessage] Aborting: Missing active identifiers", { srv: state.activeServerId, ch: state.activeChannelId });
-        toast("Kanal bilgisi eksik, lǬtfen tekrar kanala t��klay��n.", "warning");
+        toast("Kanal bilgisi eksik, lütfen tekrar kanala tıklayın.", "warning");
         return;
     }
-
-    // Snapshot + clear FIRST: a second Enter (double binding, fast retype,
-    // translation round-trip) must never resend the same text.
-    input.value = "";
-    input.style.height = "auto";
-    // In-flight duplicate guard: identical send within 800ms is dropped.
-    const _sendAt = Date.now();
-    const _sendKey = state.activeServerId + ":" + state.activeChannelId + ":" + state.peerId + ":" + text;
-    if (state._lastSendKey === _sendKey && (_sendAt - (state._lastSendAt || 0)) < 800) {
-        return;
-    }
-    state._lastSendKey = _sendKey;
-    state._lastSendAt = _sendAt;
 
     // Check if it's a music bot command (/music)
     if (typeof handleMusicCommand === 'function' && handleMusicCommand(text)) {
@@ -3901,18 +3356,18 @@ async function sendMessage() {
     }
 
     let finalJoinText = text;
+    const sendingServer = state.activeServerId;
+    const sendingChannel = state.activeChannelId;
     if (state.translationEnabled) {
-        toast("Çevriliyor...", "info");
-        try {
-            finalJoinText = await translateText(text, state.targetLang);
-        } catch (err) {
-            console.warn("[sendMessage] Translation failed, restoring input", err);
-            input.value = text;
+        toast("Çeviriliyor...", "info");
+        finalJoinText = await translateText(text, state.targetLang);
+        if (state.activeServerId !== sendingServer || state.activeChannelId !== sendingChannel) {
+            toast("Kanal değiştiği için mesaj gönderilmedi. Önceki kanalda taslağın duruyor.", "info");
             return;
         }
     }
 
-const msg = {
+    const msg = {
         type: "chat",
         channelId: state.activeChannelId,
         text: finalJoinText,
@@ -3921,17 +3376,9 @@ const msg = {
         avatarColor: state.avatarColor,
         avatarImage: state.avatarImage,
         time: now(),
-        timestamp: Date.now(),
         id: genId(),
         isPinned: false
     };
-
-    // Polls travel through the same durable message payload as normal chat.
-    if (state.composerPoll) {
-        msg.poll = state.composerPoll;
-        msg.text = `Anket: ${state.composerPoll.question}`;
-        state.composerPoll = null;
-    }
 
     if (state.replyTo?.messageId) {
         msg.replyTo = {
@@ -3944,12 +3391,16 @@ const msg = {
     }
 
     // V16: Server-side Persistence
-    scordFetch(`${API_BASE}/rooms/${state.activeServerId}/messages`, {
+    fetch(`${API_BASE}/rooms/${state.activeServerId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: msg })
     });
 
+    input.value = "";
+    input.style.height = "auto";
+
+    persistChatDraftFor(state.activeServerId, state.activeChannelId);
     clearReplyTarget();
     saveMessage(state.activeServerId, msg);
     meshBroadcastReliable({ type: "chat", payload: msg });
@@ -4010,6 +3461,7 @@ function applyMentionsThenEscape(text, serverId) {
         });
     }
     s = escapeHtml(s);
+    s = s.replace(/@(everyone|here)\b/g, '<span class="mention mention-everyone" data-mention="$1">@$1</span>');
     for (let i = 0; i < ph.length; i++) {
         s = s.split(`\uE000${i}\uE001`).join(ph[i]);
     }
@@ -4022,10 +3474,10 @@ function parseMessageText(text, serverId) {
     const urlRegex = /(https?:\/\/[^\s]+)/g;
     return String(text).split(urlRegex).map(part => {
         if (part.match(urlRegex)) {
-            const safeUrl = part.replace(/["'<>]/g, c => ({ '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' }[c]));
+            const safeUrl = escapeHtml(part);
             // Check for images
             if (part.match(/\.(jpeg|jpg|gif|png|webp)($|\?)/i)) {
-                return `<a href="${safeUrl}" target="_blank" class="rich-link"><img src="${safeUrl}" class="chat-embed-img" alt="" loading="lazy" decoding="async" /></a>`;
+                return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="rich-link"><img src="${safeUrl}" class="chat-embed-img" alt="" loading="lazy" decoding="async" /></a>`;
             }
             // Check for YouTube
             const ytMatch = part.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
@@ -4033,7 +3485,7 @@ function parseMessageText(text, serverId) {
                 return `<div class="chat-embed-video"><iframe src="https://www.youtube.com/embed/${ytMatch[1]}" frameborder="0" allowfullscreen></iframe></div>`;
             }
             // Generic link
-            return `<a href="${safeUrl}" target="_blank" class="chat-link">${safeUrl}</a>`;
+            return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="chat-link">${safeUrl}</a>`;
         }
         return renderPlainChatSegment(part, sid);
     }).join("");
@@ -4058,9 +3510,6 @@ function saveMessage(serverId, msg) {
     const server = state.servers.find(s => s.id === serverId);
     if (!server) return;
     if (msg.reactions) msg.reactions = normalizeReactionsMap(msg.reactions);
-    if (msg.poll && typeof savePoll === "function" && !getPolls().some(poll => poll.id === msg.poll.id)) {
-        savePoll(msg.poll);
-    }
     const cid = canonicalChannelIdForChat(server, msg.channelId);
     const normalized = cid !== msg.channelId ? { ...msg, channelId: cid } : msg;
 
@@ -4081,11 +3530,6 @@ function saveMessage(serverId, msg) {
         if (!isChannelMuted(serverId, normalized.channelId)) {
             if (!server.unread) server.unread = {};
             server.unread[normalized.channelId] = (server.unread[normalized.channelId] || 0) + 1;
-            if ((normalized.text || "").includes("@" + (state.username || ""))) {
-                if (!server.mentions) server.mentions = {};
-                server.mentions[normalized.channelId] = true;
-            }
-            _recomputeUnreadTotals();
         }
         updateChannelSidebar(serverId);
     }
@@ -4190,16 +3634,7 @@ function mergeMessageHistoryIntoServer(server, incoming) {
                 seen.add(m.id);
             }
         }
-        // Chronological by epoch timestamp (Discord-style: oldest at top,
-        // newest at bottom). Previously this sorted by the "HH:MM" display
-        // string, which scrambled cross-midnight history and floated
-        // timeless messages to the top after every refresh/resync.
-        target.sort((a, b) => {
-            const ta = Number(a.timestamp) || 0;
-            const tb = Number(b.timestamp) || 0;
-            if (ta !== tb) return ta - tb;
-            return String(a.time || "").localeCompare(String(b.time || ""), "tr");
-        });
+        target.sort((a, b) => String(a.time || "").localeCompare(String(b.time || ""), "tr"));
     });
 }
 
@@ -4209,7 +3644,7 @@ async function createServer(name) {
     const res = await scordFetch(`${API_BASE}/rooms`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, owner_id: state.peerId, token: localStorage.getItem("scord_token") || "" }),
+        body: JSON.stringify({ name, owner_id: state.peerId }),
     });
     if (!res.ok) {
         console.error("[Create] Failed to create server:", res.status);
@@ -4220,13 +3655,6 @@ async function createServer(name) {
     const created = await res.json();
     const room_id = created.room_id;
     const inviteCode = created.invite_code || "";
-    if (created.owner_key) {
-        try {
-            const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-            keys[room_id] = created.owner_key;
-            localStorage.setItem("scordOwnerKeys", JSON.stringify(keys));
-        } catch (e) {}
-    }
 
     console.log("[Create] Server created:", room_id);
 
@@ -4234,11 +3662,7 @@ async function createServer(name) {
         id: room_id,
         name: name,
         ownerId: state.peerId,
-        ownerUsername: state.username,
-        createdAt: Date.now(),
-        administrators: [{ peer_id: state.peerId, username: state.username, role: "owner" }],
         inviteCode,
-        is_public: true,
         channels: [
             { id: "ch-genel", name: "genel", type: "text" },
             { id: "ch-duyurular", name: "duyurular", type: "text" },
@@ -4274,7 +3698,7 @@ async function createServer(name) {
     if (server.channels && server.channels.length > 0) {
         showChatView(server.id, server.channels[0].id);
     }
-    toast(`"${name}" alanı oluşturuldu.`, "success");
+    toast(`"${name}" sunucusu oluşturuldu! 🎉`, "success");
     return server;
 }
 
@@ -4296,30 +3720,39 @@ function promptAddChannel(serverId, type) {
 
 async function submitAddChannel(serverId, type) {
     const nameInput = document.getElementById("new-ch-name");
-    const name = nameInput.value.trim().toLowerCase().replace(/\s+/g, '-');
-    if (!name) return toast("Bir kanal adı girmelisin.", "error");
+    const name = (nameInput?.value || "").trim().toLowerCase().replace(/\s+/g, '-');
+    if (!name) { toast("Bir kanal adı girmelisin.", "error"); return false; }
 
-    const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-    const res = await scordFetch(`${API_BASE}/rooms/${serverId}/channels`, {
+    try {
+    const res = await fetch(`${API_BASE}/rooms/${serverId}/channels`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, type, ...(keys[serverId] ? { owner_key: keys[serverId] } : {}) })
+        body: JSON.stringify({ name, type })
     });
-    const newCh = await res.json();
-
-    if (newCh.error) return toast(newCh.error, "error");
+    const newCh = await res.json().catch(() => null);
+    if (!res.ok || !newCh || newCh.error || typeof newCh.id !== "string" || !newCh.id || typeof newCh.name !== "string" || !["text", "voice"].includes(newCh.type)) {
+        const detail = typeof newCh?.error === "string" ? newCh.error : typeof newCh?.detail === "string" ? newCh.detail : "Kanal oluşturulamadı. Tekrar deneyebilirsin.";
+        toast(detail, "error");
+        return false;
+    }
 
     const server = state.servers.find(s => s.id === serverId);
     if (server) {
-        server.channels.push(newCh);
+        if (!server.channels) server.channels = [];
+        if (!server.channels.some(channel => channel.id === newCh.id)) server.channels.push(newCh);
         if (state.mesh) {
             state.mesh.broadcast({ type: "channel_create", payload: { serverId, channel: newCh } });
         }
         updateChannelSidebar(serverId);
     }
 
-    hideModal();
+    if (document.getElementById("new-ch-name") === nameInput) hideModal();
     toast(`#${name} kanalı oluşturuldu.`, "success");
+    return true;
+    } catch (error) {
+        toast("Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.", "error");
+        return false;
+    }
 }
 
 async function deleteChannel(serverId, channelId) {
@@ -4331,8 +3764,7 @@ async function deleteChannel(serverId, channelId) {
     if (!confirm(`"#${channel.name}" kanalını silmek istediğine emin misin?`)) return;
 
     try {
-        const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-        const res = await scordFetch(`${API_BASE}/rooms/${serverId}/channels/${channelId}${keys[serverId] ? `?owner_key=${encodeURIComponent(keys[serverId])}` : ""}`, { method: "DELETE" });
+        const res = await fetch(`${API_BASE}/rooms/${serverId}/channels/${channelId}`, { method: "DELETE" });
         const data = await res.json();
         if (data.success || res.ok) {
             server.channels = server.channels.filter(c => c.id !== channelId);
@@ -4365,11 +3797,10 @@ async function renameChannel(serverId, channelId) {
     if (!newName || newName === channel.name) return;
 
     try {
-        const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-        const res = await scordFetch(`${API_BASE}/rooms/${serverId}/channels/${channelId}`, {
+        const res = await fetch(`${API_BASE}/rooms/${serverId}/channels/${channelId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: newName.toLowerCase().replace(/\s+/g, '-'), ...(keys[serverId] ? { owner_key: keys[serverId] } : {}) })
+            body: JSON.stringify({ name: newName.toLowerCase().replace(/\s+/g, '-') })
         });
         const data = await res.json();
         if (data.success || res.ok) {
@@ -4399,8 +3830,9 @@ async function joinServer(roomId) {
     console.log("[Join] Joining server:", roomId);
 
     // Check room exists
-    const room = await scordFetch(`${API_BASE}/rooms/${encodeURIComponent(roomId)}`).then(r => r.json());
-    if (!room || room.error) {
+    const rooms = await fetch(`${API_BASE}/rooms`).then(r => r.json());
+    const room = rooms.find(r => r.room_id === roomId);
+    if (!room) {
         console.error("[Join] Room not found:", roomId);
         toast("Sunucu bulunamadı.", "error");
         return;
@@ -4433,11 +3865,7 @@ async function joinServer(roomId) {
         name: room.name,
         color,
         ownerId: room.owner_id,
-        ownerUsername: room.owner_username || "",
-        createdAt: room.created_at || Date.now(),
-        administrators: room.administrators || [],
         inviteCode: room.invite_code,
-        is_public: room.is_public !== false,
         channels: room.channels || [
             { id: "ch-genel", name: "genel", type: "text" },
             { id: "ch-duyurular", name: "duyurular", type: "text" },
@@ -4504,12 +3932,7 @@ function connectToRoom(roomId) {
     });
 
     attachMeshBroadcastSync(state.mesh, roomId);
-    state.mesh.connect(
-        state.username,
-        state.avatarColor,
-        state.avatarImage,
-        state.authToken || localStorage.getItem("scord_token") || ""
-    );
+    state.mesh.connect(state.username, state.avatarColor, state.avatarImage);
     startRttPingTimer();
     startMeshHealthPoll();
     refreshConnectionBadge();
@@ -4524,6 +3947,7 @@ function connectMesh(serverId) {
 
 /* ── P2P event handlers ───────────────────────────────────── */
 function handleIncomingP2P(fromPeerId, data, roomId) {
+    if (window.ScordDM?.receive(fromPeerId, data)) return;
     if (data && data.type === "broadcast" && data.payload && typeof data.payload === "object") {
         handleIncomingP2P(fromPeerId, data.payload, roomId);
         return;
@@ -4641,6 +4065,9 @@ function handleIncomingP2P(fromPeerId, data, roomId) {
             }
         }
     } else if (data.type === "dm" || data.type === "dm_relay") {
+        if (state.blockedPeers?.includes(fromPeerId) || window.ScordSocial?.getState?.()?.blocked?.[fromPeerId]) return;
+        if (!data.payload || typeof data.payload.text !== "string" || data.payload.text.length > 2000) return;
+        data.payload = { ...data.payload, authorId: fromPeerId };
         if (data.type === "dm_relay" && data.target && data.target !== state.peerId) {
             return;
         }
@@ -4656,21 +4083,8 @@ function handleIncomingP2P(fromPeerId, data, roomId) {
             toast(`Özel Mesaj (DM) - ${data.payload.author}: ${(data.payload.text || "").slice(0, 60)}`, "info");
         }
         if (data.payload.authorId !== state.peerId) {
-            if (!state._dmUnread) state._dmUnread = {};
-            state._dmUnread[fromPeerId] = (state._dmUnread[fromPeerId] || 0) + 1;
-            _recomputeUnreadTotals();
             if (state.notifSettings?.messageSound !== false) {
                 playSound(880, 150); // Slightly higher/longer chirp for DM
-            }
-        }
-    } else if (data.type === "dm_typing") {
-        if (state.activeDM === fromPeerId) {
-            const el = document.getElementById("dm-typing-indicator");
-            if (el) {
-                el.textContent = ((data.payload && data.payload.name) ? data.payload.name : "Kullanıcı") + " yazıyor...";
-                el.classList.remove("hidden");
-                clearTimeout(el._t);
-                el._t = setTimeout(() => el.classList.add("hidden"), 2500);
             }
         }
     } else if (data.type === "identity_announce" || data.type === "profile_update") {
@@ -4855,21 +4269,10 @@ function handleIncomingP2P(fromPeerId, data, roomId) {
             }
         }
     } else if (data.type === "msg_delete") {
-        const { channelId: delCh, msgId, tombstone } = data.payload || {};
+        const { channelId: delCh, msgId } = data.payload || {};
         const server = state.servers.find(s => s.id === roomId);
         if (server && delCh && msgId && server.messages?.[delCh]) {
-            server.messages[delCh] = server.messages[delCh].map(message => {
-                if (message.id !== msgId) return message;
-                return tombstone || {
-                    id: message.id,
-                    channelId: delCh,
-                    author: message.author,
-                    authorId: message.authorId,
-                    time: message.time,
-                    deleted: true,
-                    deletedAt: Date.now(),
-                };
-            });
+            server.messages[delCh] = server.messages[delCh].filter(m => m.id !== msgId);
             server.pinned_messages = (server.pinned_messages || []).filter(m => m.id !== msgId);
             if (state.activeServerId === roomId && state.activeChannelId === delCh) {
                 renderMessages(roomId, delCh);
@@ -5231,11 +4634,8 @@ function updateConnectionStatus(status) {
     } else if (key === "room_not_found") {
         if (t - (state._roomNFToastAt || 0) > 8000) {
             state._roomNFToastAt = t;
-            toast("Oda bulunamadı, sunucu listesi kontrol ediliyor...", "warning");
+            toast("Oda bulunamadı (sunucu yeniden başlamış olabilir). Sunucuyu yeniden oluşturup tekrar davet et.", "error");
         }
-        // p2p.js artık bu durumda sonsuz reconnect'i kendi kesiyor (terminal flag);
-        // burada tek seferlik reconcile ile silinmiş/kaybolmuş odayı ayırt ediyoruz.
-        handleRoomNotFound(state.mesh?.roomId || state.activeServerId);
     } else if (key === "server_error") {
         if (t - (state._srvErrToastAt || 0) > 8000) {
             state._srvErrToastAt = t;
@@ -5255,9 +4655,10 @@ function loadUserPrefs() {
             dm: o.dm !== false,
             join: o.join !== false,
             chatLevel,
+            messageSound: o.messageSound !== false,
         };
     } catch {
-        state.notifSettings = { chat: true, dm: true, join: true, chatLevel: "all" };
+        state.notifSettings = { chat: true, dm: true, join: true, chatLevel: "all", messageSound: true };
     }
     state.compactMode = localStorage.getItem("scord_compact_mode") === "1";
     document.body.classList.toggle("compact-mode", state.compactMode);
@@ -5274,7 +4675,6 @@ function applyFocusModeButton() {
     if (!btn || !app) return;
     const on = app.getAttribute("data-scord-focus") === "1";
     btn.classList.toggle("active", on);
-    btn.setAttribute("aria-pressed", String(on));
     btn.title = on ? "Odak modunu kapat (üyeleri göster)" : "Odak modu (üye panelini gizle)";
 }
 
@@ -5337,6 +4737,15 @@ function isChatScrolledUp() {
     const area = document.getElementById("messages-area");
     if (!area) return false;
     return area.scrollHeight - area.scrollTop - area.clientHeight > 100;
+}
+
+function wireMessagesScroll() {
+    const area = document.getElementById("messages-area");
+    if (!area || area.dataset.scordScrollWired) return;
+    area.dataset.scordScrollWired = "1";
+    area.addEventListener("scroll", () => {
+        if (!isChatScrolledUp()) hideNewMsgsChip();
+    });
 }
 
 // Consolidated above
@@ -5447,10 +4856,7 @@ async function joinVoiceChannel(channelId) {
         const gainNode = state.audioCtx.createGain();
         gainNode.gain.value = state.voiceSettings?.volume || 1;
         const gateNode = state.audioCtx.createGain();
-        // Varsayılan: gate KAPALI (gateEnabled=false) — mikrofon her zaman açık.
-        // Gate açıkken konuşma başındaki ~100ms'lik hece analyser eşiği aşana
-        // kadar kesiliyordu ("kelime başları kırpılıyor" şikayetinin kaynağı).
-        gateNode.gain.value = state.voiceSettings?.gateEnabled ? 0 : 1;
+        gateNode.gain.value = 0;
         state.voiceGateNode = gateNode;
 
         const filterNode = state.audioCtx.createBiquadFilter();
@@ -5509,17 +4915,14 @@ async function joinVoiceChannel(channelId) {
 
             const holdMs = SCORD_T().VOICE_SPEAKING_HOLD_MS ?? 250;
             const isSpeaking = (Date.now() - (state._lastSpeakTime || 0)) < holdMs;
-            const gateEnabled = state.voiceSettings?.gateEnabled === true;
-            const targetGain = !gateEnabled || isSpeaking || state.voiceSettings?.inputMode === "ptt" ? 1 : 0;
-            if (gateEnabled) {
-                try {
-                    const nowAudio = state.audioCtx.currentTime;
-                    const release = Number(state.voiceSettings?.gateRelease ?? 0.09);
-                    const attack = Number(state.voiceSettings?.gateAttack ?? 0.012);
-                    gateNode.gain.cancelScheduledValues(nowAudio);
-                    gateNode.gain.setTargetAtTime(targetGain, nowAudio, targetGain ? attack : release);
-                } catch { gateNode.gain.value = targetGain; }
-            }
+            const targetGain = isSpeaking || state.voiceSettings?.inputMode === "ptt" ? 1 : 0;
+            try {
+                const nowAudio = state.audioCtx.currentTime;
+                const release = Number(state.voiceSettings?.gateRelease ?? 0.09);
+                const attack = Number(state.voiceSettings?.gateAttack ?? 0.012);
+                gateNode.gain.cancelScheduledValues(nowAudio);
+                gateNode.gain.setTargetAtTime(targetGain, nowAudio, targetGain ? attack : release);
+            } catch { gateNode.gain.value = targetGain; }
 
             if (isSpeaking !== state.isSpeaking) {
                 state.isSpeaking = isSpeaking;
@@ -5569,9 +4972,6 @@ async function joinVoiceChannel(channelId) {
         isSharingScreen: !!getLocalShareStream(),
         isSharingCamera: !!state.cameraStream
     });
-    if (state.muted || state.deafened) {
-        meshBroadcastReliable({ type: "voice_mute_status", peerId: state.peerId, muted: state.muted, deafened: state.deafened });
-    }
 
     // Request voice state from existing participants
     setTimeout(() => {
@@ -5836,6 +5236,10 @@ function renderMusicBotPanel() {
         <button class="mbot-btn" id="mbot-pause-btn" title="${playing ? "Duraklat" : "Devam Et"}">${playing ? "⏸️" : "▶️"}</button>
         <button class="mbot-btn mbot-btn--danger" id="mbot-stop-btn" title="Durdur">⏹️</button>
       ` : '<span style="font-size:11px;color:var(--text-muted);">Ses çalıyor...</span>'}
+      <div class="mbot-vol-wrap">
+        <span style="font-size:12px;">🔊</span>
+        <input type="range" class="mbot-vol-slider" id="mbot-vol-slider" min="0" max="100" value="${mb.volume}" title="Ses Seviyesi (Kişisel)">
+      </div>
     </div>
     ` : vidId ? `
     <div class="mbot-now-playing">
@@ -5850,6 +5254,10 @@ function renderMusicBotPanel() {
         <button class="mbot-btn" id="mbot-pause-btn" title="${playing ? "Duraklat" : "Devam Et"}">${playing ? "⏸️" : "▶️"}</button>
         <button class="mbot-btn mbot-btn--danger" id="mbot-stop-btn" title="Durdur">⏹️</button>
       ` : ""}
+      <div class="mbot-vol-wrap">
+        <span style="font-size:12px;">🔊</span>
+        <input type="range" class="mbot-vol-slider" id="mbot-vol-slider" min="0" max="100" value="${mb.volume}" title="Ses Seviyesi (Kişisel)">
+      </div>
     </div>
     ` : `
     <div class="mbot-idle">
@@ -5866,7 +5274,16 @@ function renderMusicBotPanel() {
     `}
     `;
 
-    // Volume is controlled via music dock only
+    // Volume slider (always present when playing)
+    const volSlider = document.getElementById("mbot-vol-slider");
+    if (volSlider) {
+        volSlider.oninput = (e) => {
+            mb.volume = parseInt(e.target.value);
+            if (mb.player && typeof mb.player.setVolume === "function") {
+                mb.player.setVolume(mb.volume);
+            }
+        };
+    }
 
     if (isHost) {
         const pauseBtn = document.getElementById("mbot-pause-btn");
@@ -5975,6 +5392,21 @@ function handleMusicCommand(text) {
     return true;
 }
 
+const _voiceRenderTicks = new Map();
+function renderVoiceParticipantsFast(serverId, channelId, reason = "default") {
+    const key = `${serverId}:${channelId}`;
+    const nowMs = performance.now();
+    const prev = _voiceRenderTicks.get(key) || { at: 0, raf: 0 };
+    const minGap = reason === "speaking" ? 90 : 32;
+    if (prev.raf) return;
+    if (nowMs - prev.at < minGap) return;
+    const raf = requestAnimationFrame(() => {
+        _voiceRenderTicks.set(key, { at: performance.now(), raf: 0 });
+        renderVoiceParticipants(serverId, channelId);
+    });
+    _voiceRenderTicks.set(key, { at: prev.at, raf });
+}
+
 function renderVoiceParticipants(serverId, channelId) {
 
     const server = state.servers.find(s => s.id === serverId);
@@ -5992,9 +5424,9 @@ function renderVoiceParticipants(serverId, channelId) {
         container.className = "voice-participants";
         container.innerHTML = `
           <div class="voice-empty-state">
-            <span class="voice-empty-state-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg></span>
+            <span class="voice-empty-state-icon" aria-hidden="true">🎙️</span>
             <h4>Burada henüz kimse yok</h4>
-            <p>Arkadaşlarını davet et veya aşağıdan kanala katıl. Ses uçtan uca aktarılır.</p>
+            <p>Arkadaşlarını davet et veya aşağıdan kanala katıl. Ses P2P üzerinden aktarılır.</p>
           </div>`;
         updateVoiceSessionMeta();
         return;
@@ -6175,9 +5607,15 @@ function renderVoiceParticipants(serverId, channelId) {
             if (videoEl && videoEl.parentNode === card) videoEl.remove();
         }
 
-        // Screen sharing - dblclick to fullscreen
+        // Watch button appears as soon as someone is "sharing" — this is the ONLY
+        // way to open the full-screen overlay (no auto preview).
         if (hasVideoTrack) {
-            card.ondblclick = function(e) { e.stopPropagation(); if (typeof openScreenOverlay === "function") openScreenOverlay(m.peer_id, displayName); };
+            card.ondblclick = (e) => { e.stopPropagation(); openScreenOverlay(m.peer_id, displayName); };
+            /* legacy watch button removed
+            watchBtn.disabled = !hasVideoTrack;
+            watchBtn.textContent = hasVideoTrack ? "İzle 🔍" : "Yükleniyor…";
+            watchBtn.onclick = (e) => { e.stopPropagation(); openScreenOverlay(m.peer_id, m.username); };
+            */
         } else {
             card.ondblclick = null;
         }
@@ -6345,6 +5783,10 @@ function openScreenOverlay(peerId, username) {
         setTimeout(() => document.addEventListener("click", closeMenu), 10);
     };
 
+    const label = document.createElement("div");
+    label.className = "screen-overlay-label";
+    label.textContent = `${username || "Yayın"} — izle`;
+
     const bigVideo = document.createElement("video");
     bigVideo.autoplay = true;
     bigVideo.playsInline = true;
@@ -6399,9 +5841,7 @@ function openScreenOverlay(peerId, username) {
     obs.observe(document.body, { childList: true });
 
     overlay.appendChild(closeBtn);
-    // Label removed - clean overlay
-    // overlay.appendChild(label);
-
+    overlay.appendChild(label);
     overlay.appendChild(bigVideo);
     document.body.appendChild(overlay);
 }
@@ -6411,10 +5851,10 @@ function openScreenOverlay(peerId, username) {
 /* ── Modals ───────────────────────────────────────────────── */
 function openCreateServerModal() {
     showModal(
-        "Alan Oluştur",
-        `<label class="modal-label">Alan Adı</label>
-     <input class="modal-input" id="new-server-name" placeholder="Alanım..." maxlength="50" />
-      <p class="modal-info">Alanın oluşturulduğunda diğer kullanıcılar davet koduyla katılabilir. Mesaj ve medya mümkün olduğunda doğrudan bağlantılardan akar.</p>`,
+        "Sunucu Oluştur",
+        `<label class="modal-label">Sunucu Adı</label>
+     <input class="modal-input" id="new-server-name" placeholder="Sunucuma..." maxlength="50" />
+     <p class="modal-info">Sunucun oluşturulduğunda diğer kullanıcılar ana sayfadan bulup katılabilir. Tüm iletişim P2P üzerinden gerçekleşir.</p>`,
         `<button class="btn-secondary" onclick="hideModal()">İptal</button>
      <button class="btn-primary" style="width:auto;padding:10px 24px" onclick="onCreateServer()">Oluştur</button>`
     );
@@ -6507,7 +5947,7 @@ function openSettingsModal() {
           <div class="form-group">
             <label class="modal-label">Profil Fotoğrafı</label>
             <input type="file" id="settings-avatar-upload" accept="image/*" class="modal-input" style="padding:6px" />
-            <p class="modal-info" style="margin-top:10px">Max ~500KB önerilir.</p>
+            <p class="modal-info" style="margin-top:10px">Max ~500KB önerilir (P2P için).</p>
           </div>
           <div class="form-group" style="margin-bottom:14px">
             <label class="modal-label">Avatar URL (dosya yerine)</label>
@@ -6582,8 +6022,8 @@ function openSettingsModal() {
             </select>
           </div>
           <div class="form-group" style="margin-bottom:12px">
-            <label class="modal-label">Giriş Sesi — <span id="vol-label">${Math.round((vs.volume || 1) * 100)}%</span></label>
-            <input type="range" id="settings-volume" min="0" max="3" step="0.1" value="${vs.volume || 1}" style="width:100%" oninput="document.getElementById('vol-label').textContent=Math.round(this.value*100)+'%'" />
+            <label class="modal-label">Giriş Sesi — <span id="vol-label">${Math.round((vs.volume ?? 1) * 100)}%</span></label>
+            <input type="range" id="settings-volume" min="0" max="3" step="0.1" value="${vs.volume ?? 1}" style="width:100%" oninput="document.getElementById('vol-label').textContent=Math.round(this.value*100)+'%'" />
           </div>
           <div class="form-group" style="margin-bottom:10px">
             <label class="modal-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
@@ -6663,7 +6103,7 @@ function openSettingsModal() {
         </div>
         <div id="s-hakkinda" class="s-panel" style="display:none">
           <p style="font-size:18px;font-weight:700;margin-bottom:6px;color:var(--text-primary)">SCORD</p>
-           <p class="modal-info">Sürüm 4.0 — Hybrid Mesh</p>
+          <p class="modal-info">Sürüm 4.0 — Hybrid P2P Mesh</p>
           <p class="modal-info" style="margin-top:8px;line-height:1.6">Tüm mesaj, ses ve dosya transferleri doğrudan WebRTC üzerinden gerçekleşir. Sunucu yalnızca eşleştirme için kullanılır — BitTorrent tracker gibi.</p>
           <label class="modal-label" style="margin-top:16px;margin-bottom:6px;display:block">Peer ID</label>
           <div class="peer-id-display">${state.peerId || 'Bilinmiyor'}</div>
@@ -6840,7 +6280,6 @@ function showContextMenu(peerId, username, x, y) {
         }
         if (server.ownerId !== peerId) {
             addItem("🚪", "Sunucudan At", () => kickPeer(peerId, username), true);
-            addItem("⛔", "Sunucudan Yasakla", () => banPeer(peerId, username), true);
         }
     }
 
@@ -6899,10 +6338,6 @@ function showMsgContextMenu(msg, x, y) {
         });
     });
 
-    if (!isAuthor) {
-        addItem("⚑", "Mesajı Raporla", () => openMessageReportModal(msg), true);
-    }
-
     if (canMod) {
         const isPinned = !!(msg.isPinned || server.pinned_messages?.some(p => p.id === msg.id));
         addItem("📌", isPinned ? "Sabitlemeyi Kaldır" : "Mesajı Sabitle", () => {
@@ -6919,7 +6354,7 @@ function showMsgContextMenu(msg, x, y) {
             const live = server.messages?.[msg.channelId]?.find(m => m.id === msg.id);
             if (live) live.isPinned = msg.isPinned;
             renderMessages(state.activeServerId, state.activeChannelId);
-            scordFetch(`${API_BASE}/rooms/${state.activeServerId}/pin`, {
+            fetch(`${API_BASE}/rooms/${state.activeServerId}/pin`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ message: msg }),
@@ -6940,7 +6375,7 @@ function showMsgContextMenu(msg, x, y) {
     }, 10);
 }
 
-async function deleteChatMessage(msg) {
+function deleteChatMessage(msg) {
     const server = state.servers.find(s => s.id === state.activeServerId);
     if (!server) return;
 
@@ -6952,44 +6387,11 @@ async function deleteChatMessage(msg) {
     // Add to edit history before deleting
     addMessageToHistory(server.id, channelId, msg, 'delete');
 
-    const previousMessages = [...server.messages[channelId]];
-    const previousPins = [...(server.pinned_messages || [])];
-    const deleteOpId = genId();
-    const tombstone = {
-        id: msg.id,
-        channelId,
-        author: msg.author,
-        authorId: msg.authorId,
-        time: msg.time,
-        deleted: true,
-        deletedAt: Date.now(),
-        _localDeleteOp: deleteOpId,
-    };
-    server.messages[channelId] = server.messages[channelId].map(m => m.id === msg.id ? tombstone : m);
+    server.messages[channelId] = server.messages[channelId].filter(m => m.id !== msg.id);
     server.pinned_messages = (server.pinned_messages || []).filter(m => m.id !== msg.id);
+    meshBroadcastReliable({ type: "msg_delete", payload: { channelId, msgId: msg.id } });
     renderMessages(state.activeServerId, state.activeChannelId);
-    try {
-        const response = await scordFetch(`${API_BASE}/rooms/${encodeURIComponent(state.activeServerId)}/messages/${encodeURIComponent(msg.id)}?channel_id=${encodeURIComponent(channelId)}`, {
-            method: "DELETE",
-        });
-        if (!response.ok) throw new Error(`delete failed: ${response.status}`);
-        const body = await response.json().catch(() => ({}));
-        const persisted = body.message || tombstone;
-        server.messages[channelId] = server.messages[channelId].map(m => m.id === msg.id ? persisted : m);
-        meshBroadcastReliable({ type: "msg_delete", payload: { channelId, msgId: msg.id, tombstone: persisted } });
-        renderMessages(state.activeServerId, state.activeChannelId);
-        toast("Mesaj silindi.", "info");
-    } catch (error) {
-        const current = server.messages[channelId].find(m => m.id === msg.id);
-        if (current?._localDeleteOp === deleteOpId) {
-            const original = previousMessages.find(m => m.id === msg.id);
-            server.messages[channelId] = server.messages[channelId].map(m => m.id === msg.id ? original : m);
-            server.pinned_messages = previousPins;
-            renderMessages(state.activeServerId, state.activeChannelId);
-            toast("Mesaj silinemedi; içerik geri yüklendi.", "error");
-        }
-        console.warn("[Chat] server delete failed:", error);
-    }
+    toast("Mesaj silindi.", "info");
 }
 
 // Message Edit/Delete History System
@@ -7013,7 +6415,7 @@ function addMessageToHistory(serverId, channelId, message, action) {
     saveMessageHistoryToStorage(serverId);
 }
 
-async function editMessage(serverId, channelId, messageId, newText) {
+function editMessage(serverId, channelId, messageId, newText) {
     const server = state.servers.find(s => s.id === serverId);
     if (!server?.messages?.[channelId]) return;
 
@@ -7021,7 +6423,6 @@ async function editMessage(serverId, channelId, messageId, newText) {
     if (messageIndex === -1) return;
 
     const originalMessage = server.messages[channelId][messageIndex];
-    const editOpId = genId();
 
     // Add to history
     addMessageToHistory(serverId, channelId, originalMessage, 'edit');
@@ -7031,46 +6432,25 @@ async function editMessage(serverId, channelId, messageId, newText) {
         ...originalMessage,
         text: newText,
         edited: true,
-        editedAt: Date.now(),
-        _localEditOp: editOpId,
+        editedAt: Date.now()
     };
 
-    renderMessages(serverId, channelId);
-    try {
-        const response = await scordFetch(`${API_BASE}/rooms/${encodeURIComponent(serverId)}/messages/${encodeURIComponent(messageId)}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ channel_id: channelId, text: newText }),
-        });
-        if (!response.ok) throw new Error(`edit failed: ${response.status}`);
-        const body = await response.json();
-        const persisted = body.message || server.messages[channelId][messageIndex];
-        const currentIndex = server.messages[channelId].findIndex(m => m.id === messageId);
-        const current = currentIndex >= 0 ? server.messages[channelId][currentIndex] : null;
-        if (!current || current.deleted || current._localEditOp !== editOpId) return;
-        server.messages[channelId][currentIndex] = persisted;
-        meshBroadcastReliable({
+    // Broadcast edit
+    if (state.mesh) {
+        state.mesh.broadcast({
             type: "msg_edit",
             serverId,
             channelId,
             messageId,
-            newText: persisted.text,
-            message: persisted,
-            timestamp: persisted.editedAt || Date.now()
+            newText,
+            timestamp: Date.now()
         });
-        renderMessages(serverId, channelId);
-        saveMessageHistoryToStorage(serverId);
-        toast("Mesaj düzenlendi.", "info");
-    } catch (error) {
-        const currentIndex = server.messages[channelId].findIndex(m => m.id === messageId);
-        const current = currentIndex >= 0 ? server.messages[channelId][currentIndex] : null;
-        if (current?._localEditOp === editOpId && !current.deleted) {
-            server.messages[channelId][currentIndex] = originalMessage;
-            renderMessages(serverId, channelId);
-            toast("Mesaj düzenlenemedi; değişiklik geri alındı.", "error");
-        }
-        console.warn("[Chat] server edit failed:", error);
     }
+
+    // Update UI
+    renderMessages(serverId, channelId);
+    saveMessageHistoryToStorage(serverId);
+    toast("Mesaj düzenlendi.", "info");
 }
 
 function handleMessageEdit(data) {
@@ -7087,11 +6467,11 @@ function handleMessageEdit(data) {
     addMessageToHistory(serverId, channelId, originalMessage, 'edit');
 
     // Update message
-    server.messages[channelId][messageIndex] = data.message || {
+    server.messages[channelId][messageIndex] = {
         ...originalMessage,
         text: newText,
         edited: true,
-        editedAt: data.timestamp || Date.now()
+        editedAt: Date.now()
     };
 
     // Update UI if this channel is active
@@ -7132,7 +6512,7 @@ function showMessageHistory(serverId, channelId, messageId) {
                 </div>
             </div>
             <div class="history-content">
-                <div class="history-author">${escapeHtml(entry.author)}</div>
+                <div class="history-author">${entry.author}</div>
                 <div class="history-text">${parseMessageText(entry.message.text, serverId)}</div>
             </div>
         `;
@@ -7180,10 +6560,7 @@ function startMessageEdit(msg) {
     editInput.select();
 
     // Save on Enter, cancel on Escape
-    let settled = false;
     const saveEdit = () => {
-        if (settled) return;
-        settled = true;
         const newText = editInput.value.trim();
         if (newText && newText !== msg.text) {
             editMessage(state.activeServerId, msg.channelId, msg.id, newText);
@@ -7194,8 +6571,6 @@ function startMessageEdit(msg) {
     };
 
     const cancelEdit = () => {
-        if (settled) return;
-        settled = true;
         textEl.innerHTML = parseMessageText(msg.text, state.activeServerId);
     };
 
@@ -7265,25 +6640,6 @@ function voiceDisconnectPeer(peerId, username) {
     toast(`${username} ses kanalından çıkarıldı.`, "info");
 }
 
-function banPeer(peerId, username) {
-    const server = state.servers.find(s => s.id === state.activeServerId);
-    if (!server) return;
-    if (state.mesh) {
-        meshBroadcastReliable({ type: "force_kick", target: peerId });
-        sendServerEvent({ type: "force_kick", target: peerId });
-    }
-    scordFetch(`${API_BASE}/rooms/${encodeURIComponent(server.id)}/moderation/ban`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target_peer_id: peerId }),
-    }).then(r => {
-        if (!r.ok) console.warn("[Mod] ban API failed", r.status);
-    }).catch(e => console.warn("[Mod] ban API error", e));
-    server.members = (server.members || []).filter(m => m.peer_id !== peerId);
-    updateMembersPanel(state.activeServerId);
-    toast(`${username} sunucudan yasaklandı. ⛔`, "info");
-}
-
 function forceMutePeer(peerId, username) {
     if (!state.mesh) return;
     meshBroadcastReliable({ type: "force_mute", target: peerId });
@@ -7317,7 +6673,6 @@ function assignRole(peerId, role, server) {
 function leaveServer(serverId) {
     const idx = state.servers.findIndex(s => s.id === serverId);
     if (idx === -1) return;
-    leaveServerRemote(serverId);
     if (state.voiceChannelId) {
         try { leaveVoiceChannel(); } catch (e) {}
     }
@@ -7345,40 +6700,20 @@ function leaveServer(serverId) {
     } catch (e) {}
     // If identity store exists, also clean it
     try {
-        var identityPeerId = localStorage.getItem("scord_peer_id");
-        if (identityPeerId) {
-            var idKey = "scord_identity_" + identityPeerId;
+        var nick = localStorage.getItem("scord_username");
+        var pass = localStorage.getItem("scord_pass");
+        if (nick && pass) {
+            var idKey = "scord_identity_" + window._makeIdFromPass(nick, pass);
             var idData = JSON.parse(localStorage.getItem(idKey));
             if (idData && idData.servers) {
                 idData.servers = idData.servers.filter(function (s) { return s.id !== serverId; });
                 localStorage.setItem(idKey, JSON.stringify(idData));
             }
         }
-        var legacyNick = localStorage.getItem("scord_username");
-        var legacyPass = localStorage.getItem("scord_pass");
-        if (legacyNick && legacyPass) {
-            var legacyKey = legacyIdentityStorageKey(legacyNick, legacyPass);
-            var legacyData = JSON.parse(localStorage.getItem(legacyKey));
-            if (legacyData && legacyData.servers) {
-                legacyData.servers = legacyData.servers.filter(function (s) { return s.id !== serverId; });
-                localStorage.setItem(legacyKey, JSON.stringify(legacyData));
-            }
-        }
     } catch (e) {}
     renderServerRail();
     showHomeView();
     toast("Sunucudan ayrıldın.", "info");
-}
-
-async function leaveServerRemote(serverId) {
-    // Best-effort durable leave: drops the server_members row so counts,
-    // rejoin rights and WS access end server-side too. Local cleanup above
-    // already ran; a failure here only logs (offline leave still works).
-    try {
-        await scordFetch(`${API_BASE}/rooms/${encodeURIComponent(serverId)}/members/me`, { method: "DELETE" });
-    } catch (e) {
-        console.warn("[Leave] server persist failed:", e);
-    }
 }
 
 function toggleBlockStatus(peerId, username) {
@@ -7392,10 +6727,6 @@ function toggleBlockStatus(peerId, username) {
         toast(`@${username} engellendi. Artık mesajlarını ve sesini duymayacaksın.`, "info");
     }
     localStorage.setItem("scord_blocked_peers", JSON.stringify(state.blockedPeers));
-    const blockRequest = idx === -1
-        ? scordFetch(`${API_BASE}/friends/${encodeURIComponent(peerId)}/block`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) })
-        : scordFetch(`${API_BASE}/friends/${encodeURIComponent(peerId)}/block`, { method: "DELETE" });
-    blockRequest.catch(error => console.warn("[Friends] block sync failed:", error));
     updateMuteStates();
 
     // Refresh current views
@@ -7465,7 +6796,7 @@ function saveSettings() {
 
     // Refresh user bar UI
     const avatar = document.getElementById("user-bar-avatar");
-    if (avatar) applyAvatarToElement(avatar, state.avatarColor, state.avatarImage, state.username);
+    applyAvatarToElement(avatar, state.avatarColor, state.avatarImage, state.username);
     document.getElementById("user-bar-name").textContent = state.username;
 
     // Save voice settings
@@ -7479,6 +6810,7 @@ function saveSettings() {
 
     if (micId !== undefined) {
         state.voiceSettings = {
+            ...state.voiceSettings,
             micId, filter, volume: parseFloat(volume),
             noiseSuppression, echoCancellation,
             inputMode, pttKey
@@ -7491,9 +6823,9 @@ function saveSettings() {
         const track = state.originalMicStream.getAudioTracks()[0];
         if (track) {
             if (state.voiceSettings.inputMode === "ptt") {
-                track.enabled = !!state._pttActive;
+                track.enabled = !state.micMuted && !!state._pttActive;
             } else {
-                track.enabled = true;
+                track.enabled = !state.micMuted;
             }
         }
     }
@@ -7761,7 +7093,7 @@ function openServerSettingsModal() {
         else delete srv.channel_backgrounds[state.activeChannelId];
         // Server API'ye kaydet
         try {
-            await scordFetch(`${API_BASE}/rooms/${srv.id}/channel_background`, {
+            await fetch(`${API_BASE}/rooms/${srv.id}/channel_background`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ channel_id: state.activeChannelId, url: url || null }),
@@ -7781,11 +7113,10 @@ function openServerSettingsModal() {
         const srv = state.servers.find(s => s.id === state.activeServerId);
         if (!srv || srv.ownerId !== state.peerId) return;
         try {
-        const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-        const res = await scordFetch(`${API_BASE}/rooms/${srv.id}/invite_rotate`, {
+        const res = await fetch(`${API_BASE}/rooms/${srv.id}/invite_rotate`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ owner_id: state.peerId, ...(keys[srv.id] ? { owner_key: keys[srv.id] } : {}) }),
+                body: JSON.stringify({ owner_id: state.peerId }),
             });
             const data = await res.json();
             if (data.invite_code) {
@@ -7838,8 +7169,7 @@ function saveServerSettings() {
 
     // Server'a kaydet (API)
     if (typeof API_BASE !== "undefined") {
-        const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-        scordFetch(`${API_BASE}/rooms/${server.id}/settings`, {
+        fetch(`${API_BASE}/rooms/${server.id}/settings`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -7849,7 +7179,6 @@ function saveServerSettings() {
                 peer_roles: server.peer_roles,
                 channel_permissions: server.channel_permissions || {},
                 voicePermissionMode: server.voicePermissionMode,
-                ...(keys[server.id] ? { owner_key: keys[server.id] } : {}),
             }),
         }).catch(() => {});
     }
@@ -7884,8 +7213,9 @@ function saveServerSettings() {
 
 /* ── Direct Messaging ─────────────────────────────────────── */
 function openDM(peerId, name, avatarColor = null, avatarImage = null) {
+    window.ScordDM?.captureDraft();
+    window.ScordDM?.restore();
     state.activeDM = peerId;
-    if (state._dmUnread) { delete state._dmUnread[peerId]; _recomputeUnreadTotals(); }
     const peer = getPeerDisplaySafe(peerId, name, avatarColor, avatarImage);
     document.getElementById("dm-target-name").textContent = "@" + peer.name;
     const av = document.getElementById("dm-header-avatar");
@@ -7896,61 +7226,31 @@ function openDM(peerId, name, avatarColor = null, avatarImage = null) {
 
     addToRecentDMs(peerId, peer.name, peer.avatarColor, peer.avatarImage);
     showDMMainView(peerId, peer.name, peer.avatarColor, peer.avatarImage);
+    window.ScordDM?.restoreDraft();
     renderDMMessages(peerId);
-    pullDMHistory(peerId);
-    setTimeout(() => {
-        const input = document.getElementById("dm-main-input");
-        if (input) {
-            input.focus();
-            const draft = localStorage.getItem("scord_draft_" + peerId);
-            if (draft) input.value = draft;
-        }
-    }, 80);
+    setTimeout(() => document.getElementById("dm-main-input")?.focus(), 80);
 }
-
-async function pullDMHistory(peerId) {
-    // Offline/öteki-cihaz mesajlarını sunucu deposundan yakala: id'ye göre
-    // birleştir, sırala, yerelde sakla, açıksa yeniden çiz.
-    if (!peerId) return;
-    try {
-        const res = await scordFetch(`${API_BASE}/dm/${encodeURIComponent(peerId)}/messages?limit=200`);
-        if (!res.ok) return;
-        const data = await res.json().catch(() => ({}));
-        const remote = (data && data.messages) || [];
-        if (!remote.length) return;
-        if (!state.dms) state.dms = {};
-        const local = state.dms[peerId] || [];
-        const seen = new Set(local.map(m => m && m.id).filter(Boolean));
-        let added = 0;
-        for (const m of remote) {
-            if (!m) continue;
-            if (m.id && seen.has(m.id)) continue;
-            if (!m.id && local.some(l => l.text === m.text && Math.abs((l.timestamp || 0) - (m.timestamp || 0)) < 2000)) continue;
-            local.push(m);
-            if (m.id) seen.add(m.id);
-            added++;
-        }
-        if (!added) return;
-        local.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-        state.dms[peerId] = local.slice(-500);
-        try { localStorage.setItem("scord_dms", JSON.stringify(state.dms)); } catch (e) {}
-        if (state.activeDM === peerId && typeof renderDMMessages === "function") renderDMMessages(peerId);
-    } catch (e) {
-        console.warn("[DM] history pull failed:", e);
-    }
-}
-window.pullDMHistory = pullDMHistory;
 
 function addToRecentDMs(peerId, name, avatarColor, avatarImage) {
     if (!state.recentDMs) state.recentDMs = [];
-    const idx = state.recentDMs.findIndex(d => d.peerId === peerId);
-    if (idx !== -1) state.recentDMs.splice(idx, 1);
+    state.recentDMs = state.recentDMs.filter(d => d.peerId !== peerId);
 
     state.recentDMs.unshift({ peerId, name, avatarColor, avatarImage });
     if (state.recentDMs.length > 50) state.recentDMs.pop();
 
     localStorage.setItem("scord_recent_dms", JSON.stringify(state.recentDMs));
     if (!state.activeServerId) renderHomeSidebar();
+}
+
+function uniqueDMContacts(rows, query = "") {
+    const seen = new Set();
+    const q = String(query).trim().toLocaleLowerCase("tr-TR");
+    return rows.filter(row => {
+        if (!row.peerId || seen.has(row.peerId)) return false;
+        if (q && !String(row.name || "").toLocaleLowerCase("tr-TR").includes(q)) return false;
+        seen.add(row.peerId);
+        return true;
+    });
 }
 
 function renderHomeSidebar() {
@@ -7967,7 +7267,8 @@ function renderHomeSidebar() {
     homeItem.innerHTML = `<span class="ch-icon">@</span><span class="ch-name">Arkadaslar</span>`;
     homeItem.onclick = () => {
         hideDMMainView(true);
-        if (typeof showScordFriendsDirectory === "function") showScordFriendsDirectory();
+        document.getElementById("home-view")?.classList.remove("hidden");
+        document.querySelector("#home-view .home-hero")?.classList.remove("hidden");
     };
     list.appendChild(homeItem);
 
@@ -7994,11 +7295,8 @@ function renderHomeSidebar() {
                 kind: "friend",
             })),
         ];
-        const seen = new Set();
-        rows
-            .filter(row => row.peerId && !seen.has(row.peerId) && (!q || String(row.name || "").toLowerCase().includes(q)))
+        uniqueDMContacts(rows, query)
             .forEach(row => {
-                seen.add(row.peerId);
                 const item = createSidebarItem(row.name || "Kullanici", row.avatarColor, row.avatarImage, () => openDM(row.peerId, row.name, row.avatarColor, row.avatarImage), row.peerId);
                 if (state.activeDM === row.peerId) item.classList.add("active");
                 dmList.appendChild(item);
@@ -8027,10 +7325,7 @@ function renderHomeSidebar() {
         empty.textContent = "Henüz arkadaşın yok.";
         list.appendChild(empty);
     } else {
-        var recentIds = new Set((state.recentDMs || []).map(function(d) { return d.peerId; }));
         state.friends.forEach(f => {
-            // Skip if already shown in DM section
-            if (recentIds.has(f.peerId)) return;
             const item = createSidebarItem(f.name || f.username, f.avatarColor, f.avatarImage, () => openDM(f.peerId, f.name || f.username, f.avatarColor, f.avatarImage), f.peerId);
             if (state.activeDM === f.peerId) item.classList.add("active");
             list.appendChild(item);
@@ -8042,38 +7337,28 @@ function createSidebarItem(name, color, image, onclick, peerId = "") {
     const item = document.createElement("div");
     item.className = "channel-item dm-sidebar-item";
     item.dataset.peerId = peerId;
-    item.style.padding = "6px 10px";
+    item.style.padding = "6px 12px";
     item.style.display = "flex";
     item.style.alignItems = "center";
     item.style.gap = "8px";
 
-    const avWrap = document.createElement("div");
-    avWrap.style.position = "relative";
-    avWrap.style.flexShrink = "0";
     const av = document.createElement("div");
-    av.style.width = "32px"; av.style.height = "32px"; av.style.borderRadius = "50%"; av.style.flexShrink = "0";
+    av.style.width = "32px";
+    av.style.height = "32px";
+    av.style.borderRadius = "50%";
+    av.style.flexShrink = "0";
     applyAvatarToElement(av, color, image, name);
-    var dot = document.createElement("span");
-    dot.className = "dm-status-dot";
-    dot.style.cssText = "position:absolute;bottom:-1px;right:-1px;width:10px;height:10px;border-radius:50%;border:2px solid var(--bg-primary,#0e0e1a);";
-    var isOnline = peerId && state.peerStatuses?.[peerId]?.status && state.peerStatuses[peerId].status !== "offline";
-    dot.style.background = isOnline ? "#3ba55c" : "#747f8d";
-    avWrap.appendChild(av); avWrap.appendChild(dot);
 
     const nameText = document.createElement("span");
     nameText.textContent = name;
-    nameText.style.cssText = "flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;";
+    nameText.style.flex = "1";
+    nameText.style.whiteSpace = "nowrap";
+    nameText.style.overflow = "hidden";
+    nameText.style.textOverflow = "ellipsis";
 
-    var callBtn = document.createElement("button");
-    callBtn.innerHTML = "📞";
-    callBtn.style.cssText = "width:28px;height:28px;border:none;border-radius:6px;background:transparent;color:var(--text-muted);cursor:pointer;font-size:13px;display:none;align-items:center;justify-content:center;flex-shrink:0;";
-    callBtn.title = "Sesli ara";
-    callBtn.onclick = function(e) { e.stopPropagation(); if (typeof startDirectCall === "function") startDirectCall(peerId); };
-
-    item.appendChild(avWrap); item.appendChild(nameText); item.appendChild(callBtn);
+    item.appendChild(av);
+    item.appendChild(nameText);
     item.onclick = onclick;
-    item.onmouseover = function() { callBtn.style.display = "flex"; };
-    item.onmouseout = function() { callBtn.style.display = "none"; };
     
     // Right click menu for closing DMs
     item.oncontextmenu = (e) => {
@@ -8169,7 +7454,6 @@ function ensureDMMainView() {
           <button type="button" class="dm-close-btn" id="dm-main-close-btn" title="Sohbeti kapat">x</button>
         </div>
         <div id="dm-call-strip" class="dm-call-strip hidden"></div>
-        <div id="dm-typing-indicator" class="dm-typing-indicator hidden" style="font-size:12px;color:var(--text-muted);padding:2px 16px;min-height:18px;"></div>
         <div class="dm-body" id="dm-main-messages-area"></div>
         <div class="dm-input-area">
           <textarea id="dm-main-input" rows="1" placeholder="Mesaj yaz..." maxlength="2000" autocomplete="off"></textarea>
@@ -8186,19 +7470,11 @@ function ensureDMMainView() {
             sendDM();
         }
     });
-    view.querySelector("#dm-main-input")?.addEventListener("input", (e) => {
-        const peerId = state.activeDM;
-        if (!peerId) return;
-        const text = e.target.value;
-        if (text) localStorage.setItem("scord_draft_" + peerId, text);
-        else localStorage.removeItem("scord_draft_" + peerId);
-        if (text && state.mesh && state.mesh.ws && state.mesh.ws.readyState === WebSocket.OPEN && typeof state.mesh.sendSignal === "function") {
-            state.mesh.sendSignal({ type: "dm_typing", target: peerId, payload: { name: state.username } });
-        }
-    });
     view.querySelector("#dm-main-close-btn")?.addEventListener("click", () => hideDMMainView(true));
     view.querySelector("#dm-main-call-btn")?.addEventListener("click", () => startDirectCall(state.activeDM));
     view.querySelector("#dm-main-search-input")?.addEventListener("input", renderDMMainSearch);
+    window.ScordIcons?.decorate(view.querySelector("#dm-main-send-btn"), "send", "Mesaj gönder");
+    window.ScordIcons?.decorate(view.querySelector("#dm-main-close-btn"), "close", "Sohbeti kapat");
     return view;
 }
 
@@ -8210,8 +7486,6 @@ function showDMMainView(peerId, name, avatarColor, avatarImage) {
     document.getElementById("chat-view")?.classList.add("hidden");
     document.getElementById("voice-view")?.classList.add("hidden");
     document.querySelector("#home-view .home-hero")?.classList.add("hidden");
-    document.getElementById("scord-friends-directory")?.classList.add("hidden");
-    document.getElementById("scord-server-discovery")?.classList.add("hidden");
     view.classList.remove("hidden");
     document.getElementById("sidebar-server-name").textContent = "Direkt Mesajlar";
     document.querySelectorAll(".rail-icon").forEach(el => el.classList.remove("active"));
@@ -8228,6 +7502,7 @@ function showDMMainView(peerId, name, avatarColor, avatarImage) {
 }
 
 function hideDMMainView(clearActive = false) {
+    window.ScordDM?.captureDraft();
     const view = document.getElementById("dm-main-view");
     if (view) view.classList.add("hidden");
     document.getElementById("home-view")?.classList.remove("home-dm-active");
@@ -8254,19 +7529,18 @@ function renderDMCallStrip() {
     strip.classList.remove("hidden");
     strip.innerHTML = `
       <div class="dm-call-strip-copy">
-        <strong>${call.status === "active" ? "🔊 Gorusme aktif" : "📞 Araniyor..."}</strong>
+        <strong>${call.status === "active" ? "Ozel arama aktif" : "Ozel arama"}</strong>
         <span>${escapeHtml(labels.join(", "))}${more}</span>
       </div>
-      <div class="dm-call-strip-actions" style="display:flex;gap:4px;">
-        <button type="button" class="dm-call-strip-btn" id="dm-call-strip-mute" title="Mikrofon Ac/Kapat">${state.muted ? "🔇" : "🎤"}</button>
-        <button type="button" class="dm-call-strip-btn" id="dm-call-strip-screen" title="Ekran Paylas">🖥️</button>
-        <button type="button" class="dm-call-strip-btn" id="dm-call-strip-join">${state.voiceChannelId === call.channelId ? "🔊 Bagli" : "🔊 Katil"}</button>
-        <button type="button" class="dm-call-strip-btn danger" id="dm-call-strip-end">🔴 Bitir</button>
+      <div class="dm-call-strip-actions">
+        <button type="button" class="dm-call-strip-btn" id="dm-call-strip-join">${state.voiceChannelId === call.channelId ? "Konusmadasin" : "Katil"}</button>
+        <button type="button" class="dm-call-strip-btn" id="dm-call-strip-add">Kisi Ekle</button>
+        <button type="button" class="dm-call-strip-btn danger" id="dm-call-strip-end">Bitir</button>
       </div>`;
-    strip.querySelector("#dm-call-strip-mute")?.addEventListener("click", function() { if (typeof toggleMicrophone === "function") toggleMicrophone(); });
-    strip.querySelector("#dm-call-strip-screen")?.addEventListener("click", function() { if (typeof window.openScreenSharePicker === "function") window.openScreenSharePicker(); else if (typeof startScreenShare === "function") startScreenShare(); });
+
     strip.querySelector("#dm-call-strip-join")?.addEventListener("click", () => openDirectCallView(call));
     strip.querySelector("#dm-call-strip-end")?.addEventListener("click", () => endDirectCall());
+    strip.querySelector("#dm-call-strip-add")?.addEventListener("click", () => openDirectCallAddMemberModal());
 }
 
 function invitePeerToDirectCall(peerId) {
@@ -8287,6 +7561,19 @@ function invitePeerToDirectCall(peerId) {
     renderDMCallStrip();
 }
 
+function openDirectCallAddMemberModal() {
+    const call = state.directCall;
+    const server = currentServer();
+    if (!call || !server) return;
+    const participants = new Set([...(call.participants || []), state.peerId]);
+    const candidates = (server.members || []).filter(m => m.peer_id && !participants.has(m.peer_id));
+    if (!candidates.length) {
+        toast("Eklenebilecek uye kalmadi.", "info");
+        return;
+    }
+    const rows = candidates.map(m => `<button class="ctx-item" style="width:100%;text-align:left" onclick="invitePeerToDirectCall('${m.peer_id}'); hideModal();"><span class="ctx-icon">+</span>${escapeHtml(m.username || "Kullanici")}</button>`).join("");
+    showModal("Konusmaya Kisi Ekle", `<div style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow:auto">${rows}</div>`, `<button class="btn-secondary" onclick="hideModal()">Kapat</button>`);
+}
 window.invitePeerToDirectCall = invitePeerToDirectCall;
 
 function renderDMMainSearch() {
@@ -8297,10 +7584,8 @@ function renderDMMainSearch() {
         ...(state.recentDMs || []).map(dm => ({ ...dm, label: "DM" })),
         ...(state.friends || []).map(f => ({ peerId: f.peerId, name: f.name || f.username, avatarColor: f.avatarColor, avatarImage: f.avatarImage, label: "Arkadas" })),
     ];
-    const seen = new Set();
     actions.innerHTML = "";
-    rows.filter(row => row.peerId && !seen.has(row.peerId) && (!q || String(row.name || "").toLowerCase().includes(q))).slice(0, 6).forEach(row => {
-        seen.add(row.peerId);
+    uniqueDMContacts(rows, q).slice(0, 6).forEach(row => {
         const btn = document.createElement("button");
         btn.className = "dm-main-person-chip";
         btn.type = "button";
@@ -8310,72 +7595,26 @@ function renderDMMainSearch() {
     });
 }
 
-async function loadPersistentFriends() {
-    if (!state.authToken) return;
-    try {
-        const res = await scordFetch(`${API_BASE}/friends`);
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!Array.isArray(data.friends)) return;
-        const merged = new Map((state.friends || []).map(friend => [friend.peerId, friend]));
-        data.friends.forEach(friend => merged.set(friend.peer_id, {
-            peerId: friend.peer_id,
-            name: friend.username,
-            avatarColor: friend.avatar_color,
-            avatarImage: friend.avatar_image,
-            tag: friend.discriminator || merged.get(friend.peer_id)?.tag || "",
-        }));
-        state.friends = Array.from(merged.values());
-        localStorage.setItem("scord_friends", JSON.stringify(state.friends));
-        if (!state.activeServerId && typeof renderHomeSidebar === "function") renderHomeSidebar();
-    } catch (e) {
-        console.warn("[Friends] persistent sync failed:", e);
-    }
-}
-
-async function addFriend(peerId, name) {
+function addFriend(peerId, name) {
     const server = state.servers.find(s => s.id === state.activeServerId);
     const m = server?.members.find(mem => mem.peer_id === peerId);
 
     if (!state.friends) state.friends = [];
     if (state.friends.find(f => f.peerId === peerId)) return;
 
-    // Consent flow: this sends a *request*; the other side accepts from
-    // their inbox. Only a mutual accept lands in the friends list.
-    let data = {};
-    try {
-        const res = await scordFetch(`${API_BASE}/friends/requests`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ target_peer_id: peerId }),
-        });
-        data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) throw new Error(data.detail || "request_failed");
-    } catch (e) {
-        console.warn("[Friends] request failed:", e);
-        toast("Arkadaşlık isteği gönderilemedi.", "error");
-        return;
-    }
-    if (data.accepted || data.already_friends) {
-        const f = data.friend || {};
-        state.friends.push({
-            peerId,
-            name: f.username || name,
-            avatarColor: f.avatar_color || m?.avatar_color,
-            avatarImage: f.avatar_image ?? m?.avatar_image
-        });
-        localStorage.setItem("scord_friends", JSON.stringify(state.friends));
-        toast(`${name} arkadaşlara eklendi!`, "success");
-    } else {
-        toast(`${name} adlı kullanıcıya arkadaşlık isteği gönderildi.`, "info");
-    }
-    if (typeof syncSocialConnections === "function") { try { await syncSocialConnections(); } catch (e) {} }
+    state.friends.push({
+        peerId,
+        name,
+        avatarColor: m?.avatar_color,
+        avatarImage: m?.avatar_image
+    });
+    localStorage.setItem("scord_friends", JSON.stringify(state.friends));
+    toast(`${name} arkadaş olarak eklendi! ✨`, "success");
 }
 
-async function removeFriend(peerId) {
+function removeFriend(peerId) {
     state.friends = state.friends.filter(f => f.peerId !== peerId);
     localStorage.setItem("scord_friends", JSON.stringify(state.friends));
-    try { await scordFetch(`${API_BASE}/friends/${encodeURIComponent(peerId)}`, { method: "DELETE" }); } catch (e) { console.warn("[Friends] remove persist failed:", e); }
     if (!state.activeServerId) renderHomeSidebar();
     toast("Arkadaş listesinden çıkarıldı.", "info");
 }
@@ -8383,13 +7622,12 @@ async function removeFriend(peerId) {
 function renderDMMessages(peerId) {
     const area = document.getElementById("dm-messages-area");
     area.innerHTML = "";
-    delete _lastRenderedDay["dm:" + peerId];
     const messages = state.dms[peerId] || [];
 
     if (messages.length === 0) {
         const hint = document.createElement("div");
         hint.className = "dm-empty-hint";
-        hint.innerHTML = "<p>Henüz mesaj yok.</p><p style=\"margin-top:8px;font-size:12px\">İlk mesajını yaz — uçtan uca güvenli.</p>";
+        hint.innerHTML = "<p>Henüz mesaj yok.</p><p style=\"margin-top:8px;font-size:12px\">İlk mesajını yaz — uçtan uca P2P ile gider.</p>";
         area.appendChild(hint);
         const mainArea = document.getElementById("dm-main-messages-area");
         if (mainArea) mainArea.innerHTML = area.innerHTML;
@@ -8397,8 +7635,6 @@ function renderDMMessages(peerId) {
     }
 
     messages.forEach(msg => {
-        const sep = _maybeDateSeparator("dm:" + peerId, msg.timestamp);
-        if (sep) area.appendChild(sep);
         const row = document.createElement("div");
         row.className = "dm-msg-row" + (msg.authorId === state.peerId ? " dm-msg-own" : "");
 
@@ -8418,6 +7654,22 @@ function renderDMMessages(peerId) {
 
         bubble.appendChild(meta);
         bubble.appendChild(text);
+        if (msg.authorId === state.peerId && msg.delivery) {
+            const delivery = document.createElement("div");
+            delivery.className = "dm-delivery";
+            delivery.textContent = window.ScordDM?.statusText(msg.delivery) || "";
+            if (msg.delivery === "queued") {
+                for (const [action, label] of [["retry", "Şimdi dene"], ["cancel", "Tekrarı durdur"]]) {
+                    const button = document.createElement("button");
+                    button.type = "button"; button.textContent = label;
+                    button.dataset.dmAction = action;
+                    button.dataset.peer = peerId;
+                    button.dataset.messageId = msg.id;
+                    delivery.appendChild(button);
+                }
+            }
+            bubble.appendChild(delivery);
+        }
         row.appendChild(av);
         row.appendChild(bubble);
         area.appendChild(row);
@@ -8440,15 +7692,21 @@ function sendDM() {
     if (!text || !state.activeDM) return;
 
     const msg = {
-        id: (typeof genId === "function" ? genId() : ("dm-" + Date.now() + "-" + Math.random().toString(36).slice(2))),
         author: state.username,
         authorId: state.peerId,
         avatarColor: state.avatarColor,
         avatarImage: state.avatarImage,
         text,
-        time: now(),
-        timestamp: Date.now()
+        time: now()
     };
+    if (window.ScordDM) {
+        const result = window.ScordDM.send(state.activeDM, msg);
+        if (result.error) { toast(result.error, "warning"); return; }
+        if (mainInput) mainInput.value = "";
+        if (overlayInput) overlayInput.value = "";
+        window.ScordDM.captureDraft();
+        return;
+    }
     if (!state.dms) state.dms = {};
     if (!state.dms[state.activeDM]) state.dms[state.activeDM] = [];
     state.dms[state.activeDM].push(msg);
@@ -8459,28 +7717,14 @@ function sendDM() {
         const dcOpen = !!(peer?.dc && peer.dc.readyState === "open");
         if (dcOpen) {
             state.mesh.sendTo(state.activeDM, { type: "dm", payload: msg });
-        } else if (state.mesh.ws && state.mesh.ws.readyState === WebSocket.OPEN && typeof state.mesh.sendSignal === "function") {
-            // GİZLİLİK FIX: broadcastSignal DM'i tüm odaya yayıyordu; sendSignal
-            // sunucudaki dm_relay handler'ına gider, SADECE hedefe iletilir.
-            state.mesh.sendSignal({ type: "dm_relay", target: state.activeDM, payload: msg });
+        } else if (state.mesh.ws && state.mesh.ws.readyState === WebSocket.OPEN && typeof state.mesh.broadcastSignal === "function") {
+            state.mesh.broadcastSignal({ type: "dm_relay", target: state.activeDM, payload: msg });
         } else {
-            toast("DM �Yu an g��nderilemedi: ba�Ylant�� haz��r de�Yil.", "warning");
+            toast("DM şu an gönderilemedi: bağlantı hazır değil.", "warning");
         }
     }
-    // Durable copy (avatar blob hariç): alıcı çevrimdışıyken bile sunucuda
-    // durur, history çekişte birleşir. Başarısızlık sessizdir (P2P yol denenir).
-    try {
-        const storeCopy = { ...msg };
-        delete storeCopy.avatarImage;
-        scordFetch(`${API_BASE}/dm/${encodeURIComponent(state.activeDM)}/messages`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message: storeCopy }),
-        }).catch(() => {});
-    } catch (e) {}
     if (mainInput) mainInput.value = "";
     if (overlayInput) overlayInput.value = "";
-    if (state.activeDM) localStorage.removeItem("scord_draft_" + state.activeDM);
 }
 
 let _qsActiveIdx = 0;
@@ -8509,10 +7753,6 @@ function toggleQuickSwitcher() {
     else closeQuickSwitcher();
 }
 
-window.addEventListener("focus", () => {
-    if (typeof _recomputeUnreadTotals === "function") _recomputeUnreadTotals();
-});
-
 function updateQuickSwitcherFilter(q) {
     const res = document.getElementById("quick-switcher-results");
     if (!res) return;
@@ -8527,25 +7767,6 @@ function updateQuickSwitcherFilter(q) {
             }
         });
     });
-    if (qq.length >= 2) {
-        state.servers.forEach(srv => {
-            Object.entries(srv.messages || {}).forEach(([chId, arr]) => {
-                const ch = (srv.channels || []).find(c => c.id === chId);
-                (arr || []).forEach(m => {
-                    if ((m.text || "").toLowerCase().includes(qq)) {
-                        items.push({ serverId: srv.id, channelId: chId, msgId: m.id, type: "msg", title: (m.text || "").slice(0, 60), sub: `${srv.name} / #${ch ? ch.name : chId} · ${m.author || ""}` });
-                    }
-                });
-            });
-        });
-        Object.entries(state.dms || {}).forEach(([peerId, arr]) => {
-            (arr || []).forEach(m => {
-                if ((m.text || "").toLowerCase().includes(qq)) {
-                    items.push({ type: "dmmsg", peerId, title: (m.text || "").slice(0, 60), sub: `DM · ${m.author || ""}` });
-                }
-            });
-        });
-    }
     _qsFiltered = items.slice(0, 40);
     res.innerHTML = "";
     _qsFiltered.forEach((it, i) => {
@@ -8565,17 +7786,6 @@ function runQuickSwitcherIndex(i) {
     const it = _qsFiltered[i];
     if (!it) return;
     closeQuickSwitcher();
-    if (typeof _recomputeUnreadTotals === "function") _recomputeUnreadTotals();
-    if (it.type === "msg") {
-        switchToServer(it.serverId);
-        showChatView(it.serverId, it.channelId);
-        setTimeout(() => scrollToChatMessage(it.msgId), 120);
-        return;
-    }
-    if (it.type === "dmmsg") {
-        openDM(it.peerId);
-        return;
-    }
     switchToServer(it.serverId);
     if (it.type === "voice") showVoiceView(it.serverId, it.channelId);
     else showChatView(it.serverId, it.channelId);
@@ -8724,7 +7934,7 @@ document.addEventListener("DOMContentLoaded", () => {
     initSetup();
     initMembersPanelResize();
     const sSettingsBtn = document.getElementById("server-settings-btn");
-    if (sSettingsBtn) sSettingsBtn.onclick = () => (window.openServerSettingsPanel || openServerSettingsPanel)();
+    if (sSettingsBtn) sSettingsBtn.onclick = openServerSettingsModal;
 
     const sInviteBtn = document.getElementById("server-invite-btn");
     if (sInviteBtn) sInviteBtn.onclick = () => showInviteModal(state.activeServerId);
@@ -8738,10 +7948,50 @@ document.addEventListener("DOMContentLoaded", () => {
         if (e.target === mBackdrop) hideModal();
     };
 
-    // Chat input (single guarded binding — see bindChatInputOnce)
-    bindChatInputOnce();
-
+    // Chat input
     const chatInput = document.getElementById("chat-input");
+    chatInput.addEventListener("keydown", (e) => {
+        // Handle mention popup navigation
+        const mentionPopup = document.getElementById("mention-popup");
+        if (mentionPopup && !mentionPopup.classList.contains("hidden") && _mentionSuggestions.length > 0) {
+            if (e.key === "ArrowDown") {
+                e.preventDefault();
+                _mentionActiveIndex = (_mentionActiveIndex + 1) % _mentionSuggestions.length;
+                renderMentionSuggestions(chatInput, chatInput.value.lastIndexOf("@"), "");
+                return;
+            }
+            if (e.key === "ArrowUp") {
+                e.preventDefault();
+                _mentionActiveIndex = (_mentionActiveIndex - 1 + _mentionSuggestions.length) % _mentionSuggestions.length;
+                renderMentionSuggestions(chatInput, chatInput.value.lastIndexOf("@"), "");
+                return;
+            }
+            if (e.key === "Enter" || e.key === "Tab") {
+                e.preventDefault();
+                const member = _mentionSuggestions[_mentionActiveIndex];
+                if (member) {
+                    insertMention(chatInput, chatInput.value.lastIndexOf("@"), member.username);
+                }
+                return;
+            }
+            if (e.key === "Escape") {
+                hideMentionSuggestions();
+                return;
+            }
+        }
+
+        if (e.key === "ArrowUp" && chatInput.selectionStart === 0 && !e.shiftKey && !chatInput.value.trim()) {
+            e.preventDefault();
+            fillLastOwnChatLine();
+            return;
+        }
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            console.log("[ChatInput] Enter pressed. Calling sendMessage()...");
+            sendMessage();
+        }
+    });
+
     if (chatInput) {
         chatInput.addEventListener("input", () => {
             chatInput.style.height = "auto";
@@ -8818,28 +8068,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     document.addEventListener("keydown", (e) => {
-        const _t = e.target;
-        const _typing = _t && (_t.tagName === "INPUT" || _t.tagName === "TEXTAREA" || _t.isContentEditable);
-        if (!_typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-            const _k = String(e.key).toLowerCase();
-            if (_k === "m") {
-                e.preventDefault();
-                if (typeof toggleMicrophone === "function") toggleMicrophone();
-                return;
-            }
-            if (_k === "v") {
-                e.preventDefault();
-                if (state.voiceChannelId) {
-                    leaveVoiceChannel();
-                } else {
-                    const srv = state.servers.find(s => s.id === state.activeServerId);
-                    const vc = srv?.channels?.find(c => c.type === "voice");
-                    if (vc) joinVoiceChannel(vc.id);
-                    else toast("Sesli kanal yok.", "info");
-                }
-                return;
-            }
-        }
         if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === "k") {
             if (!document.getElementById("modal-backdrop")?.classList.contains("hidden")) return;
             e.preventDefault();
@@ -8892,30 +8120,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const homeBtn = document.getElementById("home-btn");
     if (homeBtn) homeBtn.onclick = showHomeView;
 
-    const discoverBtn = document.getElementById("discover-btn");
-    if (discoverBtn) discoverBtn.onclick = showServerDiscoveryView;
-
     // Join by Code
     const joinIdxBtn = document.getElementById("join-by-code-btn");
     if (joinIdxBtn) joinIdxBtn.onclick = joinByCode;
 
+    // Discover button
+    const discoverBtn = document.getElementById("discover-btn");
+    if (discoverBtn) discoverBtn.onclick = () => { showHomeView(); if (typeof refreshDiscovery === 'function') refreshDiscovery(); };
 
     // Members toggle
     const membersToggleBtn = document.getElementById("members-toggle-btn");
     if (membersToggleBtn) {
         membersToggleBtn.onclick = () => {
-            const panel = document.getElementById("members-panel");
-            if (window.innerWidth <= 980) {
-                const shouldOpen = !panel?.classList.contains("mobile-active");
-                state.membersOpen = shouldOpen;
-                panel?.classList.remove("collapsed");
-                panel?.classList.toggle("mobile-active", shouldOpen);
-                membersToggleBtn.setAttribute("aria-pressed", String(shouldOpen));
-                return;
-            }
             state.membersOpen = !state.membersOpen;
+            const panel = document.getElementById("members-panel");
             if (panel) panel.classList.toggle("collapsed", !state.membersOpen);
-            membersToggleBtn.setAttribute("aria-pressed", String(state.membersOpen));
         };
     }
 
@@ -8935,59 +8154,10 @@ document.addEventListener("DOMContentLoaded", () => {
     // Mic toggle
     const micToggleBtn = document.getElementById("mic-toggle-btn");
     if (micToggleBtn) {
-        micToggleBtn.onclick = () => {
-            if (!state.mesh) return;
-            const muted = state.mesh.toggleMic();
-            state.muted = muted;
-            state.micMuted = muted;
-            // Mikrofonu elle açarsan sağır modundan da çıkarsın (Discord davranışı).
-            if (!muted && state.deafened) { state.deafened = false; }
-            micToggleBtn.classList.toggle("muted", muted);
-            micToggleBtn.setAttribute("aria-pressed", String(muted));
-            const deafBtnSync = document.getElementById("deafen-toggle-btn");
-            if (deafBtnSync) {
-                deafBtnSync.classList.toggle("active", state.deafened);
-                deafBtnSync.setAttribute("aria-pressed", String(state.deafened));
-            }
-            if (state.mesh.voiceActive) {
-                state.mesh.broadcast({ type: "voice_mute_status", peerId: state.peerId, muted: state.muted, deafened: state.deafened });
-            }
-            if (typeof updateMuteStates === "function") updateMuteStates();
-            if (typeof updateChannelSidebar === "function" && state.activeServerId) updateChannelSidebar(state.activeServerId);
-            if (typeof _updateVoiceUI === "function") _updateVoiceUI();
-            if (typeof window.playDiscordSFX === "function") window.playDiscordSFX(muted ? "mute" : "unmute");
-            toast(muted ? "Mikrofon kapatıldı 🔇" : "Mikrofon açıldı 🎙️", "info");
-        };
+        micToggleBtn.onclick = toggleMicrophone;
     }
-
-    // Sağır et (deafen) — gerçek buton id'si "deafen-toggle-btn"; önceden hiç
-    // bağlanmamıştı, kulaklık kapat/aç hiçbir şey yapmıyordu.
     const deafenToggleBtn = document.getElementById("deafen-toggle-btn");
-    if (deafenToggleBtn) {
-        deafenToggleBtn.onclick = () => {
-            if (!state.mesh) return;
-            state.deafened = !state.deafened;
-            if (state.deafened && !state.mesh.micMuted) {
-                state.mesh.toggleMic();
-            }
-            state.muted = !!state.mesh.micMuted;
-            state.micMuted = state.muted;
-            deafenToggleBtn.classList.toggle("active", state.deafened);
-            deafenToggleBtn.setAttribute("aria-pressed", String(state.deafened));
-            if (micToggleBtn) {
-                micToggleBtn.classList.toggle("muted", state.muted);
-                micToggleBtn.setAttribute("aria-pressed", String(state.muted));
-            }
-            if (state.mesh.voiceActive) {
-                state.mesh.broadcast({ type: "voice_mute_status", peerId: state.peerId, muted: state.muted, deafened: state.deafened });
-            }
-            if (typeof updateMuteStates === "function") updateMuteStates();
-            if (typeof updateChannelSidebar === "function" && state.activeServerId) updateChannelSidebar(state.activeServerId);
-            if (typeof _updateVoiceUI === "function") _updateVoiceUI();
-            if (typeof window.playDiscordSFX === "function") window.playDiscordSFX(state.deafened ? "deafen" : "undeafen");
-            toast(state.deafened ? "Sağır moda geçildi 🔇" : "Sağır moddan çıkıldı 🎧", "info");
-        };
-    }
+    if (deafenToggleBtn) deafenToggleBtn.onclick = toggleDeafen;
 
     // Emoji picker
     const emojiBtn = document.getElementById("emoji-btn");
@@ -9015,7 +8185,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Settings
     const settingsBtn = document.getElementById("settings-btn");
-    if (settingsBtn) settingsBtn.onclick = showUserSettings;
+    if (settingsBtn) settingsBtn.onclick = openSettingsModal;
 
     const pinsToggleBtn = document.getElementById("pins-toggle-btn");
     if (pinsToggleBtn) pinsToggleBtn.onclick = () => { if (typeof showPinnedMessages === 'function') showPinnedMessages(); };
@@ -9135,8 +8305,6 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!state.mesh) return;
             if (state.cameraStream) {
                 stopCameraShare();
-            } else if (typeof window.openCameraPicker === "function") {
-                window.openCameraPicker();
             } else {
                 startCameraShare();
             }
@@ -9145,7 +8313,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // PTT Global Listeners
     window.addEventListener("keydown", (e) => {
-        if (state.voiceSettings?.inputMode === "ptt" && e.key === state.voiceSettings.pttKey) {
+        if (!state.micMuted && state.voiceSettings?.inputMode === "ptt" && e.key === state.voiceSettings.pttKey) {
             if (state._pttActive) return;
             state._pttActive = true;
             if (state.originalMicStream) {
@@ -9212,23 +8380,23 @@ function showPinnedMessages() {
             item.innerHTML = `
                 <div class="pinned-item-header">
                     <div class="pinned-item-author">
-                        <div class="pinned-avatar" style="background: ${escapeHtml(m.avatarColor || '#7c3aed')}; color: white;">
-                            ${m.avatarImage ? `<img src="${escapeHtml(m.avatarImage)}" alt="${escapeHtml(m.author)}" />` : escapeHtml((m.author || "?")[0].toUpperCase())}
+                        <div class="pinned-avatar" style="background: ${m.avatarColor || '#7c3aed'}; color: white;">
+                            ${m.avatarImage ? `<img src="${m.avatarImage}" alt="${m.author}" />` : (m.author || "?")[0].toUpperCase()}
                         </div>
                         <div class="pinned-author-info">
-                            <div class="pinned-author-name">${escapeHtml(m.author)}</div>
-                            <div class="pinned-message-time">${escapeHtml(m.time)}</div>
+                            <div class="pinned-author-name">${m.author}</div>
+                            <div class="pinned-message-time">${m.time}</div>
                         </div>
                     </div>
                     <div class="pinned-item-actions">
                         ${isAuthor || canMod ? `
-                            <button class="pinned-action-btn" onclick="unpinMessage('${escapeHtml(m.id)}')" title="Sabitlemeyi kaldır">
+                            <button class="pinned-action-btn" onclick="unpinMessage('${m.id}')" title="Sabitlemeyi kaldır">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
                                     <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
                                 </svg>
                             </button>
                         ` : ''}
-                        <button class="pinned-action-btn" onclick="scrollToChatMessage('${escapeHtml(m.id)}')" title="Mesaja git">
+                        <button class="pinned-action-btn" onclick="scrollToChatMessage('${m.id}')" title="Mesaja git">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
                                 <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6-6-6z"/>
                             </svg>
@@ -9240,7 +8408,7 @@ function showPinnedMessages() {
                 </div>
                 ${m.attachment ? `
                     <div class="pinned-item-attachment">
-                        <img src="${escapeHtml(m.attachment)}" alt="Ek" class="pinned-attachment-img" onclick="this.classList.toggle('expanded')" />
+                        <img src="${m.attachment}" alt="Ek" class="pinned-attachment-img" onclick="this.classList.toggle('expanded')" />
                     </div>
                 ` : ''}
             `;
@@ -9257,7 +8425,7 @@ function showPinnedMessages() {
                         const pill = document.createElement("div");
                         pill.className = "pinned-reaction-pill";
                         pill.innerHTML = `
-                            <span class="pinned-reaction-emoji">${escapeHtml(emoji)}</span>
+                            <span class="pinned-reaction-emoji">${emoji}</span>
                             <span class="pinned-reaction-count">${users.size}</span>
                         `;
                         reactionBar.appendChild(pill);
@@ -9353,13 +8521,13 @@ function updateMuteStates() {
     Object.keys(state.remoteMedia).forEach(peerId => {
         const video = state.remoteMedia[peerId];
         if (!video) return;
-        const shouldHear = !!myChannel && myChannelPeers.includes(peerId) && peerId !== state.peerId && !blocked.has(peerId) && !state.deafened;
+        const shouldHear = !state.deafened && !!myChannel && myChannelPeers.includes(peerId) && peerId !== state.peerId && !blocked.has(peerId);
 
         video.muted = !shouldHear;
         (video.srcObject?.getAudioTracks?.() || []).forEach(track => {
             track.enabled = shouldHear;
         });
-        video.volume = Math.max(0, Math.min(2, Number(state.userVolumes?.[peerId] ?? 100) / 100));
+        video.volume = Math.max(0, Math.min(1, Number(state.userVolumes?.[peerId] ?? 100) / 100));
         if (shouldHear) video.play?.().catch(() => { });
     });
 }
@@ -9371,7 +8539,7 @@ function setPeerVolume(peerId, value) {
     state.userVolumes[peerId] = volume;
     localStorage.setItem("scord_user_volumes", JSON.stringify(state.userVolumes));
     const video = state.remoteMedia?.[peerId];
-    if (video) video.volume = volume / 100;
+    if (video) video.volume = Math.min(1, volume / 100);
 }
 
 /* ── Music Bot (YouTube IFrame API) ───────────────────────── */
@@ -9529,17 +8697,14 @@ function openUserProfile(peerId, username, avatarImage, avatarColor) {
         }
     }
 
-    const knownFriend = state.friends?.find(friend => friend.peerId === peerId);
-    var discrim = isSelf ? (state._discriminator || "0000") : (knownFriend?.tag || "0000");
-
     // Create Profile HTML
     const body = `
         <div class="profile-banner-rich" style="height:80px; background:${avatarColor || '#7c3aed'}; border-radius: 8px 8px 0 0; position: relative;">
             <div style="position:absolute; right:12px; top:12px;">
-                ${!isSelf ? `<button class="mbot-btn ${isBlocked ? '' : 'mbot-btn--danger'}" onclick="toggleBlockStatus('${peerId}', '${escapeHtml(username).replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}')" title="${isBlocked ? 'Engeli Kaldır' : 'Engelle'}" style="width:32px;height:32px;font-size:12px;">${isBlocked ? '🔓' : '🚫'}</button>` : ''}
+                ${!isSelf ? `<button class="mbot-btn ${isBlocked ? '' : 'mbot-btn--danger'}" onclick="toggleBlockStatus('${peerId}', '${escapeHtml(username)}')" title="${isBlocked ? 'Engeli Kaldır' : 'Engelle'}" style="width:32px;height:32px;font-size:12px;">${isBlocked ? '🔓' : '🚫'}</button>` : ''}
             </div>
         </div>
-        <div class="profile-avatar" style="width:90px; height:90px; border-radius:50%; margin-top:-45px; margin-left:16px; border:6px solid var(--bg-elevated); background-color:${avatarColor || '#7c3aed'}; background-image:url(${(avatarImage || '').replace(/["'()\\]/g, '')}); background-size:cover; background-position:center; display:flex; align-items:center; justify-content:center; font-size:36px; color:#fff; position: relative; z-index: 2;">
+        <div class="profile-avatar" style="width:90px; height:90px; border-radius:50%; margin-top:-45px; margin-left:16px; border:6px solid var(--bg-elevated); background-color:${avatarColor || '#7c3aed'}; background-image:url(${avatarImage || ''}); background-size:cover; background-position:center; display:flex; align-items:center; justify-content:center; font-size:36px; color:#fff; position: relative; z-index: 2;">
             ${!avatarImage ? initials(username) : ""}
         </div>
         <div style="padding:16px 16px 8px 16px;">
@@ -9547,7 +8712,7 @@ function openUserProfile(peerId, username, avatarImage, avatarColor) {
             <div style="display:flex; gap:8px; align-items:center; margin-top:4px;">
                 ${roleBadge}
             </div>
-            <p style="margin:8px 0 0 0; font-family:monospace; color:var(--text-muted); font-size:12px; background: rgba(255,255,255,0.05); padding: 4px 8px; border-radius: 4px; display: inline-flex; align-items:center; gap:6px; cursor:pointer;" onclick="copyUniqueId()" title="ID'yi kopyala">📋 ${escapeHtml(username)}#${escapeHtml(discrim)}</p>
+            <p style="margin:8px 0 0 0; font-family:monospace; color:var(--text-muted); font-size:12px; background: rgba(255,255,255,0.05); padding: 4px 8px; border-radius: 4px; display: inline-block;">ID: ${peerId}</p>
         </div>
         <div style="padding:0 16px 16px 16px; display: flex; flex-direction: column; gap: 12px;">
             ${!isSelf ? `
@@ -9581,6 +8746,17 @@ function saveProfileNote(peerId) {
     }
 }
 
+function toggleFriendStatus(peerId, username, avatarColor, avatarImage) {
+    const index = state.friends.findIndex(f => f.peerId === peerId);
+    if (index >= 0) {
+        state.friends.splice(index, 1);
+    } else {
+        state.friends.push({ peerId, username, avatarColor, avatarImage });
+    }
+    saveFriendsToStorage();
+    toast(`${username} ${index >= 0 ? 'arkadaş listesinden çıkarıldı' : 'arkadaş listesine eklendi'} !`, "success");
+}
+
 function saveFriendsToStorage() {
     const friendsData = state.friends.map(f => ({
         peerId: f.peerId,
@@ -9591,26 +8767,36 @@ function saveFriendsToStorage() {
     localStorage.setItem("scord_friends", JSON.stringify(friendsData));
 }
 
+function loadFriendsFromStorage() {
+    try {
+        const data = localStorage.getItem("scord_friends");
+        if (data) {
+            state.friends = JSON.parse(data);
+        }
+    } catch (e) {
+        console.warn("Failed to load friends", e);
+    }
+}
+
 // P2P Callback for when native browser screen sharing stops
 window.onLocalScreenShareEnded = function () {
     const screenBtn = document.getElementById("voice-screen-btn");
     if (screenBtn) screenBtn.classList.remove("active");
     state.screenStream = null;
-    // Clear member sharing flags
-    if (state.activeServerId && state.voiceChannelId) {
-        var srv = state.servers.find(function(s) { return s.id === state.activeServerId; });
-        if (srv && srv.voiceMembers && srv.voiceMembers[state.voiceChannelId]) {
-            var localMember = srv.voiceMembers[state.voiceChannelId].find(function(m) { return m.peer_id === state.peerId; });
-            if (localMember) { localMember.isSharingScreen = false; localMember.isSharingCamera = false; }
-        }
-    }
     if (state.mesh) {
-        state.mesh.broadcast({ type: "screen_status", sharing: false, channelId: state.voiceChannelId || state.activeChannelId });
+        state.mesh.broadcast({
+            type: "screen_status",
+            sharing: false,
+            channelId: state.voiceChannelId || state.activeChannelId,
+        });
     }
-    toast("Ekran paylasimi durduruldu.", "info");
-    var preview = document.getElementById("local-screen-preview");
+    toast("Ekran paylaşımı durduruldu.", "info");
+
+    const preview = document.getElementById("local-screen-preview");
     if (preview) preview.classList.add("hidden");
-    if (state.activeServerId && state.voiceChannelId) { renderVoiceParticipants(state.activeServerId, state.voiceChannelId); }
+    if (state.activeServerId && state.voiceChannelId) {
+        renderVoiceParticipants(state.activeServerId, state.voiceChannelId);
+    }
 };
 
 function updateRoomStats() {
@@ -9657,13 +8843,9 @@ function updateTheme(themeName) {
 async function deleteServer(serverId) {
     if (!confirm("Bu sunucuyu kalıcı olarak silmek istediğine emin misin? Bu işlem geri alınamaz!")) return;
     try {
-        const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-        const ownerKey = keys[serverId] || "";
-        const res = await scordFetch(`${API_BASE}/rooms/${encodeURIComponent(serverId)}?owner_id=${encodeURIComponent(state.peerId)}${ownerKey ? `&owner_key=${encodeURIComponent(ownerKey)}` : ""}`, { method: "DELETE" });
+        const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(serverId)}?owner_id=${encodeURIComponent(state.peerId)}`, { method: "DELETE" });
         const data = await res.json();
         if (data.success) {
-            delete keys[serverId];
-            try { localStorage.setItem("scordOwnerKeys", JSON.stringify(keys)); } catch (e) {}
             toast("Sunucu başarıyla silindi.", "success");
             state.servers = state.servers.filter(s => s.id !== serverId);
             if (state.activeServerId === serverId) state.activeServerId = null;
@@ -9680,7 +8862,7 @@ async function deleteServer(serverId) {
 }
 
 function updateServerIcon(serverId, url) {
-    scordFetch(`${API_BASE}/rooms/${serverId}/icon`, {
+    fetch(`${API_BASE}/rooms/${serverId}/icon`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url })
@@ -9742,12 +8924,30 @@ function toggleEmojiPicker() {
     picker.classList.toggle("hidden", !state.emojiOpen);
 }
 
+// Global initialization
+document.addEventListener("DOMContentLoaded", () => {
+    console.log("[App] DOM Loaded, initializing...");
+    initSetup();
+});
 /* ═
    SHERCORD V18  DISCORD-LIKE FEATURE PACK
     */
 
 /*  Unread badge tracking  */
 if (!state.unread) state.unread = {};  // channelId  count
+
+function markUnread(channelId) {
+    if (channelId === state.activeChannelId) return;
+    if (!state.unread) state.unread = {};
+    state.unread[channelId] = (state.unread[channelId] || 0) + 1;
+    updateUnreadBadges();
+}
+
+function clearUnread(channelId) {
+    if (!state.unread) return;
+    delete state.unread[channelId];
+    updateUnreadBadges();
+}
 
 let _updateUnreadBadgesTimeout = null;
 function updateUnreadBadges() {
@@ -9993,9 +9193,6 @@ async function joinByInviteCode(code) {
     console.log("[Invite] Joining by code:", code);
 
     if (!code || code.trim().length < 4) return toast("Geçersiz davet kodu.", "error");
-    // Discord davet linki mi? (discord.gg/x, discord.com/invite/x)
-    const dcMatch = String(code).trim().match(/(?:discord\.gg|discord(?:app)?\.com\/invite)\/([A-Za-z0-9-]+)/i);
-    if (dcMatch) return showDiscordInvitePreview(dcMatch[1]);
     code = code.trim().toUpperCase();
 
     try {
@@ -10094,42 +9291,7 @@ function showInviteModal(serverId) {
 }
 
 /*  Server discovery: refresh  */
-/** Discord davet önizlemesi: resmi public invite API'sinden bilgi çeker,
- *  katılım kullanıcının kendi Discord hesabıyla discord.gg linkinde yapılır. */
-async function showDiscordInvitePreview(code) {
-    showModal("Discord Sunucusu", '<p class="modal-info">Discord sunucu bilgisi yükleniyor...</p>', "");
-    try {
-        const res = await fetch(`${API_BASE}/discord/invite/${encodeURIComponent(code)}`);
-        const d = await res.json();
-        if (d.error) {
-            showModal("Discord Sunucusu", '<p class="modal-info">Davet bulunamadı veya süresi dolmuş.</p>',
-                '<button class="btn-secondary" onclick="hideModal()">Kapat</button>');
-            return;
-        }
-        const icon = d.icon
-            ? `<img src="${escapeHtml(d.icon)}" style="width:64px;height:64px;border-radius:16px;object-fit:cover;">`
-            : `<div style="width:64px;height:64px;border-radius:16px;background:#5865f2;display:grid;place-items:center;font-size:26px;font-weight:700;color:#fff;">${escapeHtml((d.name || "?")[0])}</div>`;
-        const body = `
-          <div style="display:flex;gap:14px;align-items:center;padding:6px 2px;">
-            ${icon}
-            <div style="display:grid;gap:4px;">
-              <strong style="font-size:16px;">${escapeHtml(d.name || "")}</strong>
-              ${d.description ? `<span style="font-size:12.5px;color:var(--text-secondary);">${escapeHtml(d.description).slice(0, 140)}</span>` : ""}
-              <span style="font-size:12px;color:var(--text-muted);">${d.member_count ?? "?"} üye${d.online_count ? ` · ${d.online_count} çevrimiçi` : ""}</span>
-            </div>
-          </div>
-          <p class="modal-info" style="margin-top:10px;">Bu bir Discord sunucusu — katılım Discord hesabınla discord.gg üzerinden yapılır.</p>`;
-        showModal("Discord Sunucusu", body,
-            `<button class="btn-secondary" onclick="hideModal()">Kapat</button>
-             <button class="btn-primary" onclick="window.open('https://discord.gg/${encodeURIComponent(code)}','_blank');hideModal()">Discord'da Katıl ↗</button>`);
-    } catch (e) {
-        showModal("Discord Sunucusu", '<p class="modal-info">Discord\'a ulaşılamadı.</p>',
-            '<button class="btn-secondary" onclick="hideModal()">Kapat</button>');
-    }
-}
-window.showDiscordInvitePreview = showDiscordInvitePreview;
-
-async function refreshDiscoveryLegacy() {
+async function refreshDiscovery() {
     const grid = document.getElementById("room-list-home");
     if (!grid) return;
     try {
@@ -10147,131 +9309,25 @@ async function refreshDiscoveryLegacy() {
             const card = document.createElement("div");
             card.className = "room-card";
             const icon = room.icon_url
-                ? `<img src="${escapeHtml(room.icon_url)}" alt="" loading="lazy" decoding="async" style="width:48px;height:48px;border-radius:12px;object-fit:cover;" />`
-                : `<div style="width:48px;height:48px;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#4f46e5);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:#fff;">${escapeHtml((room.name || "?")[0].toUpperCase())}</div>`;
+                ? `<img src="${room.icon_url}" alt="" loading="lazy" decoding="async" style="width:48px;height:48px;border-radius:12px;object-fit:cover;" />`
+                : `<div style="width:48px;height:48px;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#4f46e5);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:#fff;">${(room.name || "?")[0].toUpperCase()}</div>`;
             card.innerHTML = `
                 <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
                   ${icon}
                   <div>
-                    <div style="font-weight:700;font-size:16px;">${escapeHtml(room.name)}</div>
+                    <div style="font-weight:700;font-size:16px;">${room.name}</div>
                     <div style="font-size:12px;color:var(--text-muted);">${room.peer_count || 0} üye</div>
                   </div>
                 </div>
-                ${room.description ? `<p style="font-size:12.5px;color:var(--text-secondary);margin:0 0 10px;line-height:1.4;">${escapeHtml(room.description).slice(0, 160)}</p>` : ""}
                 <div style="display:flex;gap:8px;align-items:center;">
-                  <span style="font-size:12px;color:var(--text-muted);flex:1;">Kod: <b style="letter-spacing:2px;color:var(--accent);">${escapeHtml(room.invite_code || "")}</b></span>
-                  <button class="btn-primary" style="padding:6px 14px;font-size:13px;" onclick="joinDiscoveryRoom('${escapeHtml(room.room_id)}', '${escapeHtml(room.invite_code)}')">Katıl</button>
+                  <span style="font-size:12px;color:var(--text-muted);flex:1;">Kod: <b style="letter-spacing:2px;color:var(--accent);">${room.invite_code || ""}</b></span>
+                  <button class="btn-primary" style="padding:6px 14px;font-size:13px;" onclick="joinDiscoveryRoom('${room.room_id}', '${room.invite_code}')">Katıl</button>
                 </div>`;
             grid.appendChild(card);
         });
     } catch (err) {
         console.error("[Discovery] Error:", err);
         grid.innerHTML = '<p style="color:var(--text-muted);text-align:center;grid-column:1/-1;">Sunucu listesi yüklenemedi. Ağını kontrol edip yenile.</p>';
-    }
-}
-
-function showServerDiscoveryView() {
-    closeMobileNav();
-    const home = document.getElementById("home-view");
-    if (!home) return;
-    home.classList.remove("hidden", "home-dm-active");
-    home.classList.add("home-discovery-active");
-    document.getElementById("chat-view")?.classList.add("hidden");
-    document.getElementById("voice-view")?.classList.add("hidden");
-    document.getElementById("dm-main-view")?.classList.add("hidden");
-    document.querySelector("#home-view .home-hero")?.classList.add("hidden");
-    document.getElementById("scord-friends-directory")?.classList.add("hidden");
-    document.getElementById("sidebar-server-name").textContent = "Keşfet";
-    document.querySelectorAll(".rail-icon").forEach(el => el.classList.remove("active"));
-    document.getElementById("discover-btn")?.classList.add("active");
-
-    let view = document.getElementById("scord-server-discovery");
-    if (!view) {
-        view = document.createElement("section");
-        view.id = "scord-server-discovery";
-        view.className = "scord-server-discovery";
-        home.appendChild(view);
-    }
-    view.classList.remove("hidden");
-    view.innerHTML = `
-      <header class="scord-discovery-head">
-        <div><span class="scord-eyebrow">PUBLIC DIRECTORY</span><h1>Topluluğunu bul</h1><p>Açık SCORD sunucularını ara, bilgilerini incele ve tek dokunuşla katıl.</p></div>
-        <div class="scord-discovery-head-actions">
-          <button type="button" class="scord-discovery-secondary" id="discovery-friends-btn">Arkadaşlar</button>
-          <button type="button" class="scord-discovery-primary" id="discovery-create-btn">Yeni sunucu</button>
-        </div>
-      </header>
-      <div class="scord-discovery-toolbar">
-        <label class="scord-discovery-search">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <input id="discovery-search" type="search" placeholder="Sunucu adı, açıklama veya yönetici ara" autocomplete="off">
-        </label>
-        <span id="discovery-count" class="scord-discovery-count">Yükleniyor…</span>
-      </div>
-      <div id="scord-discovery-grid" class="scord-discovery-grid" aria-live="polite">
-        <div class="scord-discovery-skeleton"></div><div class="scord-discovery-skeleton"></div><div class="scord-discovery-skeleton"></div>
-      </div>`;
-    view.querySelector("#discovery-friends-btn")?.addEventListener("click", showHomeView);
-    view.querySelector("#discovery-create-btn")?.addEventListener("click", openCreateServerModal);
-    view.querySelector("#discovery-search")?.addEventListener("input", event => renderServerDiscovery(event.target.value));
-    refreshDiscovery();
-}
-window.showServerDiscoveryView = showServerDiscoveryView;
-
-function renderServerDiscovery(query = "") {
-    const grid = document.getElementById("scord-discovery-grid");
-    if (!grid) return;
-    const normalized = query.trim().toLocaleLowerCase("tr");
-    const source = Array.isArray(state._publicRooms) ? state._publicRooms : [];
-    const visible = source.filter(room => {
-        const admins = (room.administrators || []).map(item => item.username || "").join(" ");
-        return !normalized || `${room.name || ""} ${room.description || ""} ${room.owner_username || ""} ${admins}`.toLocaleLowerCase("tr").includes(normalized);
-    });
-    const count = document.getElementById("discovery-count");
-    if (count) count.textContent = `${visible.length} açık sunucu`;
-    grid.innerHTML = "";
-    if (!visible.length) {
-        grid.innerHTML = '<div class="scord-discovery-empty"><strong>Sonuç bulunamadı</strong><span>Aramayı değiştir veya kendi topluluğunu oluştur.</span><button type="button">Yeni sunucu oluştur</button></div>';
-        grid.querySelector("button")?.addEventListener("click", openCreateServerModal);
-        return;
-    }
-    visible.forEach(room => {
-        const card = document.createElement("article");
-        card.className = "scord-discovery-card";
-        const initial = (room.name || "?").trim().slice(0, 1).toUpperCase();
-        const owner = room.owner_username || room.administrators?.[0]?.username || "SCORD topluluğu";
-        card.innerHTML = `
-          <div class="scord-discovery-card-top"><div class="scord-discovery-icon" aria-hidden="true">${escapeHtml(initial)}</div><span class="scord-discovery-live"><i></i>Açık</span></div>
-          <div class="scord-discovery-copy"><h2>${escapeHtml(room.name || "İsimsiz sunucu")}</h2><p>${escapeHtml(room.description || "Yeni insanlarla tanış, yazılı ve sesli kanallara katıl.")}</p></div>
-          <div class="scord-discovery-meta"><span>${Number(room.member_count || 1)} üye</span><span>${Number(room.channel_count || 0)} kanal</span><span>Yönetici: ${escapeHtml(owner)}</span></div>
-          <button type="button" class="scord-discovery-join">Sunucuya katıl<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
-        const icon = card.querySelector(".scord-discovery-icon");
-        if (icon && room.icon_url) {
-            const image = document.createElement("img");
-            image.src = room.icon_url;
-            image.alt = "";
-            image.loading = "lazy";
-            image.decoding = "async";
-            image.onerror = () => image.remove();
-            icon.appendChild(image);
-        }
-        card.querySelector(".scord-discovery-join")?.addEventListener("click", () => joinDiscoveryRoom(room.room_id, room.invite_code));
-        grid.appendChild(card);
-    });
-}
-
-async function refreshDiscovery() {
-    try {
-        const response = await scordFetch("/api/rooms");
-        if (!response.ok) return;
-        const publicRooms = await response.json();
-        state._publicRooms = Array.isArray(publicRooms) ? publicRooms : [];
-        const search = document.getElementById("discovery-search");
-        renderServerDiscovery(search?.value || "");
-    } catch (error) {
-        const grid = document.getElementById("scord-discovery-grid");
-        if (grid) grid.innerHTML = '<div class="scord-discovery-empty"><strong>Sunucular yüklenemedi</strong><span>Bağlantını kontrol edip tekrar dene.</span><button type="button">Tekrar dene</button></div>';
-        grid?.querySelector("button")?.addEventListener("click", refreshDiscovery);
     }
 }
 
@@ -10332,6 +9388,21 @@ function switchToServer(serverId) {
     document.getElementById("home-btn")?.classList.remove("active");
     document.querySelectorAll("#server-icons [data-server-id]").forEach(el => {
         el.classList.toggle("active", el.dataset.serverId === serverId);
+    });
+}
+
+/*  Voice sidebar activity indicator  */
+function updateVoiceActivityIcons(serverId) {
+    const server = state.servers.find(s => s.id === serverId);
+    if (!server) return;
+    const voiceChannels = server.channels?.filter(c => c.type === "voice") || [];
+    voiceChannels.forEach(ch => {
+        const el = document.querySelector(`.channel-item[data-ch="${ch.id}"] .voice-activity-icon`);
+        const members = server.voiceMembers?.[ch.id] || [];
+        if (el) {
+            el.classList.toggle("active", members.length > 0);
+            el.textContent = members.length > 0 ? ` ${members.length}` : "";
+        }
     });
 }
 
@@ -10434,54 +9505,7 @@ window.startApp = function () {
 // Enhanced mention parsing in parseMessageText
 const _origParseMessageText = window.parseMessageText;
 window.parseMessageText = function (text, serverId) {
-    if (!text) return "";
-    const sid = serverId !== undefined ? serverId : state.activeServerId;
-
-    // First handle @everyone and @here
-    let result = String(text);
-    const server = state.servers.find(s => s.id === sid);
-
-    // @everyone mention
-    result = result.replace(/@everyone/g, (match) => {
-        return `<span class="mention mention-everyone" data-mention="everyone" title="Everyone" style="background:rgba(239,68,68,0.2);color:#fca5a5;">@everyone</span>`;
-    });
-
-    // @here mention
-    result = result.replace(/@here/g, (match) => {
-        return `<span class="mention mention-here" data-mention="here" title="Here" style="background:rgba(34,197,94,0.2);color:#86efac;">@here</span>`;
-    });
-
-    // @user mentions (handle usernames with spaces)
-    if (server && server.members) {
-        const members = server.members;
-        // Sort by length descending to match longer names first
-        const sortedNames = [...new Set(members.map(m => m.username).filter(Boolean))].sort((a, b) => b.length - a.length);
-
-        sortedNames.forEach(name => {
-            const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const regex = new RegExp(`(^|\\s)@${escaped}(?!\\w)`, "g");
-            result = result.replace(regex, (full, lead) => {
-                const member = members.find(m => m.username === name);
-                return `${lead}<span class="mention" data-peer="${member?.peer_id || ""}" style="background:rgba(99,102,241,0.2);color:#c7d2fe;cursor:pointer;">@${escapeHtml(name)}</span>`;
-            });
-        });
-    }
-
-    // Handle URLs and other formatting
-    const urlRegex = /(https?:\/\/[^\s]+)/g;
-    return result.split(urlRegex).map(part => {
-        if (part.match(urlRegex)) {
-            if (part.match(/\.(jpeg|jpg|gif|png|webp)($|\?)/i)) {
-                return `<a href="${part}" target="_blank" class="rich-link"><img src="${part}" class="chat-embed-img" alt="" loading="lazy" decoding="async" /></a>`;
-            }
-            const ytMatch = part.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-            if (ytMatch) {
-                return `<div class="chat-embed-video"><iframe src="https://www.youtube.com/embed/${ytMatch[1]}" frameborder="0" allowfullscreen></iframe></div>`;
-            }
-            return `<a href="${part}" target="_blank" class="chat-link">${part}</a>`;
-        }
-        return part;
-    }).join("");
+    return _origParseMessageText(text, serverId !== undefined ? serverId : state.activeServerId);
 };
 
 // Mention click handler
@@ -10784,6 +9808,19 @@ function saveServerData(serverId) {
             console.error('[Save] Failed to save:', e2);
         }
     }
+}
+
+// Load server data from localStorage
+function loadServerData(serverId) {
+    try {
+        const data = localStorage.getItem(`scord_server_${serverId}`);
+        if (data) {
+            return JSON.parse(data);
+        }
+    } catch (e) {
+        console.error('[Load] Failed to load server:', e);
+    }
+    return null;
 }
 
 // Trim old server data if storage is full
@@ -11118,13 +10155,13 @@ function renderRolesSettings(server) {
         html += `
             <div class="role-item">
                 <input type="color" class="role-color-picker" value="${roleData.color || '#7c3aed'}" 
-                       onchange="updateRoleColor('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}', this.value)" />
+                       onchange="updateRoleColor('${roleId}', this.value)" />
                 <input type="text" class="role-name-input" value="${escapeHtml(roleData.name)}" 
-                       onchange="updateRoleName('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}', this.value)" />
+                       onchange="updateRoleName('${roleId}', this.value)" />
                 <span style="font-size:11px;color:var(--text-muted);">${memberCount} üye</span>
                 ${server.ownerId !== state.peerId ? '' : `
                     <button style="background:none;border:none;color:var(--red);cursor:pointer;font-size:16px;" 
-                            onclick="deleteRole('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}')">🗑️</button>
+                            onclick="deleteRole('${roleId}')">🗑️</button>
                 `}
             </div>
         `;
@@ -11269,8 +10306,8 @@ function loadRolesContent() {
                             <div class="role-color" style="background: ${roleData.color || '#6b7280'}"></div>
                         </div>
                         <div class="role-actions">
-                            <button class="role-action-btn" onclick="editRole('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}')">✏️</button>
-                            <button class="role-action-btn" onclick="deleteRole('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}')">🗑️</button>
+                            <button class="role-action-btn" onclick="editRole('${roleId}')">✏️</button>
+                            <button class="role-action-btn" onclick="deleteRole('${roleId}')">🗑️</button>
                         </div>
                     </div>
                 </div>
@@ -11665,10 +10702,6 @@ function deleteRole(roleId) {
         rolesTab.innerHTML = renderRolesSettings(server);
     }
 
-    // Gelişmiş rol editöründe (srv-roles) kalan kartı DOM'dan kaldır
-    const card = document.querySelector('#srv-roles .role-editor-card[data-role="' + roleId + '"]');
-    if (card) card.remove();
-
     updateMembersPanel(server.id);
     toast('Rol silindi.', 'info');
 }
@@ -11693,8 +10726,6 @@ function updateMemberRole(peerId, roleId) {
             payload: { id: server.id, peer_roles: server.peer_roles }
         });
     }
-    // Sunucu tarafına da kalıcı yaz (izin kontrolü + restart sonrası korunur)
-    sendServerEvent({ type: 'role_update', roles: server.roles || {}, peer_roles: server.peer_roles });
 
     updateMembersPanel(server.id);
     toast('Üye rolü güncellendi!', 'success');
@@ -11718,9 +10749,6 @@ function updatePermission(permId, enabled) {
 const _origStartApp_servers = window.startApp;
 window.startApp = function () {
     loadSavedServers();
-    // Hayalet sunucu düzeltmesi: yerel önbellek backend registry ile senkronize
-    // edilir (silinenler temizlenir, redeploy sonrası kaybolanlar restore edilir).
-    reconcileServerRegistry().catch(e => console.warn("[Reconcile] startup sync error:", e));
     if (_origStartApp_servers) _origStartApp_servers();
 };
 
@@ -11781,28 +10809,9 @@ function currentServer() {
 
 function normalizeServerLivePayload(server, room) {
     if (!server || !room) return;
-    const normalized = normalizeLegacyRoomLabels(room.channels, room.roles);
-    // BUG FIX: sonradan katılan (late-joiner) kullanıcılar sadece ses/rol
-    // verisini alıyordu; kanal listesi, mesaj geçmişi, pinler, kanal arka
-    // planları, ikon ve davet kodu hiç uygulanmıyordu. Sunucu bunları
-    // room_state ile zaten gönderiyor (server.py to_dict) — burada eksik olan
-    // istemci tarafı tüketimdi.
-    if (room.name) server.name = room.name;
-    if (room.owner_id) server.ownerId = room.owner_id;
-    if (room.owner_username) server.ownerUsername = room.owner_username;
-    if (room.created_at) server.createdAt = room.created_at;
-    if (room.administrators) server.administrators = room.administrators;
-    if (room.icon_url !== undefined) server.icon_url = room.icon_url;
-    if (room.description !== undefined) server.description = room.description;
-    if (room.is_public !== undefined) server.is_public = room.is_public !== false;
-    if (room.invite_code) server.inviteCode = room.invite_code;
-    if (normalized.channels) server.channels = normalized.channels;
-    if (room.channel_backgrounds) server.channel_backgrounds = room.channel_backgrounds;
-    if (room.pinned_messages) server.pinned_messages = room.pinned_messages;
-    if (room.messages) mergeMessageHistoryIntoServer(server, room.messages);
     if (room.voice_members) server.voiceMembers = room.voice_members;
     if (room.music_session !== undefined) server.musicSession = room.music_session;
-    if (normalized.roles) server.roles = normalized.roles;
+    if (room.roles) server.roles = room.roles;
     if (room.peer_roles) server.peer_roles = room.peer_roles;
     if (room.channel_permissions) server.channel_permissions = room.channel_permissions;
     if (room.peers) {
@@ -11815,152 +10824,6 @@ function normalizeServerLivePayload(server, room) {
         server.peer_count = room.peers.length;
     }
 }
-
-/* ── Sunucu kaydı senkronizasyonu (hayalet sunucu düzeltmesi) ───────────────
-   Backend /api/rooms bu odaların gerçekten var olup olmadığının tek otoritesi.
-   Yerel önbellek (state.servers + localStorage) kayabilir: sunucu biz
-   çevrimdışıyken silinmiş olabilir, ya da Render'ın ephemeral diski redeploy
-   sonrası rooms.json'ı sıfırlamış olabilir. Bu blok her iki yönde de
-   senkronize eder: açılışta (reconcileServerRegistry) ve anlık
-   "room not found" hatasında (handleRoomNotFound). */
-
-function purgeLocalServer(serverId, opts = {}) {
-    const wasActive = state.activeServerId === serverId;
-    if (wasActive && state.mesh) {
-        state.mesh.disconnect();
-        state.mesh = null;
-    }
-    const removedName = state.servers.find(s => s.id === serverId)?.name || serverId;
-    state.servers = (state.servers || []).filter(s => s.id !== serverId);
-    try { localStorage.removeItem(`scord_server_${serverId}`); } catch (e) { }
-    if (typeof removeServerFromStorage === "function") removeServerFromStorage(serverId);
-    ["scord_reactions_", "scord_threads_", "scord_message_history_", "scord_pinned_",
-        "scord_roles_", "scord_channel_categories_", "scord_server_boosts_", "scord_custom_emojis_",
-    ].forEach(prefix => { try { localStorage.removeItem(prefix + serverId); } catch (e) { } });
-    if (wasActive) {
-        state.activeServerId = null;
-        state.activeChannelId = null;
-        state.voiceChannelId = null;
-        if (typeof showHomeView === "function") showHomeView();
-    }
-    if (opts.toast !== false) toast(opts.toastMsg || `"${removedName}" artık mevcut değil, yerel kopya temizlendi.`, "info");
-    if (typeof renderServerRail === "function") renderServerRail();
-}
-window.purgeLocalServer = purgeLocalServer;
-
-function _localServerToRestorePayload(server) {
-    return {
-        token: localStorage.getItem("scord_token") || "",
-        name: server.name,
-        owner_id: server.ownerId || server.owner_id,
-        channels: server.channels,
-        roles: server.roles,
-        peer_roles: server.peer_roles,
-        channel_permissions: server.channel_permissions,
-        pinned_messages: server.pinned_messages,
-        messages: server.messages,
-        channel_backgrounds: server.channel_backgrounds,
-        icon_url: server.icon_url,
-        is_public: server.is_public !== false,
-        invite_code: server.inviteCode || server.invite_code,
-    };
-}
-
-async function reconcileServerRegistry() {
-    const ids = (state.servers || []).map(s => s.id).filter(Boolean);
-    if (ids.length === 0) return;
-    let result;
-    try {
-        const res = await scordFetch(`${API_BASE}/rooms/sync`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ room_ids: ids }),
-        });
-        result = await res.json();
-    } catch (e) {
-        console.warn("[Reconcile] sync failed (offline?):", e);
-        return; // Ağ yoksa yerel önbelleğe dokunma; kullanıcı çevrimdışı olabilir.
-    }
-
-    (result.deleted || []).forEach(id => purgeLocalServer(id));
-
-    for (const id of (result.unknown || [])) {
-        const server = state.servers.find(s => s.id === id);
-        if (!server) continue;
-        try {
-            const payload = _localServerToRestorePayload(server);
-            const ok = (JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}")[id] || "");
-            if (ok) payload.owner_key = ok;
-            const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(id)}/restore`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json", ...(localStorage.getItem("scord_token") ? { Authorization: `Bearer ${localStorage.getItem("scord_token")}` } : {}) },
-                body: JSON.stringify(payload),
-            });
-            const data = await res.json();
-            if (data.error === "deleted" || data.error === "not_a_member" || data.error === "banned" || data.error === "forbidden") {
-                purgeLocalServer(id);
-            } else if (data.room) {
-                normalizeServerLivePayload(server, data.room);
-                saveServerData(id);
-            }
-        } catch (e) {
-            console.warn("[Reconcile] restore failed for", id, e);
-        }
-    }
-
-    (result.active || []).forEach(room => {
-        const server = state.servers.find(s => s.id === room.room_id);
-        if (!server) return;
-        normalizeServerLivePayload(server, room);
-        saveServerData(server.id);
-    });
-
-    if (typeof renderServerRail === "function") renderServerRail();
-    if (state.activeServerId) updateChannelSidebar(state.activeServerId);
-}
-window.reconcileServerRegistry = reconcileServerRegistry;
-
-async function handleRoomNotFound(roomId) {
-    if (!roomId) return;
-    let result;
-    try {
-        const res = await scordFetch(`${API_BASE}/rooms/sync`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ room_ids: [roomId] }),
-        });
-        result = await res.json();
-    } catch (e) {
-        return; // Offline: p2p.js zaten reconnect döngüsünü durdurdu (terminal flag).
-    }
-    if ((result.deleted || []).includes(roomId)) {
-        purgeLocalServer(roomId, { toastMsg: "Bu sunucu silinmiş, yerel kopya temizlendi." });
-        return;
-    }
-    const server = state.servers.find(s => s.id === roomId);
-    if (!server) return;
-    if ((result.unknown || []).includes(roomId)) {
-        try {
-            const payload = _localServerToRestorePayload(server);
-            const ok = (JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}")[roomId] || "");
-            if (ok) payload.owner_key = ok;
-            const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(roomId)}/restore`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json", ...(localStorage.getItem("scord_token") ? { Authorization: `Bearer ${localStorage.getItem("scord_token")}` } : {}) },
-                body: JSON.stringify(payload),
-            });
-            const data = await res.json();
-            if (data.error === "deleted" || data.error === "not_a_member" || data.error === "banned" || data.error === "forbidden") { purgeLocalServer(roomId); return; }
-            if (data.room) normalizeServerLivePayload(server, data.room);
-        } catch (e) {
-            console.warn("[Reconcile] restore-on-reconnect failed:", e);
-            return;
-        }
-    }
-    // Oda artık var (restore edildi ya da kısa süreli sunucu kesintisiydi) — yeniden bağlan.
-    if (state.activeServerId === roomId) connectMesh(roomId);
-}
-window.handleRoomNotFound = handleRoomNotFound;
 
 function refreshVoiceUiFor(serverId, channelId) {
     if (!serverId) return;
@@ -11979,20 +10842,8 @@ function handleAuthoritativeServerEvent(msg, roomId) {
     const server = state.servers.find(s => s.id === (msg.room_id || roomId));
     if (msg.type === "room_state" && server) {
         normalizeServerLivePayload(server, msg.room);
-        // Late-joiner fix: kanal listesi/mesaj geçmişi/pinler artık burada da
-        // uygulanıyor (bkz. normalizeServerLivePayload) — sidebar ve mesaj
-        // alanını da tazelemek gerekiyor, önceden sadece ses UI'ı tazeleniyordu.
-        updateChannelSidebar(server.id);
-        if (state.activeServerId === server.id && state.activeChannelId) {
-            renderMessages(server.id, state.activeChannelId);
-        }
         refreshVoiceUiFor(server.id, state.voiceChannelId || state.activeChannelId);
         if (msg.room?.music_session !== undefined) syncMusicSessionFromServer(msg.room.music_session);
-        saveServerData(server.id);
-        return;
-    }
-    if (msg.type === "room_deleted" && server) {
-        purgeLocalServer(server.id, { toastMsg: `"${server.name}" sunucusu silindi.` });
         return;
     }
     if (!server) return;
@@ -12039,13 +10890,8 @@ function handleAuthoritativeServerEvent(msg, roomId) {
     }
 }
 
-function isSuperAdmin() {
-    return state.isPlatformAdmin === true;
-}
-
 function myRoleId(server) {
     if (!server) return "member";
-    if (isSuperAdmin()) return "owner";
     if (server.ownerId === state.peerId || server.owner_id === state.peerId) return "owner";
     return server.peer_roles?.[state.peerId] || "member";
 }
@@ -12301,13 +11147,6 @@ handleMusicCommand = window.handleMusicCommand = function (text) {
 renderMusicBotPanel = window.renderMusicBotPanel = function () {
     const voiceView = document.getElementById("voice-view");
     if (!voiceView || voiceView.classList.contains("hidden")) return;
-    const server = currentServer();
-    const session = server?.musicSession || state.musicBot?.serverSession || null;
-    const hasLocalPlayer = !!state.musicBot?.player;
-    if (!session && !hasLocalPlayer) {
-        document.getElementById("music-bot-panel")?.remove();
-        return;
-    }
     let panel = document.getElementById("music-bot-panel");
     if (!panel) {
         panel = document.createElement("div");
@@ -12318,9 +11157,12 @@ renderMusicBotPanel = window.renderMusicBotPanel = function () {
         else voiceView.appendChild(panel);
     }
     panel.className = "music-bot-panel music-bot-panel--compact";
+    const server = currentServer();
+    const session = server?.musicSession || state.musicBot?.serverSession || null;
     const inSameVoice = !!session && session.voiceChannelId === state.voiceChannelId;
     const canControl = session && isMusicController(session);
     const joined = !!state.voiceChannelId;
+    const hasLocalPlayer = !!state.musicBot?.player;
     const title = session?.videoId ? `YouTube: ${session.videoId}` : "Senkron dinleme";
     panel.innerHTML = `
       <div class="mbot-compact-left">
@@ -12333,6 +11175,7 @@ renderMusicBotPanel = window.renderMusicBotPanel = function () {
       <div class="mbot-compact-actions">
         ${session && joined ? `<button class="mbot-btn mbot-btn--play" id="mbot-join-sync-btn">${inSameVoice && hasLocalPlayer ? "Sesi Ac" : "Play"}</button>` : ""}
         ${session && canControl ? `<button class="mbot-btn" id="mbot-stop-btn" title="Genel yayini durdur">Stop</button>` : ""}
+        ${session ? `<input type="range" class="mbot-vol-slider" id="mbot-vol-slider" min="0" max="100" value="${state.musicBot?.volume ?? 30}" title="Kisisel ses">` : ""}
       </div>`;
     document.getElementById("mbot-join-sync-btn")?.addEventListener("click", () => {
         syncMusicSessionFromServer(session);
@@ -12341,6 +11184,12 @@ renderMusicBotPanel = window.renderMusicBotPanel = function () {
         }, 80);
     });
     document.getElementById("mbot-stop-btn")?.addEventListener("click", requestMusicStop);
+    const vol = document.getElementById("mbot-vol-slider");
+    if (vol) vol.oninput = e => {
+        initMusicBotState();
+        state.musicBot.volume = parseInt(e.target.value, 10);
+        state.musicBot.player?.setVolume?.(state.musicBot.volume);
+    };
 };
 
 function requestForceDisconnect(peerId, channelId = state.voiceChannelId || state.activeChannelId) {
@@ -12377,7 +11226,7 @@ openSettingsModal = window.openSettingsModal = function () {
             <h3>Ses ve Video</h3>
             <label>Mikrofon<select class="modal-input" id="settings-mic-select"><option value="default">Varsayilan</option></select></label>
             <label>Ses filtresi<select class="modal-input" id="settings-filter"><option value="none">Normal</option><option value="bass">Bass Boost</option><option value="radio">Lo-Fi Radio</option></select></label>
-            <label>Giris sesi <span id="vol-label">${Math.round((vs.volume || 1) * 100)}%</span><input type="range" id="settings-volume" min="0" max="3" step="0.1" value="${vs.volume || 1}" oninput="document.getElementById('vol-label').textContent=Math.round(this.value*100)+'%'"></label>
+            <label>Giris sesi <span id="vol-label">${Math.round((vs.volume ?? 1) * 100)}%</span><input type="range" id="settings-volume" min="0" max="3" step="0.1" value="${vs.volume ?? 1}" oninput="document.getElementById('vol-label').textContent=Math.round(this.value*100)+'%'"></label>
             <label class="scord-check"><input type="checkbox" id="settings-noise-suppress" ${vs.noiseSuppression !== false ? "checked" : ""}> Gurultu engelleme</label>
             <label class="scord-check"><input type="checkbox" id="settings-echo-cancel" ${vs.echoCancellation !== false ? "checked" : ""}> Yanki engelleme</label>
             <label class="scord-check"><input type="checkbox" id="settings-auto-gain" ${vs.autoGainControl === true ? "checked" : ""}> Otomatik seviye dengeleme</label>
@@ -12505,19 +11354,8 @@ saveProfessionalServerSettings = window.saveProfessionalServerSettings = functio
     if (!server) return;
     const name = document.getElementById("settings-sv-name")?.value?.trim();
     const icon = document.getElementById("settings-sv-icon")?.value?.trim();
-    const desc = document.getElementById("settings-sv-desc")?.value?.trim();
-    const isPublic = document.getElementById("settings-sv-public")?.checked !== false;
     if (name) server.name = name;
     server.icon_url = icon || null;
-    if (desc !== undefined) server.description = desc;
-    server.is_public = isPublic;
-    // Sunucuya kalıcı yaz (isim/ikon/açıklama)
-    const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-    scordFetch(`${API_BASE}/rooms/${server.id}/settings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: server.name, icon_url: server.icon_url, description: server.description || "", is_public: server.is_public, ...(keys[server.id] ? { owner_key: keys[server.id] } : {}) }),
-    }).catch(() => { });
     if (!server.roles) server.roles = {};
     if (!server.roles.member) server.roles.member = { name: "Uye", color: "#94a3b8", permissions: {} };
     if (!server.roles.member.permissions) server.roles.member.permissions = {};
@@ -12544,7 +11382,7 @@ updateConnectionStatus = window.updateConnectionStatus = function (status) {
 document.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => {
         const btn = document.getElementById("server-settings-btn");
-        if (btn) btn.onclick = () => (window.openServerSettingsPanel || openServerSettingsPanel)();
+        if (btn) btn.onclick = openServerSettingsPanel;
     }, 0);
 });
 
@@ -12568,6 +11406,38 @@ console.log("[Shercord V21] Authoritative voice/music state, permissions, voice 
 
 function channelCategoryLabel(ch, fallback) {
     return (ch.category || fallback || (ch.type === "voice" ? "SES KANALLARI" : "METIN KANALLARI")).toUpperCase();
+}
+
+// Enhanced Channel Categories System
+function showChannelCategoriesModal() {
+    const server = state.servers.find(s => s.id === state.activeServerId);
+    if (!server) return;
+
+    const modalContent = `
+        <div class="channel-categories-modal">
+            <div class="categories-header">
+                <div class="categories-title">📁 Kanal Kategorileri</div>
+                <div class="categories-subtitle">Kanalları düzenle ve kategorize et</div>
+            </div>
+            <div class="categories-tabs">
+                <button class="categories-tab active" data-tab="categories">Kategoriler</button>
+                <button class="categories-tab" data-tab="channels">Kanallar</button>
+                <button class="categories-tab" data-tab="permissions">İzinler</button>
+            </div>
+            <div class="categories-content" id="categories-content">
+                <!-- Content will be loaded dynamically -->
+            </div>
+        </div>
+    `;
+
+    showModal("Kanal Kategorileri", modalContent, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+        <button class="btn-primary" onclick="saveChannelCategories()">Kaydet</button>
+    `);
+
+    // Initialize tabs
+    initializeCategoriesTabs();
+    loadCategoriesContent();
 }
 
 function initializeCategoriesTabs() {
@@ -13549,21 +12419,8 @@ function initializeThemeTabs() {
     });
 }
 
-function customPreviewColors() {
-    try {
-        const saved = JSON.parse(localStorage.getItem('scord_custom_theme') || 'null');
-        if (saved && typeof saved === 'object') {
-            const keys = ['bgPrimary', 'bgSurface', 'bgHighlight', 'textMuted', 'accent', 'accentLight', 'textPrimary'];
-            const colors = keys.map(k => saved[k]).filter(v => typeof v === 'string' && v);
-            if (colors.length >= 3) return colors.slice(0, 7);
-        }
-    } catch (e) {}
-    return ['#3a3a4e', '#4a4a5e', '#5a5a6e', '#888899', '#7c3aed', '#a78bfa', '#e8e8f0'];
-}
-
 function loadThemePresetsContent() {
     const content = document.getElementById('theme-content');
-    if (!content) return;
     const currentTheme = state.theme || 'sapphire';
 
     const themes = [
@@ -13581,26 +12438,6 @@ function loadThemePresetsContent() {
     ];
 
     let html = '<div class="theme-presets-grid">';
-    // "Özel" card first: applies the persisted Renkler customization.
-    // (Without this, saved custom colors had no UI entry point at all.)
-    try {
-        const isCustomActive = currentTheme === 'custom';
-        const preview = customPreviewColors();
-        html += `
-            <div class="theme-preset ${isCustomActive ? 'active' : ''}" onclick="selectTheme('custom')">
-                <div class="theme-preset-header">
-                    <div class="theme-preset-icon">🎨</div>
-                    <div class="theme-preset-name">Özel</div>
-                    ${isCustomActive ? '<div class="theme-preset-badge">✓</div>' : ''}
-                </div>
-                <div class="theme-preset-colors">
-                    ${preview.map(color => `
-                        <div class="color-swatch" style="background: ${color}"></div>
-                    `).join('')}
-                </div>
-            </div>
-        `;
-    } catch (e) {}
 
     themes.forEach(theme => {
         const isActive = currentTheme === theme.id;
@@ -13764,18 +12601,11 @@ function getThemeColors() {
 }
 
 function selectTheme(themeId) {
-    if (themeId === 'custom') {
-        applyCustomTheme();
-        try { loadThemePresetsContent(); } catch (e) {}
-        return;
-    }
-    // Any preset wins over the custom override.
-    try { localStorage.setItem('scord_use_custom_theme', '0'); } catch (e) {}
     state.theme = themeId;
     applyTheme(themeId);
 
-    // Update UI (modal may be closed when called programmatically)
-    try { loadThemePresetsContent(); } catch (e) {}
+    // Update UI
+    loadThemePresetsContent();
 
     // Save to localStorage
     localStorage.setItem('scord_theme', themeId);
@@ -13883,15 +12713,15 @@ function applyTheme(themeId) {
         },
         'cyberpunk': {
             '--bg-primary': '#0a0a0f',
-            '--bg-surface': '#1a0a2e',
-            '--bg-elevated': '#2a0a4e',
-            '--bg-highlight': '#3a0a6e',
-            '--text-primary': '#00ffcc',
-            '--text-secondary': '#00e6b8',
-            '--text-muted': '#8888aa',
-            '--accent': '#ff00ff',
-            '--accent-light': '#ff66ff',
-            '--border': 'rgba(255,0,255,0.2)'
+            '--bg-surface': '#111118',
+            '--bg-elevated': '#1a1a24',
+            '--bg-highlight': '#252530',
+            '--text-primary': '#e0ffe0',
+            '--text-secondary': '#b0ffb0',
+            '--text-muted': '#5eff5e',
+            '--accent': '#00ff88',
+            '--accent-light': '#33ffaa',
+            '--border': '#1a3a2a'
         },
         'sunset': {
             '--bg-primary': '#1a0f0a',
@@ -13904,80 +12734,24 @@ function applyTheme(themeId) {
             '--accent': '#f97316',
             '--accent-light': '#fb923c',
             '--border': '#4a2e22'
-        },
-        'forest': {
-            '--bg-primary': '#0a140a', '--bg-surface': '#142014', '--bg-elevated': '#202c20',
-            '--bg-highlight': '#2a302a', '--text-primary': '#f0fdf4', '--text-secondary': '#bbf7d0',
-            '--text-muted': '#86efac', '--accent': '#22c55e', '--accent-light': '#4ade80', '--border': '#2a402a'
-        },
-        'iphone': {
-            '--bg-primary': '#1c1c1e', '--bg-surface': '#2c2c2e', '--bg-elevated': '#3a3a3c',
-            '--bg-highlight': '#48484a', '--text-primary': '#f5f5f7', '--text-secondary': '#e5e5ea',
-            '--text-muted': '#8e8e93', '--accent': '#007aff', '--accent-light': '#0a84ff', '--border': '#38383a'
         }
     };
 
     const theme = themes[themeId];
-    if (theme) {
-        // Apply theme colors
-        Object.entries(theme).forEach(([property, value]) => {
-            document.documentElement.style.setProperty(property, value);
-        });
-    }
+    if (!theme) return;
+
+    // Apply theme colors
+    Object.entries(theme).forEach(([property, value]) => {
+        document.documentElement.style.setProperty(property, value);
+    });
 
     // Update document class
     document.documentElement.className = themeId;
-    document.documentElement.setAttribute("data-theme", themeId);
-
-    // Persisted custom override wins when the user opted in via Renkler.
-    // (Without this, saved custom colors were silently lost on every boot.)
-    try {
-        if (localStorage.getItem('scord_use_custom_theme') === '1') applyCustomThemeVars();
-    } catch (e) {}
-}
-
-function applyCustomThemeVars() {
-    let custom = null;
-    try { custom = JSON.parse(localStorage.getItem('scord_custom_theme') || 'null'); } catch (e) { return false; }
-    if (!custom || typeof custom !== 'object') return false;
-    const map = {
-        bgPrimary: '--bg-primary', bgSurface: '--bg-surface', bgHighlight: '--bg-highlight',
-        textPrimary: '--text-primary', textSecondary: '--text-secondary', textMuted: '--text-muted',
-        accent: '--accent', accentLight: '--accent-light'
-    };
-    let applied = 0;
-    Object.entries(map).forEach(([key, prop]) => {
-        if (typeof custom[key] === 'string' && custom[key]) {
-            document.documentElement.style.setProperty(prop, custom[key]);
-            applied++;
-        }
-    });
-    if (!applied) return false;
-    state.theme = 'custom';
-    document.documentElement.setAttribute('data-theme', 'custom');
-    return true;
-}
-
-function applyCustomTheme() {
-    if (applyCustomThemeVars()) {
-        try {
-            localStorage.setItem('scord_use_custom_theme', '1');
-            localStorage.setItem('scord_theme', 'custom');
-        } catch (e) {}
-        if (typeof loadThemePresetsContent === 'function') { try { loadThemePresetsContent(); } catch (e) {} }
-        toast('Özel teman uygulandı', 'success');
-        return true;
-    }
-    toast('Kayıtlı özel tema yok: önce Renkler sekmesinden ayarla ve Kaydet.', 'warning');
-    return false;
 }
 
 function updateThemeColor(property, value) {
     const cssProperty = `--${property.replace(/([A-Z])/g, '-$1').toLowerCase()}`;
     document.documentElement.style.setProperty(cssProperty, value);
-
-    // Editing colors means custom intent: keep overriding presets on boot.
-    try { localStorage.setItem('scord_use_custom_theme', '1'); } catch (e) {}
 
     // Save custom theme
     saveCustomTheme();
@@ -13986,17 +12760,19 @@ function updateThemeColor(property, value) {
 function updateMessageDensity(density) {
     if (!state.settings) state.settings = {};
     state.settings.messageDensity = density;
-    // BUG FIX: yanlış anahtara (scord_message_density) ve CSS'in hiç
-    // kullanmadığı bir attribute'a yazıyordu — ayar görünürde hiç işlemiyordu.
-    localStorage.setItem('scord_msg_density', density);
-    localStorage.setItem('scord_settings', JSON.stringify(state.settings));
-    document.documentElement.setAttribute("data-msg-density", density);
-    toast("Mesaj yogunlugu: " + density, "success");
+    localStorage.setItem('scord_message_density', density);
+
+    // Update UI classes
+    document.body.className = document.body.className.replace(/message-density-\w+/g, '');
+    document.body.classList.add(`message-density-${density}`);
+
+    toast(`Mesaj yoğunluğu: ${density}`, 'success');
 }
 
 function updateEmojiSize(size) {
     if (!state.settings) state.settings = {};
     state.settings.emojiSize = size;
+    localStorage.setItem('scord_emoji_size', size);
 
     // Update UI classes
     document.body.className = document.body.className.replace(/emoji-size-\w+/g, '');
@@ -14008,6 +12784,7 @@ function updateEmojiSize(size) {
 function updateAnimations(enabled) {
     if (!state.settings) state.settings = {};
     state.settings.animations = enabled;
+    localStorage.setItem('scord_animations', enabled);
 
     // Update UI classes
     if (enabled) {
@@ -14070,6 +12847,20 @@ function saveCustomTheme() {
     const customTheme = getThemeColors();
     localStorage.setItem('scord_custom_theme', JSON.stringify(customTheme));
     toast('Özel tema kaydedildi', 'success');
+}
+
+function loadCustomTheme() {
+    try {
+        const saved = localStorage.getItem('scord_custom_theme');
+        if (!saved) return;
+
+        const customTheme = JSON.parse(saved);
+        Object.entries(customTheme).forEach(([property, value]) => {
+            document.documentElement.style.setProperty(property, value);
+        });
+    } catch (e) {
+        console.warn("Failed to load custom theme:", e);
+    }
 }
 
 function saveThemeSettings() {
@@ -14348,6 +13139,7 @@ function updateNotificationSetting(key, value) {
 
     if (key === 'sound') {
         state.settings.soundEnabled = value;
+        localStorage.setItem('scord_sound_enabled', value);
     }
 
     if (key === 'volume') {
@@ -14487,6 +13279,7 @@ function playNotificationSound(soundType, volume = 50) {
 
 function updateNotificationVolume(volume) {
     state.settings.notificationVolume = volume;
+    localStorage.setItem('scord_notification_volume', volume);
 }
 
 function createNotification(title, body, options = {}) {
@@ -14540,12 +13333,103 @@ function updateBadge() {
     }
 }
 
+function clearBadge() {
+    // Clear favicon badge
+    const badge = document.querySelector('.favicon-badge');
+    if (badge) {
+        badge.style.display = 'none';
+    }
+}
+
 function saveNotificationSettings() {
     // Save notification settings
     localStorage.setItem('scord_notif_settings', JSON.stringify(state.notifSettings || {}));
 
     toast('Bildirim ayarları kaydedildi', 'success');
     hideModal();
+}
+
+function loadNotificationSettings() {
+    try {
+        const saved = localStorage.getItem('scord_notif_settings');
+        if (saved) {
+            state.notifSettings = JSON.parse(saved);
+        }
+    } catch (e) {
+        console.warn("Failed to load notification settings:", e);
+    }
+}
+
+// Enhanced Keyboard Shortcuts System
+function initializeKeyboardShortcuts() {
+    const shortcuts = {
+        // Navigation shortcuts
+        'Ctrl+K': showQuickSwitcher,
+        'Ctrl+N': showCreateModal,
+        'Ctrl+Shift+N': createNewServer,
+        'Ctrl+Shift+C': createNewChannel,
+        'Ctrl+Shift+R': createNewRole,
+        'Ctrl+Shift+E': showCustomEmojiModal,
+        'Ctrl+Shift+T': showThemeSettingsModal,
+        'Ctrl+Shift+N': showNotificationSettingsModal,
+
+        // Message shortcuts
+        'Ctrl+Enter': sendMessage,
+        'Shift+Enter': addNewLineToMessage,
+        'Ctrl+Shift+Enter': sendFormattedMessage,
+        'Ctrl+I': toggleItalic,
+        'Ctrl+B': toggleBold,
+        'Ctrl+U': toggleUnderline,
+        'Ctrl+Shift+S': toggleStrikethrough,
+        'Ctrl+E': toggleCode,
+        'Ctrl+Shift+E': toggleCodeBlock,
+
+        // Search shortcuts
+        'Ctrl+F': focusSearchInput,
+        'Ctrl+Shift+F': searchInCurrentChannel,
+        'Ctrl+G': goToMessage,
+        'Ctrl+Shift+G': goToNextUnread,
+
+        // Channel shortcuts
+        'Alt+ArrowUp': moveToPreviousChannel,
+        'Alt+ArrowDown': moveToNextChannel,
+        'Alt+ArrowLeft': moveToPreviousServer,
+        'Alt+ArrowRight': moveToNextServer,
+
+        // Voice shortcuts
+        'Ctrl+M': toggleMicrophone,
+        'Ctrl+Shift+M': toggleDeafen,
+        'Ctrl+Shift+S': startScreenShare,
+        'Ctrl+Shift+C': startCameraShare,
+
+        // Settings shortcuts
+        'Ctrl+Comma': openSettingsModal,
+        'Ctrl+Shift+P': openProfileSettings,
+        'Ctrl+Shift+U': showUserSettings,
+
+        // Utility shortcuts
+        'Escape': closeCurrentModal,
+        'Ctrl+Shift+L': toggleDarkMode,
+        'Ctrl+Shift+A': toggleAnimations,
+        'Ctrl+Shift+D': toggleCompactMode,
+        'Ctrl+Shift+H': showHelpModal,
+        'F1': showKeyboardShortcutsModal,
+        'F11': toggleFullscreen
+    };
+
+    // Add event listeners
+    document.addEventListener('keydown', (e) => {
+        const key = getKeyString(e);
+        const shortcut = shortcuts[key];
+
+        if (shortcut) {
+            e.preventDefault();
+            shortcut(e);
+        }
+    });
+
+    // Store shortcuts for reference
+    state.keyboardShortcuts = shortcuts;
 }
 
 function getKeyString(e) {
@@ -14831,7 +13715,7 @@ function createNewServer() {
 function createNewChannel() {
     const server = state.servers.find(s => s.id === state.activeServerId);
     if (server) {
-        showCreateChannelModal(server.id);
+        promptAddChannel(server.id, "text");
     }
 }
 
@@ -14964,60 +13848,32 @@ function moveToNextServer() {
 }
 
 function toggleMicrophone() {
-    state.muted = !state.muted;
-    state.micMuted = state.muted;
-    if (state.mesh && state.mesh.voiceActive) {
-        if (typeof window.setMuted === "function") {
-            window.setMuted(state.muted);
-        } else if (state.mesh && typeof state.mesh.setMuted === "function") {
-            state.mesh.setMuted(state.muted);
-        } else {
-            state.mesh.broadcast({ type: "voice_mute_status", peerId: state.peerId, muted: state.muted, deafened: state.deafened });
-        }
-    }
-    _updateVoiceUI();
+    if (!state.mesh?.voiceActive) return toast("Önce bir ses kanalına katıl.", "info");
+    const muted = !!state.mesh.toggleMic();
+    state.micMuted = muted;
+    state.muted = muted;
+    const enabled = !muted && (state.voiceSettings?.inputMode !== "ptt" || !!state._pttActive);
+    [state.originalMicStream, state.mesh.localStream].forEach(stream => {
+        stream?.getAudioTracks().forEach(track => { track.enabled = enabled; });
+    });
+    const button = document.getElementById("mic-toggle-btn");
+    button?.classList.toggle("muted", muted);
+    button?.setAttribute("aria-pressed", String(muted));
+    state.mesh.broadcast({ type: "voice_mute_status", peerId: state.peerId, muted, deafened: !!state.deafened });
+    toast(muted ? "Mikrofon kapatıldı" : "Mikrofon açıldı", "info");
 }
 
 function toggleDeafen() {
     state.deafened = !state.deafened;
-    if (state.deafened) { state.muted = true; state.micMuted = true; }
-    if (state.mesh && state.mesh.voiceActive) {
-        state.mesh.broadcast({ type: "voice_mute_status", peerId: state.peerId, muted: state.muted, deafened: state.deafened });
-    }
-    _updateVoiceUI();
-}
-
-function _updateVoiceUI() {
-    requestAnimationFrame(function() {
-        var sid = state.activeServerId;
-        var vcid = state.voiceChannelId;
-        if (sid && typeof updateMembersPanel === "function") { updateMembersPanel(sid); }
-        if (sid && vcid && typeof renderVoiceParticipants === "function") { renderVoiceParticipants(sid, vcid); }
-        var muteBtn = document.getElementById("voice-mute-toggle");
-        if (muteBtn) { muteBtn.innerHTML = state.muted ? "🔇" : "🎤"; muteBtn.classList.toggle("active", state.muted); }
-        var deafenBtn = document.getElementById("voice-deafen-toggle");
-        if (deafenBtn) { deafenBtn.innerHTML = state.deafened ? "🔇" : "🔊"; deafenBtn.classList.toggle("active", state.deafened); }
-        var bar = document.querySelector(".user-bar");
-        if (bar) {
-            var indicator = bar.querySelector(".user-bar-mute");
-            if (state.muted || state.deafened) {
-                if (!indicator) { indicator = document.createElement("span"); indicator.className = "user-bar-mute"; indicator.style.cssText = "font-size:12px;margin-left:6px;cursor:default;"; var nameEl = bar.querySelector(".user-bar-name"); if (nameEl) nameEl.parentNode.insertBefore(indicator, nameEl.nextSibling); }
-                indicator.textContent = state.deafened ? "🔇" : "🎤";
-            } else { var ex = bar.querySelector(".user-bar-mute"); if (ex) ex.remove(); }
-        }
-        if (vcid) {
-            var chItems = document.querySelectorAll(".channel-item");
-            chItems.forEach(function(item) {
-                var cid = item.dataset.ch || item.id.replace("ch-", "");
-                if (cid === vcid) {
-                    var existingIcon = item.querySelector(".channel-mute-icon");
-                    if (state.muted || state.deafened) {
-                        if (!existingIcon) { var icon = document.createElement("span"); icon.className = "channel-mute-icon"; icon.style.cssText = "font-size:10px;margin-left:4px;"; var nel = item.querySelector(".channel-name, .ch-name, span"); if (nel) nel.parentNode.insertBefore(icon, nel.nextSibling); } else { existingIcon.textContent = state.deafened ? "🔇" : "🎤"; }
-                    } else if (existingIcon) { existingIcon.remove(); }
-                }
-            });
-        }
+    updateMuteStates();
+    Object.entries(state.remoteAudios || {}).forEach(([peerId, audio]) => {
+        audio.muted = state.deafened || (state.blockedPeers || []).includes(peerId);
     });
+    const button = document.getElementById("deafen-toggle-btn");
+    button?.classList.toggle("muted", state.deafened);
+    button?.setAttribute("aria-pressed", String(state.deafened));
+    state.mesh?.broadcast({ type: "voice_mute_status", peerId: state.peerId, muted: !!state.micMuted, deafened: state.deafened });
+    toast(state.deafened ? "Gelen ses kapatıldı" : "Gelen ses açıldı", "info");
 }
 
 function openProfileSettings() {
@@ -15071,6 +13927,34 @@ function openDMWithUser(userId) {
 function switchToChannel(channelId) {
     // Implement channel switching
     toast(`Kanala geçiliyor: ${channelId}`, 'info');
+}
+
+// Voice Recording and Call History System
+function showVoiceRecordingModal() {
+    const modalContent = `
+        <div class="voice-recording-modal">
+            <div class="voice-recording-header">
+                <div class="voice-recording-title">🎙️ Ses Kaydı</div>
+                <div class="voice-recording-subtitle">Sesli mesajlar ve aramalar</div>
+            </div>
+            <div class="voice-recording-tabs">
+                <button class="voice-recording-tab active" data-tab="record">Kayıt</button>
+                <button class="voice-recording-tab" data-tab="history">Geçmiş</button>
+                <button class="voice-recording-tab" data-tab="settings">Ayarlar</button>
+            </div>
+            <div class="voice-recording-content" id="voice-recording-content">
+                <!-- Content will be loaded dynamically -->
+            </div>
+        </div>
+    `;
+
+    showModal("Ses Kaydı", modalContent, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
+
+    // Initialize tabs
+    initializeVoiceRecordingTabs();
+    loadVoiceRecordingContent();
 }
 
 function initializeVoiceRecordingTabs() {
@@ -15611,6 +14495,18 @@ function getCallHistory() {
     }
 }
 
+function saveCallToHistory(call) {
+    const calls = getCallHistory();
+    calls.push(call);
+
+    // Keep only last 100 calls
+    if (calls.length > 100) {
+        calls.shift();
+    }
+
+    localStorage.setItem('scord_call_history', JSON.stringify(calls));
+}
+
 // Utility functions
 function getVoiceRecordingSettings() {
     try {
@@ -15711,6 +14607,133 @@ function clearCallHistory() {
 
 function generateId() {
     return Date.now().toString(36) + Math.random().toString(36).substr(2);
+}
+
+// Screen Recording with Voice System
+function showScreenRecordingModal() {
+    const modalContent = `
+        <div class="screen-recording-modal">
+            <div class="screen-recording-header">
+                <div class="screen-recording-title">🎬 Ekran Kaydı</div>
+                <div class="screen-recording-subtitle">Ekranı sesle birlikte kaydet</div>
+            </div>
+            <div class="screen-recording-content">
+                <div class="recording-setup">
+                    <div class="setup-section">
+                        <div class="setup-title">Kayıt Kaynakları</div>
+                        <div class="setup-options">
+                            <div class="option-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="record-screen" checked>
+                                    🖥️ Ekranı Kaydet
+                                </label>
+                            </div>
+                            <div class="option-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="record-camera">
+                                    📷 Kamerayı Kaydet
+                                </label>
+                            </div>
+                            <div class="option-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="record-microphone" checked>
+                                    🎤 Mikrofonu Kaydet
+                                </label>
+                            </div>
+                            <div class="option-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="record-system-audio">
+                                    🔊 Sistem Sesini Kaydet
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="setup-section">
+                        <div class="setup-title">Kayıt Ayarları</div>
+                        <div class="setup-options">
+                            <div class="option-group">
+                                <label>Video Kalitesi:</label>
+                                <select id="video-quality">
+                                    <option value="360p">360p (SD)</option>
+                                    <option value="720p" selected>720p (HD)</option>
+                                    <option value="1080p">1080p (Full HD)</option>
+                                    <option value="4k">4K (Ultra HD)</option>
+                                </select>
+                            </div>
+                            <div class="option-group">
+                                <label>Video Formatı:</label>
+                                <select id="video-format">
+                                    <option value="webm" selected>WebM</option>
+                                    <option value="mp4">MP4</option>
+                                    <option value="mov">MOV</option>
+                                </select>
+                            </div>
+                            <div class="option-group">
+                                <label>Çerçeve Oranı (FPS):</label>
+                                <select id="frame-rate">
+                                    <option value="15">15 FPS</option>
+                                    <option value="30" selected>30 FPS</option>
+                                    <option value="60">60 FPS</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="setup-section">
+                        <div class="setup-title">Ekran Seçimi</div>
+                        <div class="screen-options">
+                            <div class="screen-option" onclick="selectEntireScreen()">
+                                <div class="screen-preview entire-screen">
+                                    <div class="screen-icon">🖥️</div>
+                                    <div class="screen-label">Tüm Ekran</div>
+                                </div>
+                            </div>
+                            <div class="screen-option" onclick="selectApplicationWindow()">
+                                <div class="screen-preview application-window">
+                                    <div class="screen-icon">🪟</div>
+                                    <div class="screen-label">Uygulama Penceresi</div>
+                                </div>
+                            </div>
+                            <div class="screen-option" onclick="selectCustomArea()">
+                                <div class="screen-preview custom-area">
+                                    <div class="screen-icon">📐</div>
+                                    <div class="screen-label">Özel Alan</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="recording-controls">
+                    <div class="recording-status" id="screen-recording-status">Hazır</div>
+                    <div class="recording-timer" id="screen-recording-timer">00:00:00</div>
+                    <div class="recording-actions">
+                        <button class="btn-record" id="start-screen-recording-btn" onclick="startScreenRecording()">
+                            <span class="record-icon">🔴</span>
+                            Kaydı Başlat
+                        </button>
+                        <button class="btn-stop" id="stop-screen-recording-btn" onclick="stopScreenRecording()" style="display: none;">
+                            <span class="stop-icon">⏹️</span>
+                            Durdur
+                        </button>
+                        <button class="btn-pause" id="pause-screen-recording-btn" onclick="pauseScreenRecording()" style="display: none;">
+                            <span class="pause-icon">⏸️</span>
+                            Duraklat
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="recording-preview" id="screen-recording-preview" style="display: none;">
+                    <video id="preview-video" muted autoplay></video>
+                </div>
+            </div>
+        </div>
+    `;
+
+    showModal("Ekran Kaydı", modalContent, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
 }
 
 // Screen recording functionality
@@ -16160,6 +15183,61 @@ function updateScreenSelectionUI(selection) {
     }
 }
 
+// Enhanced File Sharing with Previews System
+function showFileSharingModal() {
+    const modalContent = `
+        <div class="file-sharing-modal">
+            <div class="file-sharing-header">
+                <div class="file-sharing-title">📁 Dosya Paylaşımı</div>
+                <div class="file-sharing-subtitle">Dosya yükle ve önizle</div>
+            </div>
+            <div class="file-sharing-content">
+                <div class="file-upload-area" id="file-upload-area">
+                    <div class="upload-zone" id="upload-zone">
+                        <div class="upload-icon">📤</div>
+                        <div class="upload-text">
+                            <div class="upload-title">Dosyaları buraya sürükle</div>
+                            <div class="upload-subtitle">veya tıklayarak seç</div>
+                        </div>
+                        <input type="file" id="file-input" multiple accept="*" style="display: none;">
+                        <button class="btn-secondary" onclick="document.getElementById('file-input').click()">
+                            Dosya Seç
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="file-preview-section" id="file-preview-section" style="display: none;">
+                    <div class="preview-header">
+                        <div class="preview-title">Dosya Önizlemesi</div>
+                        <div class="preview-actions">
+                            <button class="btn-secondary" onclick="clearFileSelection()">Temizle</button>
+                            <button class="btn-primary" onclick="uploadFiles()">Yükle</button>
+                        </div>
+                    </div>
+                    <div class="file-previews" id="file-previews">
+                        <!-- File previews will be loaded here -->
+                    </div>
+                </div>
+                
+                <div class="recent-files-section">
+                    <div class="recent-files-title">📂 Son Dosyalar</div>
+                    <div class="recent-files-list" id="recent-files-list">
+                        <!-- Recent files will be loaded here -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    showModal("Dosya Paylaşımı", modalContent, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
+
+    // Initialize file upload
+    initializeFileUpload();
+    loadRecentFiles();
+}
+
 function initializeFileUpload() {
     const uploadZone = document.getElementById('upload-zone');
     const fileInput = document.getElementById('file-input');
@@ -16573,6 +15651,133 @@ function deleteFile(fileId, event) {
     }
 }
 
+// File viewer modal
+function showFileViewer(fileId) {
+    const uploadedFiles = getUploadedFiles();
+    const file = uploadedFiles.find(f => f.id === fileId);
+
+    if (!file) return;
+
+    let content = '';
+
+    if (file.type.startsWith('image/')) {
+        content = `
+            <div class="file-viewer-image">
+                <img src="${file.dataUrl}" alt="${escapeHtml(file.name)}">
+            </div>
+        `;
+    } else if (file.type.startsWith('video/')) {
+        content = `
+            <div class="file-viewer-video">
+                <video src="${file.dataUrl}" controls autoplay></video>
+            </div>
+        `;
+    } else if (file.type.startsWith('audio/')) {
+        content = `
+            <div class="file-viewer-audio">
+                <audio src="${file.dataUrl}" controls autoplay></audio>
+            </div>
+        `;
+    } else if (file.type.startsWith('text/') || isTextFile(file)) {
+        content = `
+            <div class="file-viewer-text">
+                <pre>${escapeHtml(atob(file.dataUrl.split(',')[1]))}</pre>
+            </div>
+        `;
+    } else {
+        content = `
+            <div class="file-viewer-info">
+                <div class="file-info-icon">${getFileIcon(file)}</div>
+                <div class="file-info-details">
+                    <div class="file-info-name">${escapeHtml(file.name)}</div>
+                    <div class="file-info-type">${getFileType(file)}</div>
+                    <div class="file-info-size">${formatFileSize(file.size)}</div>
+                    <button class="btn-primary" onclick="downloadFile('${file.id}')">İndir</button>
+                </div>
+            </div>
+        `;
+    }
+
+    const modalContent = `
+        <div class="file-viewer">
+            <div class="file-viewer-header">
+                <div class="file-viewer-title">${escapeHtml(file.name)}</div>
+                <div class="file-viewer-actions">
+                    <button class="btn-secondary" onclick="downloadFile('${file.id}')">İndir</button>
+                    <button class="btn-secondary" onclick="shareFile('${file.id}')">Paylaş</button>
+                </div>
+            </div>
+            <div class="file-viewer-content">
+                ${content}
+            </div>
+        </div>
+    `;
+
+    showModal("Dosya Görüntüleyici", modalContent, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
+}
+
+// GIF Integration System
+function showGifPickerModal() {
+    const modalContent = `
+        <div class="gif-picker-modal">
+            <div class="gif-picker-header">
+                <div class="gif-picker-title">🎬 GIF Seçici</div>
+                <div class="gif-search-container">
+                    <input type="text" id="gif-search-input" placeholder="GIF ara..." autocomplete="off">
+                    <button class="btn-secondary" onclick="searchGifs()">Ara</button>
+                </div>
+            </div>
+            <div class="gif-picker-content">
+                <div class="gif-categories">
+                    <div class="category-tabs">
+                        <button class="category-tab active" data-category="trending">Trendler</button>
+                        <button class="category-tab" data-category="reactions">Tepkiler</button>
+                        <button class="category-tab" data-category="memes">Meme'ler</button>
+                        <button class="category-tab" data-category="gaming">Oyun</button>
+                        <button class="category-tab" data-category="anime">Anime</button>
+                        <button class="category-tab" data-category="cute">Sevimli</button>
+                    </div>
+                </div>
+                <div class="gif-results" id="gif-results">
+                    <div class="gif-loading" id="gif-loading" style="display: none;">
+                        <div class="loading-spinner"></div>
+                        <div>GIF'ler yükleniyor...</div>
+                    </div>
+                    <div class="gif-grid" id="gif-grid">
+                        <!-- GIF results will be loaded here -->
+                    </div>
+                    <div class="gif-empty" id="gif-empty" style="display: none;">
+                        <div class="empty-icon">🔍</div>
+                        <div>Sonuç bulunamadı</div>
+                        <div class="empty-subtitle">Başka anahtar kelimeler dene</div>
+                    </div>
+                </div>
+            </div>
+            <div class="gif-picker-footer">
+                <div class="gif-preview" id="gif-preview" style="display: none;">
+                    <img id="preview-image" src="" alt="GIF Preview">
+                    <div class="preview-info">
+                        <div class="preview-title" id="preview-title">GIF Adı</div>
+                        <div class="preview-dimensions" id="preview-dimensions">0x0</div>
+                    </div>
+                </div>
+                <div class="gif-actions">
+                    <button class="btn-secondary" onclick="hideModal()">İptal</button>
+                    <button class="btn-primary" id="send-gif-btn" onclick="sendSelectedGif()" disabled>GIF Gönder</button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    showModal("GIF Seçici", modalContent, '', true); // No footer, closable with Escape
+
+    // Initialize GIF picker
+    initializeGifPicker();
+    loadTrendingGifs();
+}
+
 function initializeGifPicker() {
     const searchInput = document.getElementById('gif-search-input');
     const categoryTabs = document.querySelectorAll('.category-tab');
@@ -16848,9 +16053,58 @@ async function getMockGifs(category, query = '') {
         console.error('Giphy API error:', e);
         return [];
     }
+}
 
-    // Shuffle and return subset
-    return filteredGifs.sort(() => Math.random() - 0.5).slice(0, 12);
+// GIF message display
+function createGifMessage(gif) {
+    return `
+        <div class="message-gif">
+            <div class="gif-container">
+                <img src="${gif.url}" alt="${escapeHtml(gif.title)}" class="gif-image" loading="lazy">
+                <div class="gif-overlay">
+                    <div class="gif-title">${escapeHtml(gif.title)}</div>
+                    <div class="gif-dimensions">${gif.width}x${gif.height}</div>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+// Recent GIFs modal
+function showRecentGifsModal() {
+    const recentGifs = getRecentGifs();
+
+    if (recentGifs.length === 0) {
+        toast('Henüz GIF kullanılmadı', 'info');
+        return;
+    }
+
+    let content = `
+        <div class="recent-gifs-modal">
+            <div class="recent-gifs-title">🎬 Son GIF'ler</div>
+            <div class="recent-gifs-grid">
+    `;
+
+    recentGifs.forEach(gif => {
+        content += `
+            <div class="recent-gif-item" onclick="shareGif('${gif.id}')">
+                <img src="${gif.thumbnail}" alt="${escapeHtml(gif.title)}" class="recent-gif-image">
+                <div class="recent-gif-info">
+                    <div class="recent-gif-title">${escapeHtml(gif.title)}</div>
+                    <div class="recent-gif-date">${new Date(gif.timestamp || Date.now()).toLocaleDateString('tr-TR')}</div>
+                </div>
+            </div>
+        `;
+    });
+
+    content += `
+            </div>
+        </div>
+    `;
+
+    showModal("Son GIF'ler", content, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
 }
 
 function shareGif(gifId) {
@@ -16861,6 +16115,115 @@ function shareGif(gifId) {
         selectGif(gif);
         sendSelectedGif();
     }
+}
+
+// Game Invite System
+function showGameInviteModal() {
+    const modalContent = `
+        <div class="game-invite-modal">
+            <div class="game-invite-header">
+                <div class="game-invite-title">🎮 Oyun Daveti</div>
+                <div class="game-invite-subtitle">Arkadaşlarını oynamaya davet et</div>
+            </div>
+            <div class="game-invite-content">
+                <div class="game-selection">
+                    <div class="game-categories">
+                        <div class="category-tabs">
+                            <button class="category-tab active" data-category="all">Tümü</button>
+                            <button class="category-tab" data-category="popular">Popüler</button>
+                            <button class="category-tab" data-category="action">Aksiyon</button>
+                            <button class="category-tab" data-category="strategy">Strateji</button>
+                            <button class="category-tab" data-category="puzzle">Bulmaca</button>
+                            <button class="category-tab" data-category="multiplayer">Çok Oyunculu</button>
+                        </div>
+                    </div>
+                    
+                    <div class="game-search">
+                        <input type="text" id="game-search-input" placeholder="Oyun ara..." autocomplete="off">
+                    </div>
+                    
+                    <div class="game-grid" id="game-grid">
+                        <!-- Games will be loaded here -->
+                    </div>
+                </div>
+                
+                <div class="invite-details" id="invite-details" style="display: none;">
+                    <div class="selected-game">
+                        <div class="selected-game-header">
+                            <div class="selected-game-info">
+                                <div class="selected-game-title" id="selected-game-title">Oyun Adı</div>
+                                <div class="selected-game-genre" id="selected-game-genre">Tür</div>
+                                <div class="selected-game-players" id="selected-game-players">Oyuncu Sayısı</div>
+                            </div>
+                            <div class="selected-game-image" id="selected-game-image">
+                                <div class="game-icon-large">🎮</div>
+                            </div>
+                        </div>
+                        
+                        <div class="invite-settings">
+                            <div class="setting-group">
+                                <label>Oyun Modu:</label>
+                                <select id="game-mode">
+                                    <option value="casual">Gayriresmi</option>
+                                    <option value="ranked">Sıralı</option>
+                                    <option value="tournament">Turnuva</option>
+                                </select>
+                            </div>
+                            
+                            <div class="setting-group">
+                                <label>Oyuncu Limiti:</label>
+                                <select id="player-limit">
+                                    <option value="2">2 Oyuncu</option>
+                                    <option value="4">4 Oyuncu</option>
+                                    <option value="6">6 Oyuncu</option>
+                                    <option value="8">8 Oyuncu</option>
+                                    <option value="unlimited">Sınırsız</option>
+                                </select>
+                            </div>
+                            
+                            <div class="setting-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="private-game">
+                                    Özel Oda
+                                </label>
+                            </div>
+                            
+                            <div class="setting-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="voice-chat" checked>
+                                    Sesli Sohbet
+                                </label>
+                            </div>
+                        </div>
+                        
+                        <div class="invite-message">
+                            <label>Mesaj:</label>
+                            <textarea id="invite-message" placeholder="Davet mesajını buraya yaz..." rows="3"></textarea>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="game-invite-footer">
+                <div class="selected-game-preview" id="selected-game-preview" style="display: none;">
+                    <div class="preview-info">
+                        <div class="preview-game-title" id="preview-game-title">Oyun Adı</div>
+                        <div class="preview-game-mode" id="preview-game-mode">Gayriresmi • 2 Oyuncu</div>
+                    </div>
+                </div>
+                <div class="invite-actions">
+                    <button class="btn-secondary" onclick="hideModal()">İptal</button>
+                    <button class="btn-primary" id="send-invite-btn" onclick="sendGameInvite()" disabled>Davet Gönder</button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    showModal("Oyun Daveti", modalContent, '', true);
+
+    // Initialize game invite system
+    initializeGameInvite();
+    loadGames();
 }
 
 function initializeGameInvite() {
@@ -17243,6 +16606,29 @@ function getGameInvites() {
     }
 }
 
+// Game invite message display
+function createGameInviteMessage(invite) {
+    return `
+        <div class="message-game-invite">
+            <div class="game-invite-container">
+                <div class="game-invite-header">
+                    <div class="game-invite-icon">${invite.gameIcon}</div>
+                    <div class="game-invite-info">
+                        <div class="game-invite-title">${escapeHtml(invite.gameName)}</div>
+                        <div class="game-invite-details">${escapeHtml(invite.mode)} • ${escapeHtml(invite.playerLimit)} Oyuncu</div>
+                    </div>
+                    <div class="game-invite-badge">🎮</div>
+                </div>
+                ${invite.message ? `<div class="game-invite-message">${escapeHtml(invite.message)}</div>` : ''}
+                <div class="game-invite-actions">
+                    <button class="btn-primary" onclick="acceptGameInvite('${invite.id}')">Katıl</button>
+                    <button class="btn-secondary" onclick="declineGameInvite('${invite.id}')">Reddet</button>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
 function acceptGameInvite(inviteId) {
     const invites = getGameInvites();
     const invite = invites.find(i => i.id === inviteId);
@@ -17279,6 +16665,102 @@ function declineGameInvite(inviteId) {
 
         toast('Oyun daveti reddedildi', 'info');
     }
+}
+
+// Recent game invites modal
+function showRecentGameInvitesModal() {
+    const invites = getGameInvites();
+
+    if (invites.length === 0) {
+        toast('Henüz oyun daveti yok', 'info');
+        return;
+    }
+
+    let content = `
+        <div class="recent-game-invites-modal">
+            <div class="recent-invites-title">🎮 Son Oyun Davetleri</div>
+            <div class="recent-invites-list">
+    `;
+
+    invites.slice(0, 10).forEach(invite => {
+        const statusIcon = invite.status === 'accepted' ? '✅' :
+            invite.status === 'declined' ? '❌' : '⏳';
+
+        content += `
+            <div class="recent-invite-item">
+                <div class="invite-game-icon">${invite.gameIcon}</div>
+                <div class="invite-info">
+                    <div class="invite-game-name">${escapeHtml(invite.gameName)}</div>
+                    <div class="invite-details">${escapeHtml(invite.mode)} • ${escapeHtml(invite.playerLimit)}</div>
+                    <div class="invite-date">${new Date(invite.timestamp).toLocaleDateString('tr-TR')}</div>
+                </div>
+                <div class="invite-status">${statusIcon}</div>
+            </div>
+        `;
+    });
+
+    content += `
+            </div>
+        </div>
+    `;
+
+    showModal("Son Oyun Davetleri", content, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
+}
+
+// Calendar and Event Planning System
+function showCalendarModal() {
+    const modalContent = `
+        <div class="calendar-modal">
+            <div class="calendar-header">
+                <div class="calendar-title">📅 Takvim ve Etkinlikler</div>
+                <div class="calendar-nav">
+                    <button class="btn-secondary" onclick="previousMonth()">◀</button>
+                    <div class="current-month" id="current-month">Ocak 2024</div>
+                    <button class="btn-secondary" onclick="nextMonth()">▶</button>
+                </div>
+            </div>
+            
+            <div class="calendar-content">
+                <div class="calendar-view">
+                    <div class="calendar-weekdays">
+                        <div class="weekday">Pzt</div>
+                        <div class="weekday">Sal</div>
+                        <div class="weekday">Çar</div>
+                        <div class="weekday">Per</div>
+                        <div class="weekday">Cum</div>
+                        <div class="weekday">Cmt</div>
+                        <div class="weekday">Paz</div>
+                    </div>
+                    <div class="calendar-days" id="calendar-days">
+                        <!-- Calendar days will be generated here -->
+                    </div>
+                </div>
+                
+                <div class="calendar-sidebar">
+                    <div class="sidebar-section">
+                        <div class="sidebar-title">📝 Etkinlik Oluştur</div>
+                        <button class="btn-primary" onclick="showCreateEventModal()">Yeni Etkinlik</button>
+                    </div>
+                    
+                    <div class="sidebar-section">
+                        <div class="sidebar-title">📋 Yaklaşan Etkinlikler</div>
+                        <div class="upcoming-events" id="upcoming-events">
+                            <!-- Upcoming events will be loaded here -->
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    showModal("Takvim", modalContent, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
+
+    // Initialize calendar
+    initializeCalendar();
 }
 
 let currentMonth = new Date();
@@ -17816,6 +17298,122 @@ function formatDateForInput(date) {
     return formatDateForStorage(date);
 }
 
+// Event message display
+function createEventMessage(event) {
+    const eventDate = new Date(event.date);
+    const dateStr = eventDate.toLocaleDateString('tr-TR', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric'
+    });
+
+    const typeLabels = {
+        meeting: '📅 Toplantı',
+        game: '🎮 Oyun Gecesi',
+        study: '📚 Çalışma Oturumu',
+        social: '🎉 Sosyal Etkinlik',
+        birthday: '🎂 Doğum Günü',
+        other: '📝 Etkinlik'
+    };
+
+    return `
+        <div class="message-event">
+            <div class="event-container">
+                <div class="event-header">
+                    <div class="event-icon">${typeLabels[event.type] || typeLabels.other}</div>
+                    <div class="event-info">
+                        <div class="event-title">${escapeHtml(event.title)}</div>
+                        <div class="event-date-time">${dateStr} • ${event.time}</div>
+                    </div>
+                </div>
+                ${event.description ? `<div class="event-description">${escapeHtml(event.description)}</div>` : ''}
+                <div class="event-actions">
+                    <button class="btn-primary" onclick="joinEvent('${event.id}')">Katıl</button>
+                    <button class="btn-secondary" onclick="showEventDetails('${event.id}')">Detaylar</button>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+// Poll System
+function showCreatePollModal() {
+    const modalContent = `
+        <div class="create-poll-modal">
+            <div class="create-poll-header">
+                <div class="create-poll-title">📊 Anket Oluştur</div>
+                <div class="create-poll-subtitle">Topluluğunun fikrini öğren</div>
+            </div>
+            <div class="create-poll-content">
+                <div class="form-group">
+                    <label>Anket Sorusu:</label>
+                    <input type="text" id="poll-question" placeholder="Anket sorusunu buraya yaz..." maxlength="200">
+                </div>
+                
+                <div class="form-group">
+                    <label>Anket Türü:</label>
+                    <select id="poll-type" onchange="updatePollType()">
+                        <option value="single">Tek Seçim</option>
+                        <option value="multiple">Çoklu Seçim</option>
+                        <option value="rating">Değerlendirme</option>
+                    </select>
+                </div>
+                
+                <div class="form-group">
+                    <label>Seçenekler:</label>
+                    <div class="poll-options" id="poll-options">
+                        <div class="poll-option-item">
+                            <input type="text" class="option-input" placeholder="Seçenek 1" maxlength="100">
+                            <button class="btn-remove" onclick="removePollOption(this)">✕</button>
+                        </div>
+                        <div class="poll-option-item">
+                            <input type="text" class="option-input" placeholder="Seçenek 2" maxlength="100">
+                            <button class="btn-remove" onclick="removePollOption(this)">✕</button>
+                        </div>
+                    </div>
+                    <button class="btn-secondary" onclick="addPollOption()">+ Seçenek Ekle</button>
+                </div>
+                
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="poll-anonymous">
+                        Anonim Oylama
+                    </label>
+                </div>
+                
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="poll-public-results">
+                        Sonuçları Herkes Görebilir
+                    </label>
+                </div>
+                
+                <div class="form-group">
+                    <label>Süre (Opsiyonel):</label>
+                    <select id="poll-duration">
+                        <option value="">Süresiz</option>
+                        <option value="300">5 dakika</option>
+                        <option value="600">10 dakika</option>
+                        <option value="1800">30 dakika</option>
+                        <option value="3600">1 saat</option>
+                        <option value="7200">2 saat</option>
+                        <option value="14400">4 saat</option>
+                        <option value="86400">1 gün</option>
+                        <option value="604800">1 hafta</option>
+                    </select>
+                </div>
+            </div>
+            
+            <div class="create-poll-footer">
+                <button class="btn-secondary" onclick="hideModal()">İptal</button>
+                <button class="btn-primary" onclick="createPoll()">Anketi Oluştur</button>
+            </div>
+        </div>
+    `;
+
+    showModal("Anket Oluştur", modalContent, '', true);
+}
+
 function updatePollType() {
     const pollType = document.getElementById('poll-type')?.value;
     const optionsContainer = document.getElementById('poll-options');
@@ -18306,6 +17904,144 @@ function showPollResultsModal(pollId) {
     `);
 }
 
+// Recent polls modal
+function showRecentPollsModal() {
+    const polls = getPolls();
+
+    if (polls.length === 0) {
+        toast('Henüz anket yok', 'info');
+        return;
+    }
+
+    let content = `
+        <div class="recent-polls-modal">
+            <div class="recent-polls-title">📊 Son Anketler</div>
+            <div class="recent-polls-list">
+    `;
+
+    polls.slice(-10).reverse().forEach(poll => {
+        const isExpired = poll.expiresAt && Date.now() > poll.expiresAt;
+        const statusIcon = isExpired ? '🔒' : '📊';
+
+        content += `
+            <div class="recent-poll-item" onclick="showPollResultsModal('${poll.id}')">
+                <div class="poll-icon">${statusIcon}</div>
+                <div class="poll-info">
+                    <div class="poll-question">${escapeHtml(poll.question)}</div>
+                    <div class="poll-details">${poll.totalVotes} oy • ${getPollTypeLabel(poll.type)}</div>
+                    <div class="poll-date">${new Date(poll.createdAt).toLocaleDateString('tr-TR')}</div>
+                </div>
+            </div>
+        `;
+    });
+
+    content += `
+            </div>
+        </div>
+    `;
+
+    showModal("Son Anketler", content, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
+}
+
+// Welcome System for New Members
+function showWelcomeSettingsModal() {
+    const welcomeSettings = getWelcomeSettings();
+
+    const modalContent = `
+        <div class="welcome-settings-modal">
+            <div class="welcome-settings-header">
+                <div class="welcome-settings-title">👋 Hoş Geldin Sistemi</div>
+                <div class="welcome-settings-subtitle">Yeni üyeleri karşılama ayarları</div>
+            </div>
+            <div class="welcome-settings-content">
+                <div class="settings-section">
+                    <div class="settings-title">Genel Ayarlar</div>
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="welcome-enabled" ${welcomeSettings.enabled ? 'checked' : ''}>
+                            Hoş Geldin Sistemini Aktif Et
+                        </label>
+                    </div>
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="welcome-dm" ${welcomeSettings.sendDM ? 'checked' : ''}>
+                            Yeni Üyelere Özel Mesaj Gönder
+                        </label>
+                    </div>
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="welcome-channel" ${welcomeSettings.postInChannel ? 'checked' : ''}>
+                            Hoş Geldin Mesajını Kanalda Paylaş
+                        </label>
+                    </div>
+                </div>
+                
+                <div class="settings-section">
+                    <div class="settings-title">Hoş Geldin Mesajı</div>
+                    <div class="form-group">
+                        <label>Mesaj Başlığı:</label>
+                        <input type="text" id="welcome-title" value="${escapeHtml(welcomeSettings.title)}" placeholder="Hoş Geldin!" maxlength="100">
+                    </div>
+                    <div class="form-group">
+                        <label>Mesaj İçeriği:</label>
+                        <textarea id="welcome-message" rows="4" placeholder="Sunucumuza hoş geldin!">${escapeHtml(welcomeSettings.message)}</textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>Hoş Geldin GIF'i (opsiyonel):</label>
+                        <input type="text" id="welcome-gif" value="${escapeHtml(welcomeSettings.gifUrl || '')}" placeholder="GIF URL'si">
+                    </div>
+                </div>
+                
+                <div class="settings-section">
+                    <div class="settings-title">Otomasyonlar</div>
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="auto-roles" ${welcomeSettings.autoRoles ? 'checked' : ''}>
+                            Otomatik Rol Ver
+                        </label>
+                    </div>
+                    <div class="form-group">
+                        <label>Otomatik Rol:</label>
+                        <select id="auto-role-select">
+                            <option value="">Rol Seçin</option>
+                            <option value="newbie" ${welcomeSettings.autoRole === 'newbie' ? 'selected' : ''}>Yeni Üye</option>
+                            <option value="member" ${welcomeSettings.autoRole === 'member' ? 'selected' : ''}>Üye</option>
+                            <option value="verified" ${welcomeSettings.autoRole === 'verified' ? 'selected' : ''}>Doğrulanmış</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="welcome-emoji" ${welcomeSettings.addEmoji ? 'checked' : ''}>
+                            Hoş Geldin Emoji Ekle
+                        </label>
+                    </div>
+                </div>
+                
+                <div class="settings-section">
+                    <div class="settings-title">Hoş Geldin Kanalı</div>
+                    <div class="form-group">
+                        <label>Kanal:</label>
+                        <select id="welcome-channel-select">
+                            <option value="">Genel Sohbet</option>
+                            <option value="welcome" ${welcomeSettings.channelId === 'welcome' ? 'selected' : ''}>#hoş-geldin</option>
+                            <option value="announcements" ${welcomeSettings.channelId === 'announcements' ? 'selected' : ''}>#duyurular</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="welcome-settings-footer">
+                <button class="btn-secondary" onclick="hideModal()">İptal</button>
+                <button class="btn-primary" onclick="saveWelcomeSettings()">Kaydet</button>
+            </div>
+        </div>
+    `;
+
+    showModal("Hoş Geldin Ayarları", modalContent, '', true);
+}
+
 function getWelcomeSettings() {
     try {
         const saved = localStorage.getItem('scord_welcome_settings');
@@ -18356,6 +18092,40 @@ function saveWelcomeSettings() {
 
     toast('Hoş geldin ayarları kaydedildi', 'success');
     hideModal();
+}
+
+function triggerWelcomeMessage(memberId, memberName) {
+    const settings = getWelcomeSettings();
+
+    if (!settings.enabled) return;
+
+    const welcomeMessage = createWelcomeMessage(memberName, settings);
+
+    // Send to channel if enabled
+    if (settings.postInChannel) {
+        // This would integrate with the existing message system
+        console.log('Posting welcome message to channel:', welcomeMessage);
+    }
+
+    // Send DM if enabled
+    if (settings.sendDM) {
+        // This would integrate with the existing DM system
+        console.log('Sending welcome DM:', welcomeMessage);
+    }
+
+    // Add emoji reaction if enabled
+    if (settings.addEmoji) {
+        // This would add emoji reactions to the join message
+        console.log('Adding welcome emoji reactions');
+    }
+
+    // Assign auto role if enabled
+    if (settings.autoRoles && settings.autoRole) {
+        assignAutoRole(memberId, settings.autoRole);
+    }
+
+    // Log welcome event
+    logWelcomeEvent(memberId, memberName);
 }
 
 function createWelcomeMessage(memberName, settings) {
@@ -18424,6 +18194,49 @@ function getWelcomeLogs() {
     }
 }
 
+// Welcome logs modal
+function showWelcomeLogsModal() {
+    const logs = getWelcomeLogs();
+
+    if (logs.length === 0) {
+        toast('Henüz hoş geldin kaydı yok', 'info');
+        return;
+    }
+
+    let content = `
+        <div class="welcome-logs-modal">
+            <div class="welcome-logs-title">📋 Hoş Geldin Kayıtları</div>
+            <div class="welcome-logs-list">
+    `;
+
+    logs.slice(-20).reverse().forEach(log => {
+        const date = new Date(log.timestamp);
+        const dateStr = date.toLocaleDateString('tr-TR');
+        const timeStr = date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+
+        content += `
+            <div class="welcome-log-item">
+                <div class="log-info">
+                    <div class="log-member">${escapeHtml(log.memberName)}</div>
+                    <div class="log-date">${dateStr} • ${timeStr}</div>
+                </div>
+                <div class="log-actions">
+                    <button class="btn-secondary" onclick="showMemberProfile('${log.memberId}')">Profil</button>
+                </div>
+            </div>
+        `;
+    });
+
+    content += `
+            </div>
+        </div>
+    `;
+
+    showModal("Hoş Geldin Kayıtları", content, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
+}
+
 // Server rules modal
 function showServerRules() {
     const rules = getServerRules();
@@ -18483,6 +18296,7 @@ function getServerRules() {
 
 function acknowledgeRules() {
     // This would mark the user as having read the rules
+    localStorage.setItem('scord_rules_acknowledged', Date.now().toString());
 
     toast('Kuralları anladım olarak işaretlendi', 'success');
     hideModal();
@@ -18580,6 +18394,25 @@ function getServerInfo() {
     }
 }
 
+// Test welcome message
+function testWelcomeMessage() {
+    const settings = getWelcomeSettings();
+    const testMessage = createWelcomeMessage("TestKullanıcı", settings);
+
+    const content = `
+        <div class="test-welcome-modal">
+            <div class="test-welcome-title">🧪 Hoş Geldin Mesajı Test</div>
+            <div class="test-welcome-content">
+                ${testMessage}
+            </div>
+        </div>
+    `;
+
+    showModal("Test Mesajı", content, `
+        <button class="btn-secondary" onclick="hideModal()">Kapat</button>
+    `);
+}
+
 function groupedChannels(server, type) {
     const groups = new Map();
     (server.channels || []).filter(c => c.type === type && !c.directCall).forEach(ch => {
@@ -18632,22 +18465,6 @@ function renderVoiceMemberUnderChannel(list, server, ch, m) {
         ico.className = "voice-mini-live";
         ico.textContent = "CAM";
         ico.title = "Kamera acik";
-        nameRow.appendChild(ico);
-    }
-    const rowIsSelf = m.peer_id === state.peerId;
-    const rowDeafened = rowIsSelf ? state.deafened : !!(state.peerDeafened?.[m.peer_id] ?? m.isDeafened);
-    const rowMuted = rowIsSelf ? state.muted : !!(state.peerMuted?.[m.peer_id] ?? m.isMuted);
-    if (rowDeafened) {
-        const ico = document.createElement("span");
-        ico.className = "voice-mini-live voice-mini-mute";
-        ico.textContent = "🎧";
-        ico.title = "Kulaklık kapalı (sağır)";
-        nameRow.appendChild(ico);
-    } else if (rowMuted) {
-        const ico = document.createElement("span");
-        ico.className = "voice-mini-live voice-mini-mute";
-        ico.textContent = "🎤";
-        ico.title = "Mikrofon kapalı";
         nameRow.appendChild(ico);
     }
     vm.appendChild(av);
@@ -18926,14 +18743,9 @@ function showDirectCallPanel(mode, call) {
         <strong>${escapeHtml(title)}</strong>
         <span>${escapeHtml(status)}</span>
       </div>
-      ${mode === "active" ? `<div class="direct-call-video" id="direct-call-video-area">
-        <video id="direct-call-local-video" muted autoplay playsinline class="hidden" style="width:100%;max-height:160px;border-radius:10px;background:#000;object-fit:cover;"></video>
-        <video id="direct-call-remote-video" autoplay playsinline class="hidden" style="width:100%;max-height:200px;border-radius:10px;background:#000;object-fit:cover;"></video>
-      </div>` : ""}
       <div class="direct-call-actions">
         ${mode === "active" ? `<button class="direct-call-action" data-action="return">Gorusmeye Don</button>` : ""}
         ${mode === "ringing" ? `<button class="direct-call-action" data-action="chat">Sohbeti Ac</button>` : ""}
-        ${mode === "active" ? `<button class="direct-call-action" data-action="camera">Kamera</button>` : ""}
         ${mode === "incoming" ? `<button class="direct-call-action accept" data-action="accept">Kabul Et</button><button class="direct-call-action danger" data-action="decline">Reddet</button>` : ""}
         ${mode !== "incoming" ? `<button class="direct-call-action danger" data-action="end">Kapat</button>` : ""}
       </div>`;
@@ -18944,62 +18756,26 @@ function showDirectCallPanel(mode, call) {
         if (action === "end") endDirectCall();
         if (action === "return") openDirectCallView(call);
         if (action === "chat") openDM(call.peerId, call.peerName, call.peerAvatarColor, call.peerAvatarImage);
-        if (action === "camera") {
-            if (state.cameraStream) { stopCameraShare(); toast("Kamera kapandi.", "info"); }
-            else {
-                startCameraShare();
-                setTimeout(updateDirectCallVideo, 800);
-            }
-        }
     };
-    if (mode === "active") {
-        window.clearInterval(panel._vidInt);
-        panel._vidInt = window.setInterval(updateDirectCallVideo, 1000);
-    }
     document.body.appendChild(panel);
 }
 
-function updateDirectCallVideo() {
-    if (!state.directCall || state.directCall.status !== "active") return;
-    const panel = document.getElementById("direct-call-panel");
-    if (!panel) return;
-    const camBtn = panel.querySelector('[data-action="camera"]');
-    if (camBtn) camBtn.classList.toggle("active", !!state.cameraStream);
-    const local = document.getElementById("direct-call-local-video");
-    const remote = document.getElementById("direct-call-remote-video");
-    if (!local || !remote) return;
-    if (state.cameraStream) {
-        if (local.srcObject !== state.cameraStream) local.srcObject = state.cameraStream;
-        local.classList.remove("hidden");
-    } else {
-        local.classList.add("hidden");
-    }
-    const rv = state.remoteMedia && state.remoteMedia[state.directCall.peerId];
-    const rStream = rv && rv.srcObject;
-    if (rStream) {
-        if (remote.srcObject !== rStream) remote.srcObject = rStream;
-        remote.classList.remove("hidden");
-    } else {
-        remote.classList.add("hidden");
-    }
-}
-
 function removeDirectCallPanel() {
-    const panel = document.getElementById("direct-call-panel");
-    if (panel) {
-        window.clearInterval(panel._vidInt);
-        panel.remove();
-    }
+    document.getElementById("direct-call-panel")?.remove();
 }
 
 function startDirectCall(peerId) {
     if (!peerId || peerId === state.peerId) return;
-    if (!state.mesh) {
-        const roomId = state.activeServerId || (state.servers[0] && state.servers[0].id);
-        if (!roomId) { toast("Arama icin once bir sunucuya katil.", "warning"); return; }
-        connectToRoom(roomId);
+    const server = currentServer();
+    if (!server || !state.mesh) {
+        toast("Arama icin once ayni sunucuda bagli olman gerekiyor.", "warning");
+        return;
     }
-    if (state.directCall?.status === "active" || state.directCall?.status === "ringing" || state.directCall?.status === "incoming") {
+    if (!server.members?.some(m => m.peer_id === peerId)) {
+        toast("Bu kisi su an bu sunucuda aktif gorunmuyor.", "warning");
+        return;
+    }
+    if (state.directCall?.status === "active" || state.directCall?.status === "ringing") {
         toast("Zaten devam eden bir arama var.", "info");
         return;
     }
@@ -19009,7 +18785,7 @@ function startDirectCall(peerId) {
     const call = {
         callId,
         channelId,
-        roomId: "dm",
+        roomId: server.id,
         peerId,
         peerName: peer.name,
         fromId: state.peerId,
@@ -19020,33 +18796,11 @@ function startDirectCall(peerId) {
         participants: [state.peerId, peerId],
     };
     state.directCall = call;
+    sendServerEvent({ type: "dm_call_offer", target: peerId, call });
     startDirectCallTone("ringing");
     showDirectCallPanel("ringing", call);
     renderDMCallStrip();
     toast(`${peer.name} araniyor...`, "info");
-    // Retry the offer until the signaling WS is open (covers just-connected
-    // mesh and targets that come online after the call started).
-    const offer = () => sendServerEvent({ type: "dm_call_offer", target: peerId, call });
-    if (state.mesh?.ws?.readyState === WebSocket.OPEN) {
-        offer();
-    } else {
-        let tries = 0;
-        const t = setInterval(() => {
-            tries++;
-            if (state.directCall?.callId !== call.callId) { clearInterval(t); return; }
-            if (state.mesh?.ws?.readyState === WebSocket.OPEN) { clearInterval(t); offer(); return; }
-            if (tries > 10) {
-                clearInterval(t);
-                if (state.directCall?.callId === call.callId) {
-                    toast("Baglanti kurulamadi, arama iptal edildi.", "error");
-                    state.directCall = null;
-                    stopDirectCallTone();
-                    removeDirectCallPanel();
-                    renderDMCallStrip();
-                }
-            }
-        }, 1000);
-    }
 }
 
 async function acceptDirectCall(callId) {
@@ -19060,7 +18814,6 @@ async function acceptDirectCall(callId) {
     sendServerEvent({ type: "dm_call_answer", target: call.fromId, callId: call.callId, accepted: true, channelId: call.channelId });
     stopDirectCallTone();
     showDirectCallPanel("active", state.directCall);
-    renderDMCallStrip();
     await joinVoiceChannel(call.channelId);
 }
 
@@ -19082,7 +18835,6 @@ function endDirectCall(notify = true) {
     state.directCall = null;
     stopDirectCallTone();
     removeDirectCallPanel();
-    if (state.cameraStream && typeof stopCameraShare === "function") stopCameraShare();
     if (wasInCallChannel) leaveVoiceChannel();
     renderDMCallStrip();
 }
@@ -19243,7 +18995,7 @@ function addServerSystemMessage(serverId, text, channelId = null) {
     server.messages[ch].push(msg);
     if (state.activeServerId === serverId && state.activeChannelId === ch) renderMessages(serverId, ch);
     try {
-        scordFetch(`${API_BASE}/rooms/${serverId}/messages`, {
+        fetch(`${API_BASE}/rooms/${serverId}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ channelId: ch, message: msg }),
@@ -19507,54 +19259,10 @@ function sendVoiceEphemeralChat() {
     if (input) input.value = "";
 }
 
-function showVoiceChatPopup(msg) {
-    if (!msg || msg.authorId === state.peerId) return;
-    if (voiceChatKey(msg.serverId, msg.channelId) !== voiceChatKey()) return;
-    const voiceView = document.getElementById("voice-view");
-    if (!voiceView) return;
-    let stack = document.getElementById("voice-chat-popups");
-    if (!stack) {
-        stack = document.createElement("div");
-        stack.id = "voice-chat-popups";
-        stack.className = "voice-chat-popups";
-        voiceView.appendChild(stack);
-    }
-    const pill = document.createElement("div");
-    pill.className = "voice-chat-popup";
-    const name = document.createElement("strong");
-    name.textContent = (msg.author || "Kullanici") + ": ";
-    const text = document.createElement("span");
-    const raw = (msg.text || "").trim();
-    text.textContent = raw.length > 40 ? raw.slice(0, 40) + "…" : raw;
-    pill.append(name, text);
-    pill.addEventListener("click", () => {
-        clearTimeout(pill._fadeTimer);
-        pill.remove();
-        openVoiceEphemeralChat();
-    });
-    stack.appendChild(pill);
-    while (stack.children.length > 3) stack.firstElementChild.remove();
-    pill._fadeTimer = setTimeout(() => {
-        pill.classList.add("fading");
-        setTimeout(() => pill.remove(), 400);
-    }, 4000);
-}
-
-function openVoiceEphemeralChat() {
-    const panel = document.getElementById("voice-ephemeral-chat");
-    if (!panel) return;
-    panel.classList.remove("collapsed");
-    const btn = panel.querySelector("#voice-chat-toggle");
-    if (btn) btn.textContent = "Kapat";
-    const input = panel.querySelector("#voice-chat-input");
-    if (input) input.focus();
-}
-
 const _v24HandleIncomingP2P = window.handleIncomingP2P || handleIncomingP2P;
 handleIncomingP2P = window.handleIncomingP2P = function (fromPeerId, data, roomId) {
     if (data?.type === "voice_ephemeral_chat") {
         addVoiceEphemeralChatMessage(data.payload);
-        showVoiceChatPopup(data.payload);
         return;
     }
     if (data?.type === "server_system") {
@@ -19672,107 +19380,20 @@ saveSettings = window.saveSettings = function () {
     return result;
 };
 
-const SCORD_PERM_LABELS = {
-    manage_server: "Sunucuyu Yönet", manage_roles: "Rolleri Yönet", manage_channels: "Kanalları Yönet",
-    kick_members: "Üye At", move_members: "Üye Taşı", force_disconnect: "Sesten At",
-    join_voice: "Sese Katıl", speak: "Konuş", screen_share: "Ekran Paylaş",
-    camera: "Kamera Aç", music_control: "Müzik Kontrolü", send_messages: "Mesaj Gönder",
-};
-
 function renderAdvancedRoleEditor(server) {
     const roles = server.roles || {};
-    const members = server.members || [];
-    const peerRoles = server.peer_roles || {};
-
-    // ── Rol kartları ──
-    let html = '<div class="role-editor-list">';
-    html += Object.entries(roles).map(([roleId, role]) => {
-        const count = Object.values(peerRoles).filter(r => r === roleId).length;
-        return `
+    return Object.entries(roles).map(([roleId, role]) => `
       <div class="role-editor-card" data-role="${escapeHtml(roleId)}">
         <div class="role-editor-head">
-          <span class="role-dot" style="background:${role.color || "#94a3b8"}"></span>
           <input class="modal-input role-name-edit" value="${escapeHtml(role.name || roleId)}" data-role-name="${escapeHtml(roleId)}">
-          <input type="color" value="${role.color || "#94a3b8"}" data-role-color="${escapeHtml(roleId)}" title="Rol rengi">
-          <label class="role-hoist-check" title="Üye listesinde ayrı grup olarak göster"><input type="checkbox" data-role-hoist="${escapeHtml(roleId)}" ${role.hoist ? "checked" : ""}> Ayrı göster</label>
-          <span class="role-member-count">${count} üye</span>
-          ${roleId !== "member" ? `<button class="btn-secondary danger-soft" onclick="deleteRole('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}')">Sil</button>` : ""}
+          <input type="color" value="${role.color || "#94a3b8"}" data-role-color="${escapeHtml(roleId)}">
+          ${roleId !== "member" ? `<button class="btn-secondary danger-soft" onclick="deleteRole('${roleId}')">Sil</button>` : ""}
         </div>
         <div class="permission-grid">
-          ${SCORD_V24_PERMISSIONS.map(p => `<label class="permission-item"><input type="checkbox" data-role-perm="${escapeHtml(roleId)}:${p}" ${role.permissions?.[p] ? "checked" : ""}> ${SCORD_PERM_LABELS[p] || p.replaceAll("_", " ")}</label>`).join("")}
+          ${SCORD_V24_PERMISSIONS.map(p => `<label class="permission-item"><input type="checkbox" data-role-perm="${escapeHtml(roleId)}:${p}" ${role.permissions?.[p] ? "checked" : ""}> ${p.replaceAll("_", " ")}</label>`).join("")}
         </div>
-      </div>`;
-    }).join("");
-    html += '</div>';
-
-    // ── Kişiye özel rol atama ──
-    html += '<h3 class="role-section-title">Üye Rolleri</h3>';
-    html += '<p class="modal-info">Her üyeye ayrı rol verebilirsin. Değişiklik anında kaydedilir.</p>';
-    html += '<div class="role-member-list">';
-    if (!members.length) html += '<p class="modal-info">Şu an çevrimiçi üye yok. Üyeler bağlandığında burada görünür.</p>';
-    members.forEach(m => {
-        const cur = peerRoles[m.peer_id] || "member";
-        const opts = Object.entries(roles).map(([rid, r]) =>
-            `<option value="${escapeHtml(rid)}" ${cur === rid ? "selected" : ""}>${escapeHtml(r.name || rid)}</option>`).join("");
-        const isOwnerRow = m.peer_id === (server.ownerId || server.owner_id);
-        html += `
-      <div class="role-member-row">
-        <span class="role-member-avatar" style="background:${m.avatar_color || "#7c3aed"};${m.avatar_image ? `background-image:url('${escapeHtml(m.avatar_image)}')` : ""}">${m.avatar_image ? "" : escapeHtml((m.username || "?")[0].toUpperCase())}</span>
-        <span class="role-member-name">${escapeHtml(m.username || m.peer_id)}${isOwnerRow ? ' <em class="role-owner-tag">👑 Sahip</em>' : ""}</span>
-        ${isOwnerRow ? "" : `<select class="member-role-select" onchange="updateMemberRole('${escapeHtml(m.peer_id)}', this.value)">${opts}</select>`}
-      </div>`;
-    });
-    html += '</div>';
-
-    // ── Gizli odalar (kanal görünürlüğü) ──
-    const channels = server.channels || [];
-    const perms = server.channel_permissions || {};
-    html += '<h3 class="role-section-title">Gizli Odalar</h3>';
-    html += '<p class="modal-info">Gizli kanalı yalnızca seçtiğin roller görebilir ve girebilir; diğerlerinin listesinde hiç görünmez.</p>';
-    html += '<div class="hidden-ch-list">';
-    channels.forEach(ch => {
-        const ov = perms[ch.id] || {};
-        const memberDeny = !!(ov.member && (ov.member.deny || []).includes("view_channel"));
-        const roleChecks = Object.entries(roles).filter(([rid]) => rid !== "member").map(([rid, r]) => {
-            const allowed = !!(ov[rid] && (ov[rid].allow || []).includes("view_channel"));
-            return `<label class="permission-item"><input type="checkbox" data-hidden-allow="${escapeHtml(ch.id)}:${escapeHtml(rid)}" ${allowed ? "checked" : ""} ${memberDeny ? "" : "disabled"}> ${escapeHtml(r.name || rid)}</label>`;
-        }).join("");
-        html += `
-      <div class="hidden-ch-row" data-hidden-ch="${escapeHtml(ch.id)}">
-        <div class="hidden-ch-head">
-          <span class="v25-ch-name">${ch.type === "voice" ? "🔊" : "#"} ${escapeHtml(ch.name)}</span>
-          <label class="role-hoist-check"><input type="checkbox" data-hidden-toggle="${escapeHtml(ch.id)}" ${memberDeny ? "checked" : ""} onchange="toggleHiddenChannelUI(this)"> 🔒 Gizli</label>
-        </div>
-        <div class="hidden-ch-roles ${memberDeny ? "" : "hidden-ch-roles--off"}">${roleChecks || '<span class="modal-info">Önce özel bir rol oluştur.</span>'}</div>
-      </div>`;
-    });
-    html += '</div>';
-    return html;
+      </div>`).join("");
 }
-
-// Gizli toggle açılınca rol checkboxlarını etkinleştir (kaydetmeden önce görsel)
-window.toggleHiddenChannelUI = function (input) {
-    const row = input.closest(".hidden-ch-row");
-    if (!row) return;
-    const on = input.checked;
-    row.querySelector(".hidden-ch-roles")?.classList.toggle("hidden-ch-roles--off", !on);
-    row.querySelectorAll("[data-hidden-allow]").forEach(cb => { cb.disabled = !on; });
-};
-
-/** Kanalı bu kullanıcı görebilir mi? (gizli oda mantığı — sadece override'lara bakar) */
-function canViewChannel(server, peerId, channelId) {
-    if (!server || !channelId) return true;
-    if (peerId === (server.ownerId || server.owner_id)) return true;
-    const ov = server.channel_permissions?.[channelId];
-    if (!ov) return true;
-    const roleId = server.peer_roles?.[peerId] || "member";
-    const mine = ov[roleId];
-    if (mine?.allow?.includes("view_channel")) return true;
-    if (mine?.deny?.includes("view_channel")) return false;
-    if (ov.member?.deny?.includes("view_channel")) return false;
-    return true;
-}
-window.canViewChannel = canViewChannel;
 
 const _v24OpenServerSettingsPanel = window.openServerSettingsPanel || openServerSettingsPanel;
 openServerSettingsPanel = window.openServerSettingsPanel = function () {
@@ -19847,41 +19468,6 @@ saveProfessionalServerSettings = window.saveProfessionalServerSettings = functio
             if (!server.roles[id].permissions) server.roles[id].permissions = {};
             server.roles[id].permissions[perm] = input.checked;
         });
-        document.querySelectorAll("[data-role-hoist]").forEach(input => {
-            const id = input.dataset.roleHoist;
-            if (server.roles[id]) server.roles[id].hoist = input.checked;
-        });
-    }
-    // ── Gizli oda ayarlarını topla → channel_permissions ──
-    if (server) {
-        if (!server.channel_permissions) server.channel_permissions = {};
-        document.querySelectorAll("[data-hidden-toggle]").forEach(input => {
-            const chId = input.dataset.hiddenToggle;
-            if (!server.channel_permissions[chId]) server.channel_permissions[chId] = {};
-            const ov = server.channel_permissions[chId];
-            if (input.checked) {
-                ov.member = ov.member || {};
-                ov.member.deny = Array.from(new Set([...(ov.member.deny || []), "view_channel", "join_voice", "send_messages"]));
-            } else if (ov.member) {
-                ov.member.deny = (ov.member.deny || []).filter(p => !["view_channel", "join_voice", "send_messages"].includes(p));
-                if (!ov.member.deny.length && !(ov.member.allow || []).length) delete ov.member;
-            }
-            // Rol bazlı görme izinleri
-            document.querySelectorAll(`[data-hidden-allow^="${CSS.escape(chId)}:"]`).forEach(cb => {
-                const rid = cb.dataset.hiddenAllow.split(":")[1];
-                if (!ov[rid]) ov[rid] = {};
-                const grant = ["view_channel", "join_voice", "send_messages"];
-                if (cb.checked && input.checked) {
-                    ov[rid].allow = Array.from(new Set([...(ov[rid].allow || []), ...grant]));
-                } else {
-                    ov[rid].allow = (ov[rid].allow || []).filter(p => !grant.includes(p));
-                    if (!(ov[rid].allow || []).length && !(ov[rid].deny || []).length) delete ov[rid];
-                }
-            });
-            if (!Object.keys(ov).length) delete server.channel_permissions[chId];
-        });
-        sendServerEvent({ type: "permission_update", channel_permissions: server.channel_permissions, roles: server.roles || {} });
-        updateChannelSidebar(server.id);
     }
     return _v24SaveProfessionalServerSettings.apply(this, arguments);
 };
@@ -19892,23 +19478,23 @@ openScreenOverlay = window.openScreenOverlay = function (peerId, username) {
     const overlay = document.getElementById("screen-overlay");
     const video = overlay?.querySelector("video");
     if (!overlay || !video) return;
-    video.style.cssText = "width:100%;height:100%;object-fit:contain;background:#000;";
-    
-    // Bottom toolbar: fullscreen + volume
-    if (!overlay.querySelector(".scord-ov-toolbar")) {
-        var bar = document.createElement("div");
-        bar.className = "scord-ov-toolbar";
-        bar.style.cssText = "position:absolute;bottom:16px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:8px 16px;background:rgba(0,0,0,0.7);border-radius:10px;z-index:30;backdrop-filter:blur(8px);";
-        bar.innerHTML = '<button id="scord-ov-fs" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;padding:6px 14px;border-radius:6px;cursor:pointer;font-size:13px;">⛶ Tam Ekran</button><span style="color:rgba(255,255,255,0.6);font-size:12px;">🔊</span><input id="scord-ov-vol" type="range" min="0" max="100" value="' + Math.round((state.userVolumes?.[peerId] ?? 1) * 100) + '" style="width:80px;accent-color:#6366f1;">';
-        overlay.appendChild(bar);
-        bar.querySelector("#scord-ov-fs").onclick = function() { if (video.requestFullscreen) video.requestFullscreen(); else if (video.webkitRequestFullscreen) video.webkitRequestFullscreen(); };
-        bar.querySelector("#scord-ov-vol").oninput = function(e) {
-            var v = Number(e.target.value) / 100;
-            if (!state.userVolumes) state.userVolumes = {};
-            state.userVolumes[peerId] = v;
-            video.volume = v;
-        };
-    }
+    const tools = document.createElement("div");
+    tools.className = "screen-overlay-tools";
+    tools.innerHTML = `<button class="screen-overlay-tool" id="screen-full-btn">Tam ekran</button><label>Ses <input id="screen-volume-slider" type="range" min="0" max="100" value="${Math.round((state.userVolumes?.[peerId] ?? 1) * 100)}"></label>`;
+    overlay.appendChild(tools);
+    tools.querySelector("#screen-full-btn").onclick = () => {
+        const target = video;
+        if (target.requestFullscreen) target.requestFullscreen();
+    };
+    tools.querySelector("#screen-volume-slider").oninput = e => {
+        const v = Number(e.target.value) / 100;
+        if (!state.userVolumes) state.userVolumes = {};
+        state.userVolumes[peerId] = v;
+        localStorage.setItem("scord_user_volumes", JSON.stringify(state.userVolumes));
+        const remote = state.remoteMedia?.[peerId];
+        if (remote) remote.volume = v;
+        video.volume = v;
+    };
 };
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -19964,87 +19550,7 @@ console.log("[Shercord V24] Voice empty layout, auto members, leave/join logs, t
         try { _origRemove.call(this, key); } catch (e) {}
       };
     }
-})();
-
-// ══════════════════════════════════════════════════════════
-// PERF + MOBILE OPTIMIZATION
-// ══════════════════════════════════════════════════════════
-(function() {
-    if (document.getElementById("scord-perf-mobile")) return;
-    var s = document.createElement("style");
-    s.id = "scord-perf-mobile";
-    s.textContent = [
-        // Performance: disable animations on non-essential
-        "@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:0.01ms!important;transition-duration:0.01ms!important}}",
-        // Mobile: responsive layout (<768px)
-        "@media(max-width:768px){",
-        ".channel-sidebar{width:100%!important;position:absolute!important;z-index:100!important;background:var(--bg-primary)!important;transform:translateX(-100%)!important;transition:transform 0.2s!important}",
-        ".channel-sidebar.open{transform:translateX(0)!important}",
-        ".messages-area,.chat-area{width:100%!important;margin-left:0!important}",
-        ".members-list{display:none!important}",
-        ".server-rail{width:56px!important;flex-shrink:0!important}",
-        ".server-rail-item{width:40px!important;height:40px!important;margin:4px auto!important}",
-        ".chat-input-area{padding:8px!important}",
-        "#chat-input{padding:12px!important;font-size:16px!important;border-radius:12px!important}",
-        ".voice-participants{grid-template-columns:repeat(2,1fr)!important;gap:6px!important}",
-        ".voice-participant-card{padding:8px!important}",
-        ".vpc-thumb{height:120px!important}",
-        ".dm-main-view{width:100%!important;margin:0!important}",
-        ".modal-content{width:95%!important;max-width:95%!important;margin:0 auto!important}",
-        ".direct-call-panel{width:90%!important;right:5%!important;bottom:60px!important}",
-        ".toast{max-width:90%!important;right:5%!important}",
-        "}",
-        // Mobile: extra small (<480px)
-        "@media(max-width:480px){",
-        ".server-rail{width:44px!important}",
-        ".server-rail-item{width:32px!important;height:32px!important}",
-        ".voice-participants{grid-template-columns:1fr!important}",
-        ".voice-participant-card{padding:6px!important}",
-        ".vpc-thumb{height:100px!important}",
-        ".msg-bubble{font-size:15px!important;padding:10px 14px!important}",
-        ".user-bar-name{font-size:12px!important}",
-        ".sidebar-header{padding:8px!important}",
-        ".channel-item{padding:4px 8px!important;font-size:13px!important}",
-        "}",
-        // Touch-friendly: bigger tap targets
-        ".channel-item,.member-item,.server-rail-item,.user-ctrl-btn,.voice-sound-btn,.dm-sidebar-item{min-height:36px!important}",
-        "button,.btn-primary,.btn-secondary{cursor:pointer!important;-webkit-tap-highlight-color:transparent!important}",
-        // Performance: force GPU only where needed
-        ".messages-area{content-visibility:auto;contain-intrinsic-size:500px}",
-        ".msg-row{content-visibility:auto;contain-intrinsic-size:60px}",
-        "img,video{content-visibility:auto}",
-        // Smooth but performant scroll
-        "*{-webkit-overflow-scrolling:touch!important;overscroll-behavior:contain!important}",
-        // Fix Safari/Chrome mobile input zoom
-        "input[type='text'],input[type='search'],textarea{font-size:16px!important}",
-        // Mobile sidebar toggle button
-        ".mobile-menu-btn{display:none!important}@media(max-width:768px){.mobile-menu-btn{display:flex!important}}",
-    ].join("\n");
-    document.head.appendChild(s);
-})();
-
-// Mobile sidebar toggle
-(function() {
-    if (window._mobileReady) return;
-    window._mobileReady = true;
-    setTimeout(function() {
-        if (window.innerWidth > 768) return;
-        var sidebar = document.querySelector(".channel-sidebar");
-        if (!sidebar) return;
-        // Add toggle button to chat header
-        var header = document.querySelector(".chat-header");
-        if (header && !header.querySelector(".mobile-menu-btn")) {
-            var btn = document.createElement("button");
-            btn.className = "mobile-menu-btn";
-            btn.innerHTML = "☰";
-            btn.style.cssText = "background:transparent;border:none;color:#fff;font-size:20px;cursor:pointer;margin-right:8px;display:none;";
-            btn.onclick = function() { sidebar.classList.toggle("open"); };
-            header.insertBefore(btn, header.firstChild);
-        }
-    }, 2000);
-})();
-
-console.log("[App] Performance + Mobile optimization loaded");
+  })();
 
   /* ── Global safeFetch wrapper ──────────────────────── */
   var _origFetch = window.fetch;
@@ -20230,8 +19736,8 @@ console.log("[App] Performance + Mobile optimization loaded");
       var s = {
         join: function () { osc("sine", 523, 0, 0.15, 0.5); osc("sine", 659, 0.08, 0.2, 0.45); osc("sine", 784, 0.16, 0.25, 0.3); noise(0.1, 0.06); },
         leave: function () { osc("sine", 659, 0, 0.18, 0.45); osc("sine", 494, 0.1, 0.2, 0.4); osc("sine", 392, 0.2, 0.22, 0.2); noise(0.08, 0.05); },
-        message: function () { osc("sine", 523, 0, 0.03, 0.1); osc("sine", 659, 0.02, 0.04, 0.08); noise(0.02, 0.02); },
-        dm: function () { osc("sine", 523, 0, 0.05, 0.15); osc("sine", 659, 0.04, 0.06, 0.1); noise(0.03, 0.03); },
+        message: function () { osc("sine", 880, 0, 0.06, 0.25); osc("sine", 1100, 0.04, 0.08, 0.15); },
+        dm: function () { osc("sine", 880, 0, 0.1, 0.3); osc("sine", 1100, 0.07, 0.12, 0.25); },
         mute: function () { osc("square", 200, 0, 0.12, 0.12, 100); noise(0.05, 0.04); },
         unmute: function () { osc("square", 100, 0, 0.1, 0.12, 200); noise(0.04, 0.04); },
         mention: function () { osc("sine", 660, 0, 0.1, 0.35); osc("sine", 880, 0.07, 0.1, 0.3); osc("sine", 1100, 0.14, 0.15, 0.28); noise(0.06, 0.05); },
@@ -20307,6 +19813,31 @@ console.log("[App] Performance + Mobile optimization loaded");
   };
 
   /* ══════════════════════════════════════════════════════════
+     2. MESAJ SİLME FİXİ
+  ══════════════════════════════════════════════════════════ */
+
+  window.deleteChatMessage = function deleteChatMessage(msg) {
+    var server = window.state?.servers?.find(function (s) { return s.id === window.state.activeServerId; });
+    if (!server) return;
+    var channelId = msg.channelId || window.state.activeChannelId;
+    if (!channelId) return;
+    if (!server.messages) server.messages = {};
+    if (!server.messages[channelId]) server.messages[channelId] = [];
+    server.messages[channelId] = server.messages[channelId].filter(function (m) { return m.id !== msg.id; });
+    server.pinned_messages = (server.pinned_messages || []).filter(function (m) { return m.id !== msg.id; });
+    if (typeof meshBroadcastReliable === "function") {
+      meshBroadcastReliable({ type: "msg_delete", payload: { channelId: channelId, msgId: msg.id } });
+    } else if (window.state?.mesh) {
+      window.state.mesh.broadcast({ type: "msg_delete", payload: { channelId: channelId, msgId: msg.id } });
+    }
+    if (_API && window.state.activeServerId) {
+      fetch(_API + "/rooms/" + window.state.activeServerId + "/messages/" + msg.id + "?channel_id=" + encodeURIComponent(channelId), { method: "DELETE" }).catch(function () {});
+    }
+    if (typeof renderMessages === "function") renderMessages(window.state.activeServerId, window.state.activeChannelId);
+    if (typeof toast === "function") toast("Mesaj silindi.", "info");
+  };
+
+  /* ══════════════════════════════════════════════════════════
      3. SESLİ ODADAN AYRILMA BUĞU
   ══════════════════════════════════════════════════════════ */
 
@@ -20346,7 +19877,7 @@ console.log("[App] Performance + Mobile optimization loaded");
   window.updateServerIcon = function updateServerIcon(serverId, url) {
     var trimmed = (url || "").trim();
     if (!trimmed) { if (typeof toast === "function") toast("Geçerli bir URL girin.", "error"); return; }
-    scordFetch(_API + "/rooms/" + serverId + "/icon", {
+    fetch(_API + "/rooms/" + serverId + "/icon", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: trimmed }),
@@ -20373,7 +19904,7 @@ console.log("[App] Performance + Mobile optimization loaded");
     if (!channel) return;
     if (!confirm('"' + channel.name + '" kanalını silmek istediğine emin misin?')) return;
     try {
-      var res = await scordFetch(_API + "/rooms/" + serverId + "/channels/" + channelId, { method: "DELETE" });
+      var res = await fetch(_API + "/rooms/" + serverId + "/channels/" + channelId, { method: "DELETE" });
       var data = await res.json();
       if (data.success) {
         server.channels = server.channels.filter(function (c) { return c.id !== channelId; });
@@ -20419,7 +19950,7 @@ console.log("[App] Performance + Mobile optimization loaded");
 
   window.setChannelBackground = async function setChannelBackground(serverId, channelId, url) {
     try {
-      var res = await scordFetch(_API + "/rooms/" + serverId + "/channel_background", {
+      var res = await fetch(_API + "/rooms/" + serverId + "/channel_background", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ channel_id: channelId, url: url || null }),
@@ -20484,6 +20015,7 @@ console.log("[App] Performance + Mobile optimization loaded");
     if (!confirm("@" + username + " ile olan DM geçmişini silmek istediğine emin misin?")) return;
     if (!window.state) return;
     if (!window.state.dms) window.state.dms = {};
+    if (window.ScordDM?.clearPeer(peerId) === false) return;
     delete window.state.dms[peerId];
     try {
       var stored = JSON.parse(localStorage.getItem("scord_dms") || "{}");
@@ -20721,12 +20253,22 @@ console.log("[App] Performance + Mobile optimization loaded");
       };
     }
     
-    // Ekran paylaşımı — sesler V25 (app.js) tarafından çalınıyor:
-    // startScreenShare başarıda "screen_share", global stopScreenShare()
-    // (vt.onended / Chrome paylaşım çubuğu dahil) "screen_stop", ayrıca
-    // #voice-screen-btn capture listener'ı butonla durdurmada "screen_stop".
-    // Çift ses olmaması için burada tekrar sarmalanmaz (eski wrapper V25'ten
-    // SONRA çalıştığından çift SFX üretiyordu).
+    // Ekran paylaşımı
+    if (typeof window.startScreenShare === "function") {
+      var _origSSS = window.startScreenShare;
+      window.startScreenShare = function () {
+        var r = _origSSS.apply(this, arguments);
+        setTimeout(function () { window.playDiscordSFX("screen_share"); }, 200);
+        return r;
+      };
+    }
+    if (typeof window.stopScreenShare === "function") {
+      var _origStSS = window.stopScreenShare;
+      window.stopScreenShare = function () {
+        window.playDiscordSFX("screen_stop");
+        return _origStSS.apply(this, arguments);
+      };
+    }
     
     // DM/chat butonları
     var check = setInterval(function () {
@@ -21055,6 +20597,7 @@ console.log("[App] Performance + Mobile optimization loaded");
               window.state.recentDMs = window.state.recentDMs.filter(function (d) { return d.peerId !== peerId; });
               localStorage.setItem("scord_recent_dms", JSON.stringify(window.state.recentDMs));
             }
+            if (window.ScordDM?.clearPeer(peerId) === false) return;
             if (window.state?.dms) delete window.state.dms[peerId];
             try {
               var stored = JSON.parse(localStorage.getItem("scord_dms") || "{}");
@@ -21118,7 +20661,7 @@ console.log("[App] Performance + Mobile optimization loaded");
         var callItem = document.createElement("div");
         callItem.className = "ctx-item";
         callItem.dataset.action = "direct-call";
-        callItem.innerHTML = '<span class="ctx-icon">📞</span>Direkt Ara';
+        callItem.innerHTML = '<span class="ctx-icon">📞</span>Direkt Ara (P2P)';
         callItem.onclick = function () { var m = document.getElementById("ctx-menu"); if (m) m.remove(); if (typeof window.startDirectCall === "function") window.startDirectCall(peerId); else if (typeof toast === "function") toast("@" + username + " aranıyor...", "info"); };
         var firstItem = menu.querySelector(".ctx-item");
         if (firstItem && firstItem.parentNode) firstItem.parentNode.insertBefore(callItem, firstItem.nextSibling);
@@ -21154,6 +20697,28 @@ console.log("[App] Performance + Mobile optimization loaded");
       }
     };
 
+    // Mesaj context menu - daha fazla seçenek
+    var _origMSGC = window.showMsgContextMenu;
+    if (_origMSGC) {
+      window.showMsgContextMenu = function (msg, x, y) {
+        _origMSGC.apply(this, arguments);
+        var menu = document.getElementById("ctx-menu");
+        if (!menu) return;
+
+        // Mesaj ID kopyala (yoksa ekle)
+        if (!menu.querySelector('[data-action="copy-msg-id"]')) {
+          var idItem = document.createElement("div");
+          idItem.className = "ctx-item";
+          idItem.dataset.action = "copy-msg-id";
+          idItem.innerHTML = '<span class="ctx-icon">🆔</span>Mesaj ID Kopyala';
+          idItem.onclick = function () {
+            var m = document.getElementById("ctx-menu"); if (m) m.remove();
+            if (navigator.clipboard?.writeText) { navigator.clipboard.writeText(msg.id || "").then(function () { if (typeof toast === "function") toast("Mesaj ID kopyalandı.", "info"); }).catch(function () {}); }
+          };
+          menu.appendChild(idItem);
+        }
+      };
+    }
   }
 
   function patchThreadBug() {
@@ -21215,7 +20780,7 @@ console.log("[App] Performance + Mobile optimization loaded");
     function addItem(icon, label, action, danger) {
       var item = document.createElement("div");
       item.style.cssText = "padding:8px 14px;cursor:pointer;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text-normal);" + (danger ? "color:#ed4245;" : "");
-      item.innerHTML = '<span style="font-size:14px;">' + icon + '</span><span>' + escapeHtml(label) + '</span>';
+      item.innerHTML = '<span style="font-size:14px;">' + icon + '</span><span>' + label + '</span>';
       item.onclick = function () { menu.remove(); action(); };
       menu.appendChild(item);
     }
@@ -21238,6 +20803,10 @@ console.log("[App] Performance + Mobile optimization loaded");
     }
 
     addItem(isBlocked ? "✅" : "🚫", isBlocked ? "Engeli Kaldır" : "Kişiyi Engelle", function () {
+      if (window.ScordSocial && typeof window.toggleBlockStatus === "function") {
+        window.toggleBlockStatus(peerId, username);
+        return;
+      }
       if (!window.state.blockedPeers) window.state.blockedPeers = [];
       var idx = window.state.blockedPeers.indexOf(peerId);
       if (idx !== -1) { window.state.blockedPeers.splice(idx, 1); toast("@" + username + " engeli kaldırıldı.", "success"); }
@@ -21255,6 +20824,7 @@ console.log("[App] Performance + Mobile optimization loaded");
 
     addItem("❌", "Konuşmayı Sil", function () {
       if (!confirm("@" + username + " ile olan tüm mesajları silmek istediğine emin misin?")) return;
+      if (window.ScordDM?.clearPeer(peerId) === false) return;
       if (window.state?.dms) delete window.state.dms[peerId];
       var stored = JSON.parse(localStorage.getItem("scord_dms") || "{}");
       delete stored[peerId];
@@ -21502,14 +21072,171 @@ console.log("[App] Performance + Mobile optimization loaded");
   ══════════════════════════════════════════════════════════ */
 
   function patchPasswordSystem() {
-    // KALDIRILDI: Bu eski patch, setup ekranına DUPLICATE id="scord-pass-input"
-    // şifre alanı enjekte edip #enter-btn'i clone+replace ederek gerçek
-    // /api/auth/login-register sistemine bağlı submitAuth listener'ını
-    // siliyordu (cloneNode addEventListener'ları kopyalamaz). Gerçek,
-    // sunucu tabanlı hesap sistemi zaten var (app.js ~satır 2076+:
-    // switchAuthTab/submitAuth, API_BASE + /auth/login|register). O yüzden
-    // bu eski yerel-hash tabanlı sahte kimlik sistemi tamamen devre dışı.
-    return;
+    if (!window.state) return;
+
+    // Şifreden unique ID oluştur
+    window._makeIdFromPass = function (nick, pass) {
+      var h = 0;
+      var str = (nick || "").toLowerCase().trim() + ":" + (pass || "");
+      for (var i = 0; i < str.length; i++) {
+        h = ((h << 5) - h) + str.charCodeAt(i);
+        h |= 0;
+      }
+      return "id_" + Math.abs(h).toString(36);
+    };
+
+    // Kayıtlı kimliği yükle
+    var savedNick = localStorage.getItem("scord_username");
+    var savedPass = localStorage.getItem("scord_pass");
+    var savedId = localStorage.getItem("scord_identity_id");
+
+    if (savedNick && savedPass && savedId) {
+      window.state.peerId = savedId;
+      window.state.username = savedNick;
+      if (!window.state._savedNick) window.state._savedNick = savedNick;
+      console.log("[Fixes] Identity restored:", savedNick, savedId);
+    }
+
+    // OTOMATİK GİRİŞ - kayıtlı kimlik varsa setup'ı beklemeden direkt startApp
+    if (savedNick && savedPass && savedId && typeof window.startApp === "function" && !window._autoLoginDone) {
+      window._autoLoginDone = true;
+      // setup overlay'i gizle, app'i göster
+      var ov = document.getElementById("setup-overlay");
+      if (ov) { ov.classList.remove("active"); ov.style.display = "none"; }
+      var appEl = document.getElementById("app");
+      if (appEl) appEl.classList.remove("hidden");
+      // startApp'i çağır
+      try { window.startApp(); } catch (e) { console.warn("[Fixes] auto-startApp:", e); }
+    }
+
+    // Setup ekranına şifre alanı ekle (sadece YENİ kullanıcılar için)
+    if (!savedNick || !savedPass || !savedId) {
+      var setupCheck = setInterval(function () {
+        var setupOverlay = document.getElementById("setup-overlay");
+        var setupCard = setupOverlay ? setupOverlay.querySelector(".setup-card") : null;
+        if (!setupCard) return;
+        if (setupCard.querySelector(".scord-pass-field")) {
+          clearInterval(setupCheck);
+          return;
+        }
+        clearInterval(setupCheck);
+
+      var nickInput = document.getElementById("username-input");
+      var enterBtn = setupCard.querySelector("#enter-btn");
+      if (!nickInput || !enterBtn) return;
+
+      // Şifre alanını ekle
+      var formGroup = setupCard.querySelector(".form-group");
+      if (!formGroup) return;
+      
+      var passHtml = '<div class="form-group scord-pass-field" style="margin-top:12px;"><label for="scord-pass-input">Şifre</label><input id="scord-pass-input" type="password" placeholder="Şifreni gir (her girişte aynı)" maxlength="64" autocomplete="off" style="width:100%;padding:10px 14px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,0.06);color:#fff;font-size:14px;outline:none;box-sizing:border-box;" /></div>';
+      formGroup.insertAdjacentHTML("afterend", passHtml);
+
+      // Butonu güncelle
+      enterBtn.textContent = "Giriş Yap";
+
+      // Orijinal handler'ı kaldırmak için butonu klonla
+      var newBtn = enterBtn.cloneNode(true);
+      if (enterBtn.parentNode) enterBtn.parentNode.replaceChild(newBtn, enterBtn);
+
+      var passInput = document.getElementById("scord-pass-input");
+
+      // Disabled state
+      function updDisabled() {
+        var n = document.getElementById("username-input")?.value?.trim();
+        var p = document.getElementById("scord-pass-input")?.value || "";
+        newBtn.disabled = !n || !p;
+      }
+      if (savedNick) newBtn.disabled = false;
+      else newBtn.disabled = true;
+
+      if (nickInput) nickInput.addEventListener("input", updDisabled);
+      if (passInput) passInput.addEventListener("input", updDisabled);
+      
+      // Capture phase ile Enter'ı yakala
+      if (nickInput) {
+        nickInput.addEventListener("keydown", function(e) {
+          if (e.key === "Enter") {
+            e.stopPropagation();
+            e.preventDefault();
+            if (!newBtn.disabled) newBtn.click();
+          }
+        }, true);
+      }
+      if (passInput) {
+        passInput.addEventListener("keydown", function(e) {
+          if (e.key === "Enter" && !newBtn.disabled) newBtn.click();
+        });
+      }
+
+      // Buton click
+      newBtn.onclick = function () {
+        var nick = nickInput?.value?.trim();
+        var pass = passInput?.value || "";
+        if (!nick || !pass) {
+          if (typeof toast === "function") toast("Nick ve şifre gerekli.", "error");
+          return;
+        }
+        
+        // Identity oluştur
+        var identityId = window._makeIdFromPass(nick, pass);
+        window.state.peerId = identityId;
+        window.state.username = nick;
+        window.state._savedNick = nick;
+        window.state._savedPass = pass;
+        
+        localStorage.setItem("scord_username", nick);
+        localStorage.setItem("scord_pass", pass);
+        localStorage.setItem("scord_identity_id", identityId);
+        localStorage.setItem("scord_peer_id", identityId);
+        
+        console.log("[Fixes] Identity created:", nick, identityId);
+        
+        // startApp
+        if (typeof startApp === "function" && !window._startAppRunning) {
+          try { startApp(); } catch (e) { console.error("[Fixes] startApp error:", e); }
+        }
+      };
+    }, 200);
+
+    }
+
+    // startApp patch - "Anonim" fix
+    var _origSA = window.startApp;
+    if (_origSA && !window._scordSafix) {
+      window._scordSafix = true;
+      window.startApp = function () {
+        var savedNick = localStorage.getItem("scord_username");
+        if (savedNick && window.state) {
+          window.state.username = savedNick;
+        }
+        
+        var result;
+        try { result = _origSA.apply(this, arguments); } catch (e) {}
+        
+        var nameEl = document.getElementById("user-bar-name");
+        if (savedNick && nameEl && (nameEl.textContent === "Anonim" || !nameEl.textContent)) {
+          nameEl.textContent = savedNick;
+        }
+        
+        return result;
+      };
+    }
+    
+    // Watchdog - her ihtimale karşı "Anonim"i düzelt
+    setInterval(function () {
+      var nameEl = document.getElementById("user-bar-name");
+      if (!nameEl) return;
+      if (nameEl.textContent === "Anonim" || !nameEl.textContent) {
+        var nick = localStorage.getItem("scord_username");
+        if (nick) {
+          nameEl.textContent = nick;
+          if (window.state) window.state.username = nick;
+        }
+      }
+    }, 1500);
+
+    console.log("[Fixes] Password system ready");
   }
 
   /* ══════════════════════════════════════════════════════════
@@ -21551,9 +21278,10 @@ console.log("[App] Performance + Mobile optimization loaded");
       window.saveServerSettings = function () {
         var result = _origSSS.apply(this, arguments);
         // Tüm veriyi identity altına kaydet
-        var identityPeerId = localStorage.getItem("scord_peer_id");
-        if (identityPeerId && window.state) {
-          var key = "scord_identity_" + identityPeerId;
+        var nick = localStorage.getItem("scord_username");
+        var pass = localStorage.getItem("scord_pass");
+        if (nick && pass && window.state) {
+          var key = "scord_identity_" + window._makeIdFromPass(nick, pass);
           var data = {
             servers: window.state.servers || [],
             friends: window.state.friends || [],
@@ -21571,14 +21299,10 @@ console.log("[App] Performance + Mobile optimization loaded");
     }
 
     // Identity'den tüm veriyi yükle (startApp'ten önce)
-    var loadedPeerId = localStorage.getItem("scord_peer_id");
-    if (loadedPeerId) {
-      migrateLegacyIdentityStore(
-        localStorage.getItem("scord_username"),
-        localStorage.getItem("scord_pass"),
-        loadedPeerId
-      );
-      var loadKey = "scord_identity_" + loadedPeerId;
+    var loadedNick = localStorage.getItem("scord_username");
+    var loadedPass = localStorage.getItem("scord_pass");
+    if (loadedNick && loadedPass) {
+      var loadKey = "scord_identity_" + window._makeIdFromPass(loadedNick, loadedPass);
       try {
         var savedData = JSON.parse(localStorage.getItem(loadKey));
         if (savedData && window.state) {
@@ -21966,7 +21690,7 @@ console.log("[App] Performance + Mobile optimization loaded");
       if (!mesh) return;
       var st = window.state?.status || "online";
       var cs = window.state?.customStatus || "";
-      mesh.broadcast({ type: "user_status", status: st, customStatus: cs, statusEmoji: window.state?.statusEmoji || "" });
+      mesh.broadcast({ type: "user_status", status: st, customStatus: cs });
     }
     setInterval(_broadcastMyStatus, 30000);
     setTimeout(_broadcastMyStatus, 2000);
@@ -21999,15 +21723,20 @@ console.log("[App] Performance + Mobile optimization loaded");
       };
     }
 
-    // 3) chatInput Enter binding is owned by bindChatInputOnce() (single
-    // guarded listener). The old safety-net listener called sendBtn.click()
-    // alongside initSetup's direct sendMessage(), dispatching 2-3 sends
-    // with different ids per Enter (proven: 3x POST /messages).
+    // 3) chatInput null check güvencesi
     var _safeChatInterval = setInterval(function () {
       var ci = document.getElementById("chat-input");
       if (!ci) return;
       clearInterval(_safeChatInterval);
-      if (typeof bindChatInputOnce === "function") bindChatInputOnce();
+      if (!ci.dataset._fixChecked) {
+        ci.dataset._fixChecked = "1";
+        ci.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" && !e.shiftKey) {
+            var sendBtn = document.getElementById("send-btn");
+            if (sendBtn) sendBtn.click();
+          }
+        });
+      }
     }, 1000);
 
     // 4) handleIncomingP2P wrapper chain - app.js'deki local değişken fix
@@ -22064,11 +21793,75 @@ console.log("[App] Performance + Mobile optimization loaded");
   }
 
   function patchStatusBar() {
-    // Tek durum arayüzü: showStatusPicker modalı (app.js:2365'te bağlı).
-    // Eski hızlı menü + onclick hijack kaldırıldı — çift binding yüzünden
-    // durum seçimi ve özel durum metni hiç işlemiyordu.
-    var bar = document.getElementById("status-bar");
-    if (bar) bar.style.cursor = "pointer";
+    window._openStatusMenu = function () {
+      // ASCII-safe status menu - no emojis, no Turkish chars
+      var statusTypes = {
+        online: { text: "Online", icon: "(O)", color: "#3ba55c" },
+        idle: { text: "Idle", icon: "(-)", color: "#faa61a" },
+        dnd: { text: "Do Not Disturb", icon: "(X)", color: "#ed4245" },
+        offline: { text: "Invisible", icon: "(_)", color: "#747f8d" }
+      };
+      
+      var menu = document.createElement("div");
+      menu.id = "scord-status-menu";
+      menu.style.cssText = "position:fixed;bottom:60px;left:10px;z-index:100000;background:#18181b;border:1px solid #333;border-radius:12px;padding:8px;box-shadow:0 8px 32px rgba(0,0,0,0.6);min-width:200px;";
+      
+      for (var key in statusTypes) {
+        if (!statusTypes.hasOwnProperty(key)) continue;
+        var s = statusTypes[key];
+        var item = document.createElement("div");
+        item.style.cssText = "padding:10px 14px;cursor:pointer;border-radius:8px;display:flex;align-items:center;gap:10px;font-size:14px;color:#ddd;";
+        item.innerHTML = '<span style="font-size:16px;font-weight:bold;color:' + s.color + '">' + s.icon + '</span><span>' + s.text + '</span>';
+        (function (k) {
+          item.onclick = function () {
+            if (typeof window.setStatus === "function") {
+              window.setStatus(k, window.state?.customStatus || "", window.state?.statusEmoji || "");
+            }
+            var m = document.getElementById("scord-status-menu");
+            if (m) m.remove();
+          };
+        })(key);
+        menu.appendChild(item);
+      }
+      
+      document.addEventListener("click", function handler() {
+        var m = document.getElementById("scord-status-menu");
+        if (m) m.remove();
+        document.removeEventListener("click", handler);
+      }, { once: true });
+      
+      document.body.appendChild(menu);
+    };
+    
+    function setupStatusBar() {
+      var bar = document.getElementById("status-bar");
+      if (bar && !bar._scordStatusFixed) {
+        bar._scordStatusFixed = true;
+        bar.onclick = function (e) {
+          e.stopPropagation();
+          window._openStatusMenu();
+        };
+        bar.style.cursor = "pointer";
+      }
+    }
+    
+    // Keep checking for status bar (DOM might rebuild)
+    setInterval(setupStatusBar, 2000);
+    setTimeout(setupStatusBar, 500);
+    
+    // updateStatusBar override - use parentNode-based onclick restore
+    if (typeof window.updateStatusBar === "function") {
+      var _origUSB = window.updateStatusBar;
+      window.updateStatusBar = function () {
+        _origUSB.apply(this, arguments);
+        // Re-attach click after status bar is rebuilt
+        var bar = document.getElementById("status-bar");
+        if (bar) {
+          setupStatusBar();
+          bar.style.cursor = "pointer";
+        }
+      };
+    }
   }
 
   /* ══════════════════════════════════════════════════════════
@@ -22146,11 +21939,8 @@ console.log("[App] Performance + Mobile optimization loaded");
           window.state.peerMuted[fromPeerId] = data.muted;
           window.state.peerDeafened[fromPeerId] = data.deafened;
           // Re-render voice panel
-          if (window.state.activeServerId) {
-            if (typeof window.updateChannelSidebar === "function") {
-              window.updateChannelSidebar(window.state.activeServerId);
-            }
-            if (window.state.voiceChannelId && typeof window.renderVoiceParticipants === "function") {
+          if (window.state.activeServerId && window.state.voiceChannelId) {
+            if (typeof window.renderVoiceParticipants === "function") {
               window.renderVoiceParticipants(window.state.activeServerId, window.state.voiceChannelId);
             }
           }
@@ -22170,10 +21960,6 @@ console.log("[App] Performance + Mobile optimization loaded");
     var _profileCheck = setInterval(function () {
       var nameEl = document.getElementById("user-bar-name");
       if (nameEl) {
-        if (nameEl.dataset.v25Bound) {
-          clearInterval(_profileCheck);
-          return;
-        }
         if (!nameEl.dataset.profilePatched) {
           nameEl.dataset.profilePatched = "1";
           nameEl.style.cursor = "pointer";
@@ -22306,6 +22092,7 @@ function init() {
       hookSounds();
       enhanceDMOverlay();
       patchMusicBot();
+      patchMessageDeletePermission();
       patchDMCloseButton();
       patchOpenDM();
       patchContextMenu();
@@ -22320,7 +22107,7 @@ function init() {
       patchPersistence();
       patchChatHeader();
       patchGlobalBugs();
-      patchFriendRequestSystem();
+      if (!window.ScordSocial) patchFriendRequestSystem();
       patchProfileSystem();
       patchStatusBar();
       patchVoiceMuteIndicator();
@@ -22646,6 +22433,96 @@ function init() {
 
   function patchScreenShare() {
     // ============================================================
+    // FIX 1: Screen share audio koruma - sadece video track'ini ekle
+    // ============================================================
+    if (typeof window.startScreenShare === "function" && !window._screenShareFixed) {
+      window._screenShareFixed = true;
+      var _origSSS = window.startScreenShare;
+      window.startScreenShare = async function () {
+        try {
+          // 1→N: eğer başka biri zaten ekran paylaşıyorsa engelle
+          if (window.state?.mesh?.screenStream && window.state.mesh.screenStream !== this?.screenStream) {
+            if (typeof window.toast === "function") {
+              window.toast("Bir kullanıcı zaten ekran paylaşıyor. Aynı anda yalnızca bir yayın olabilir.", "warning");
+            }
+            return;
+          }
+          // Orijinal fonksiyonu çağır
+          var result = await _origSSS.apply(this, arguments);
+          
+          // ŞİMDİ: audio track'lerini düzelt - screen share sesi MİKROFONUN yerine geçmesin
+          if (window.state?.mesh && window.state?.screenStream) {
+            var stream = window.state.screenStream;
+            var peers = window.state.mesh.peers || {};
+            
+            Object.values(peers).forEach(function (peerObj) {
+              var pc = peerObj.pc;
+              if (!pc || pc.connectionState === "closed") return;
+              
+              // Audio sender'ı bul - screen share audio'su ile replace edilmiş olabilir
+              var audioSender = pc.getSenders().find(function (s) { return s.track && s.track.kind === "audio"; });
+              
+              // Eğer audio sender varsa ve track'i screen share stream'inden geliyorsa
+              // (yani replace edilmişse), orijinal mic track'ini geri yükle
+              if (audioSender && stream.getAudioTracks().indexOf(audioSender.track) !== -1) {
+                // Screen share'ın audio track'ini sender'dan çıkar
+                // NOT: replaceTrack(null) göndermeyi durdurur
+                // En iyisi: screen share sesini KALDIR, sadece video bırak
+                try {
+                  // replaceTrack(null) ile audio'yu durdur (mic kesintisiz devam eder)
+                  // Çünkü mic track'i ayrı bir stream'de
+                  audioSender.replaceTrack(null).catch(function () {});
+                } catch (e) {}
+              }
+            });
+          }
+          
+          return result;
+        } catch (e) {
+          console.error("[Fixes] startScreenShare error:", e);
+          throw e;
+        }
+      };
+    }
+    
+    // ============================================================
+    // FIX 2: Screen share bittiğinde mic'i kurtar + UI temizle
+    // ============================================================
+    if (typeof window.stopScreenShare === "function" && !window._screenStopFixed) {
+      window._screenStopFixed = true;
+      var _origStopSS = window.stopScreenShare;
+      window.stopScreenShare = function () {
+        try {
+          // ÖNCE: state.screenStream'den audio track'lerini durdurma
+          // (orijinal stopScreenShare stream.getTracks().forEach(t => t.stop()) yapar)
+          // Ama mic track'i replace edilmiş olabilir - onu koru
+          
+          // Screen share kalktı mesajını broadcast et (orijinal fonksiyon öncesi)
+          if (window.state?.mesh) {
+            window.state.mesh.broadcast({
+              type: "screen_status",
+              sharing: false,
+              channelId: window.state.voiceChannelId || window.state.activeChannelId
+            });
+          }
+          
+          _origStopSS.apply(this, arguments);
+          
+          // UI'ı force refresh
+          if (window.state?.activeServerId && window.state?.voiceChannelId) {
+            setTimeout(function () {
+              if (typeof window.renderVoiceParticipants === "function") {
+                window.renderVoiceParticipants(window.state.activeServerId, window.state.voiceChannelId);
+              }
+            }, 200);
+          }
+        } catch (e) {
+          console.error("[Fixes] stopScreenShare error:", e);
+        }
+      };
+    }
+    
+    // ============================================================
     // FIX 3: handleVoiceStream - video elementini DOM'a ekle
     // ============================================================
     if (typeof window.handleVoiceStream === "function") {
@@ -22726,6 +22603,129 @@ function init() {
       };
     }
     
+    // ============================================================
+    // FIX 6: Watch button + CSS tasarım fix
+    // ============================================================
+    // CSS stili ekle
+    var watchStyle = document.getElementById("scord-watch-style");
+    if (!watchStyle) {
+      var ws = document.createElement("style");
+      ws.id = "scord-watch-style";
+      ws.textContent = `
+        .scord-watch-btn {
+          padding: 8px 16px !important;
+          border: none !important;
+          border-radius: 8px !important;
+          background: linear-gradient(135deg, #6366f1, #8b5cf6) !important;
+          color: #fff !important;
+          cursor: pointer !important;
+          font-size: 13px !important;
+          font-weight: 600 !important;
+          margin-top: 8px !important;
+          display: block !important;
+          width: 100% !important;
+          transition: all 0.2s ease !important;
+          box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3) !important;
+        }
+        .scord-watch-btn:hover {
+          transform: translateY(-1px) !important;
+          box-shadow: 0 4px 16px rgba(99, 102, 241, 0.5) !important;
+        }
+        .scord-watch-btn:active {
+          transform: translateY(0) !important;
+        }
+        /* Screen overlay video container */
+        .screen-overlay-video {
+          width: 100% !important;
+          height: 100% !important;
+          object-fit: contain !important;
+          background: #000 !important;
+        }
+        .screen-overlay {
+          position: fixed !important;
+          top: 0 !important;
+          left: 0 !important;
+          width: 100% !important;
+          height: 100% !important;
+          background: rgba(0,0,0,0.9) !important;
+          z-index: 999999 !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+        }
+        .screen-overlay-close {
+          position: absolute !important;
+          top: 16px !important;
+          right: 16px !important;
+          padding: 8px 20px !important;
+          border: none !important;
+          border-radius: 8px !important;
+          background: rgba(255,255,255,0.1) !important;
+          color: #fff !important;
+          cursor: pointer !important;
+          font-size: 14px !important;
+          font-weight: 600 !important;
+          backdrop-filter: blur(8px) !important;
+          z-index: 10 !important;
+        }
+        .screen-overlay-close:hover {
+          background: rgba(255,255,255,0.2) !important;
+        }
+        .screen-overlay-label {
+          position: absolute !important;
+          bottom: 16px !important;
+          left: 50% !important;
+          transform: translateX(-50%) !important;
+          padding: 6px 16px !important;
+          border-radius: 8px !important;
+          background: rgba(0,0,0,0.6) !important;
+          color: #fff !important;
+          font-size: 13px !important;
+          backdrop-filter: blur(4px) !important;
+          z-index: 10 !important;
+        }
+      `;
+      document.head.appendChild(ws);
+    }
+    
+    // Watch butonunu ekle
+    if (typeof window.renderVoiceParticipants === "function") {
+      var _origRVP = window.renderVoiceParticipants;
+      window.renderVoiceParticipants = function (serverId, channelId) {
+        var result = _origRVP.apply(this, arguments);
+        
+        setTimeout(function () {
+          var cards = document.querySelectorAll(".vpc-card");
+          cards.forEach(function (card) {
+            if (card.querySelector(".scord-watch-btn")) return;
+            var hasVideo = card.classList.contains("has-video");
+            if (!hasVideo) return;
+            
+            var watchBtn = document.createElement("button");
+            watchBtn.className = "scord-watch-btn";
+            watchBtn.textContent = "🔍 İzle";
+            
+            var peerId = card.dataset.peerId || card.dataset.memberId;
+            if (!peerId) {
+              var nameEl = card.querySelector(".vpc-name");
+              if (nameEl) peerId = nameEl.textContent;
+            }
+            
+            watchBtn.onclick = function (e) {
+              e.stopPropagation();
+              if (typeof window.openScreenOverlay === "function") {
+                window.openScreenOverlay(peerId, peerId);
+              }
+            };
+            
+            card.appendChild(watchBtn);
+          });
+        }, 100);
+        
+        return result;
+      };
+    }
+    
     console.log("[Fixes] Screen share patch applied (audio fix + UI)");
   }
 
@@ -22739,18 +22739,55 @@ function init() {
       window.openScreenOverlay = function (peerId, username) {
         var result = _origOSO.apply(this, arguments);
         
-        // Overlay görünümünü düzelt (buton eklemeden)
+        // Overlay'e fullscreen butonu ekle
         setTimeout(function () {
           var overlay = document.getElementById("screen-overlay");
-          if (!overlay) return;
+          if (!overlay || overlay.querySelector(".scord-fs-btn")) return;
           
           var video = overlay.querySelector(".screen-overlay-video");
-          if (video) video.style.cssText = "width:100%;flex:1;min-height:0;object-fit:contain;background:#000;";
-        }, 50);
+          if (!video) return;
+          
+          var fsBtn = document.createElement("button");
+          fsBtn.className = "scord-fs-btn";
+          fsBtn.innerHTML = "⛶ Tam Ekran";
+          fsBtn.title = "Tam ekran yap";
+          fsBtn.style.cssText = "position:absolute;bottom:60px;right:20px;padding:8px 18px;border:none;border-radius:8px;background:linear-gradient(135deg,rgba(99,102,241,0.9),rgba(139,92,246,0.9));color:#fff;cursor:pointer;font-size:13px;font-weight:600;z-index:20;backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(99,102,241,0.4);transition:all 0.2s ease;";
+          
+          fsBtn.onmouseover = function () { this.style.transform = "scale(1.05)"; this.style.boxShadow = "0 6px 20px rgba(99,102,241,0.6)"; };
+          fsBtn.onmouseout = function () { this.style.transform = "scale(1)"; this.style.boxShadow = "0 4px 16px rgba(99,102,241,0.4)"; };
+          
+          fsBtn.onclick = function (e) {
+            e.stopPropagation();
+            if (video.requestFullscreen) {
+              video.requestFullscreen();
+            } else if (video.webkitRequestFullscreen) {
+              video.webkitRequestFullscreen();
+            } else if (video.msRequestFullscreen) {
+              video.msRequestFullscreen();
+            }
+          };
+          
+          overlay.appendChild(fsBtn);
+          
+          // Kapat butonunu da güncelle
+          var closeBtn = overlay.querySelector(".screen-overlay-close");
+          if (closeBtn) {
+            closeBtn.style.cssText = "position:absolute;top:16px;right:16px;padding:10px 24px;border:none;border-radius:10px;background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;cursor:pointer;font-size:14px;font-weight:600;z-index:20;box-shadow:0 4px 16px rgba(239,68,68,0.4);transition:all 0.2s ease;";
+            closeBtn.onmouseover = function () { this.style.transform = "scale(1.05)"; };
+            closeBtn.onmouseout = function () { this.style.transform = "scale(1)"; };
+          }
+          
+          // Label'ı güncelle
+          var label = overlay.querySelector(".screen-overlay-label");
+          if (label) {
+            label.style.cssText = "position:absolute;bottom:16px;left:50%;transform:translateX(-50%);padding:8px 20px;border-radius:10px;background:rgba(0,0,0,0.7);color:#fff;font-size:13px;backdrop-filter:blur(4px);z-index:10;";
+          }
+        }, 100);
         
         return result;
       };
     }
+    console.log("[Fixes] Screen overlay fullscreen button added");
   }
 
 init();
@@ -22759,7 +22796,67 @@ init();
 // ══════════════════════════════════════════════════════════
 // PATCH: SCREEN FULL BUTTON DESIGN
 // ══════════════════════════════════════════════════════════
+(function patchScreenFullBtn() {
+  // Add premium CSS for screen full button
+  if (!document.getElementById("screen-full-btn-css")) {
+    var style = document.createElement("style");
+    style.id = "screen-full-btn-css";
+    style.textContent = `
+      .screen-full-btn {
+        position: absolute !important;
+        top: 16px !important;
+        right: 80px !important;
+        background: linear-gradient(135deg, rgba(30, 30, 50, 0.95), rgba(40, 40, 70, 0.95)) !important;
+        border: 1px solid rgba(99, 102, 241, 0.5) !important;
+        color: #fff !important;
+        padding: 10px 20px !important;
+        border-radius: 10px !important;
+        font-size: 13px !important;
+        font-weight: 600 !important;
+        cursor: pointer !important;
+        z-index: 15 !important;
+        backdrop-filter: blur(12px) !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), 0 0 25px rgba(99, 102, 241, 0.2) !important;
+        transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
+      }
+      .screen-full-btn::before {
+        content: "⛶" !important;
+        font-size: 16px !important;
+      }
+      .screen-full-btn:hover {
+        background: linear-gradient(135deg, #6366f1, #8b5cf6) !important;
+        border-color: transparent !important;
+        transform: translateY(-2px) !important;
+        box-shadow: 0 6px 28px rgba(99, 102, 241, 0.5), 0 0 35px rgba(99, 102, 241, 0.3) !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
 
+  // Add fullscreen button to screen overlay
+  var fsInterval = setInterval(function() {
+    var overlay = document.querySelector(".screen-overlay");
+    if (!overlay) return;
+    clearInterval(fsInterval);
+    
+    if (overlay.querySelector(".screen-full-btn")) return;
+    
+    var video = overlay.querySelector("video");
+    var btn = document.createElement("button");
+    btn.className = "screen-full-btn";
+    btn.innerHTML = '<span>Tam Ekran</span>';
+    btn.onclick = function() {
+      if (video) {
+        if (video.requestFullscreen) video.requestFullscreen();
+        else if (video.webkitRequestFullscreen) video.webkitRequestFullscreen();
+      }
+    };
+    overlay.appendChild(btn);
+  }, 500);
+})();
 
 // ══════════════════════════════════════════════════════════
 // PATCH: VOICE SOUND BUTTONS DESIGN
@@ -22900,7 +22997,7 @@ init();
     
     // Also try user-bar-name
     var nameEl = userBar.querySelector(".user-bar-name");
-    if (nameEl && !nameEl.dataset.v25Bound && !nameEl._scordClickFixed) {
+    if (nameEl && !nameEl._scordClickFixed) {
       nameEl._scordClickFixed = true;
       nameEl.style.cursor = "pointer";
       nameEl.onclick = function(e) {
@@ -23091,6 +23188,24 @@ function getChannelSlowmode(serverId, channelId) {
     } catch (e) { return 0; }
 }
 
+function checkSlowmode(serverId, channelId) {
+    const slowmode = getChannelSlowmode(serverId, channelId);
+    if (slowmode <= 0) return true;
+    
+    const key = `scord_lastmsg_${serverId}_${channelId}_${state.peerId}`;
+    const lastMsg = parseInt(localStorage.getItem(key) || 0);
+    const now = Date.now();
+    
+    if (now - lastMsg < (slowmode * 1000)) {
+        const remaining = Math.ceil((slowmode * 1000 - (now - lastMsg)) / 1000);
+        toast(`Yavaşmod aktif! ${remaining} saniye beklemelisin.`, "error");
+        return false;
+    }
+    
+    localStorage.setItem(key, now);
+    return true;
+}
+
 // ── WARNING SYSTEM ────────────────────────────────────────
 function warnUser(peerId, username, reason) {
     const server = state.servers.find(s => s.id === state.activeServerId);
@@ -23133,6 +23248,12 @@ function warnUser(peerId, username, reason) {
     logModerationAction("Uyarı", username, reason);
 }
 window.warnUser = warnUser;
+
+function getWarnings(peerId) {
+    const server = state.servers.find(s => s.id === state.activeServerId);
+    if (!server || !server.warnings) return [];
+    return server.warnings[peerId] || [];
+}
 
 // ── MODERATION LOGS ─────────────────────────────────────
 function logModerationAction(action, target, reason) {
@@ -23226,10 +23347,10 @@ function showRoleManagerModal() {
         html += `
             <div style="background:rgba(255,255,255,0.05);padding:12px;border-radius:8px;margin-bottom:8px;">
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-                    <input type="color" value="${roleData.color || '#5865f2'}" onchange="updateRoleColor('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}', this.value)" style="width:30px;height:30px;border:none;cursor:pointer;border-radius:4px;">
-                    <input type="text" value="${roleData.name || roleId}" onchange="updateRoleName('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}', this.value)" style="background:transparent;border:1px solid var(--border);color:#fff;padding:6px 10px;border-radius:4px;flex:1;">
+                    <input type="color" value="${roleData.color || '#5865f2'}" onchange="updateRoleColor('${roleId}', this.value)" style="width:30px;height:30px;border:none;cursor:pointer;border-radius:4px;">
+                    <input type="text" value="${roleData.name || roleId}" onchange="updateRoleName('${roleId}', this.value)" style="background:transparent;border:1px solid var(--border);color:#fff;padding:6px 10px;border-radius:4px;flex:1;">
                     <span style="font-size:12px;color:var(--text-muted);">${memberCount} üye</span>
-                    <button onclick="deleteRole('${roleId.replace(/'/g, "\\u0027").replace(/"/g, "\\u0022")}')" style="background:#ed4245;color:#fff;border:none;padding:6px 12px;border-radius:4px;cursor:pointer;">Sil</button>
+                    <button onclick="deleteRole('${roleId}')" style="background:#ed4245;color:#fff;border:none;padding:6px 12px;border-radius:4px;cursor:pointer;">Sil</button>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px;">
                     ${permissions.map(p => `
@@ -23290,6 +23411,34 @@ function requestNotificationPermission() {
     });
 }
 window.requestNotificationPermission = requestNotificationPermission;
+
+function showNotification(title, body, icon) {
+    if (Notification.permission === "granted" && localStorage.getItem("scord_notifications") === "true") {
+        new Notification(title, { body, icon });
+    }
+}
+
+// Add notification toggle to user bar
+setInterval(() => {
+    const userBar = document.querySelector(".user-bar-controls");
+    if (userBar && !document.getElementById("notif-toggle-btn")) {
+        const btn = document.createElement("button");
+        btn.id = "notif-toggle-btn";
+        btn.className = "user-ctrl-btn";
+        btn.innerHTML = "🔔";
+        btn.title = "Bildirim Ayarları";
+        btn.onclick = () => {
+            const current = localStorage.getItem("scord_notifications");
+            if (current === "true") {
+                localStorage.setItem("scord_notifications", "false");
+                toast("Bildirimler kapatıldı", "info");
+            } else {
+                requestNotificationPermission();
+            }
+        };
+        userBar.appendChild(btn);
+    }
+}, 2000);
 
 console.log("[App] New features loaded: Stats, Moderation, Roles, Notifications");
 
@@ -23369,6 +23518,73 @@ const MUSIC_STATE = {
     equalizer: { bass: 0, mid: 0, treble: 0 }
 };
 
+function addToQueue(url) {
+    const track = {
+        id: Date.now(),
+        url: url,
+        title: extractVideoTitle(url),
+        addedBy: state.myPeerId,
+        addedAt: Date.now(),
+        duration: 0
+    };
+    MUSIC_STATE.queue.push(track);
+    updateMusicQueueUI();
+    showMusicEmbed(track);
+    return track;
+}
+
+function addPlaylist(name) {
+    if (!MUSIC_STATE.playlists[name]) {
+        MUSIC_STATE.playlists[name] = [];
+        toast(`Playlist "${name}" oluşturuldu`, "success");
+    }
+}
+
+function addToPlaylist(name, url) {
+    if (MUSIC_STATE.playlists[name]) {
+        MUSIC_STATE.playlists[name].push({ url, addedAt: Date.now() });
+        toast(`Şarkı playlist'e eklendi`, "success");
+    }
+}
+
+function playPlaylist(name) {
+    const playlist = MUSIC_STATE.playlists[name];
+    if (playlist && playlist.length > 0) {
+        MUSIC_STATE.queue = [...playlist];
+        MUSIC_STATE.currentIndex = 0;
+        playCurrentTrack();
+        toast(`Playlist "${name}" oynatılıyor`, "info");
+    }
+}
+
+function nextTrack() {
+    if (MUSIC_STATE.repeatMode === "one") {
+        playCurrentTrack();
+    } else if (MUSIC_STATE.currentIndex < MUSIC_STATE.queue.length - 1) {
+        MUSIC_STATE.currentIndex++;
+        playCurrentTrack();
+    } else if (MUSIC_STATE.repeatMode === "all") {
+        MUSIC_STATE.currentIndex = 0;
+        playCurrentTrack();
+    } else {
+        MUSIC_STATE.isPlaying = false;
+    }
+    updateMusicQueueUI();
+}
+
+function previousTrack() {
+    if (MUSIC_STATE.currentIndex > 0) {
+        MUSIC_STATE.currentIndex--;
+        playCurrentTrack();
+        updateMusicQueueUI();
+    }
+}
+
+function setRepeatMode(mode) {
+    MUSIC_STATE.repeatMode = mode;
+    toast(`Tekrar modu: ${mode}`, "info");
+}
+
 function toggleDJMode() {
     MUSIC_STATE.djMode = !MUSIC_STATE.djMode;
     if (MUSIC_STATE.djMode) {
@@ -23386,6 +23602,11 @@ function setVolume(vol) {
         musicAudioElement.volume = MUSIC_STATE.volume;
     }
     updateVolumeUI();
+}
+
+function setEqualizer(bass, mid, treble) {
+    MUSIC_STATE.equalizer = { bass, mid, treble };
+    applyEqualizer();
 }
 
 function applyEqualizer() {
@@ -23435,6 +23656,33 @@ function clearQueue() {
     toast("Sıra temizlendi", "info");
 }
 
+function showMusicQueueModal() {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    
+    let queueHtml = MUSIC_STATE.queue.map((track, i) => `
+        <div style="padding:10px;margin:5px 0;background:rgba(255,255,255,0.05);border-radius:6px;display:flex;justify-content:space-between;align-items:center;${i === MUSIC_STATE.currentIndex ? 'border:2px solid var(--accent);' : ''}">
+            <span>${i + 1}. ${track.title}</span>
+            <button onclick="removeFromQueue(${i})" style="background:#ff4444;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;">✕</button>
+        </div>
+    `).join('');
+    
+    modal.innerHTML = `
+        <div style="background:#1a1a2e;padding:20px;border-radius:12px;max-width:500px;max-height:80vh;overflow-y:auto;">
+            <h2>Müzik Kuyruğu 🎵</h2>
+            <div style="margin:10px 0;display:flex;gap:10px;">
+                <button onclick="shuffleQueue()" style="background:#444;border:none;padding:8px 12px;border-radius:6px;cursor:pointer;">🔀 Karıştır</button>
+                <button onclick="clearQueue()" style="background:#444;border:none;padding:8px 12px;border-radius:6px;cursor:pointer;">🗑️ Temizle</button>
+                <button onclick="toggleDJMode()" style="background:${MUSIC_STATE.djMode ? 'var(--accent)' : '#444'};border:none;padding:8px 12px;border-radius:6px;cursor:pointer;">🎧 DJ Mod</button>
+            </div>
+            <div>${queueHtml || "Kuyruk boş"}</div>
+            <button onclick="this.closest('.modal-overlay').remove()" style="margin-top:20px;width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:6px;cursor:pointer;">Kapat</button>
+        </div>
+    `;
+    document.body.appendChild(modal);
+}
+
 function removeFromQueue(index) {
     MUSIC_STATE.queue.splice(index, 1);
     if (index < MUSIC_STATE.currentIndex) MUSIC_STATE.currentIndex--;
@@ -23451,6 +23699,40 @@ const USER_PROFILE = {
     pronouns: "",
     birthday: null
 };
+
+function showProfileEditorModal() {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    
+    modal.innerHTML = `
+        <div style="background:#1a1a2e;padding:20px;border-radius:12px;width:400px;">
+            <h2>Profil Düzenle ✏️</h2>
+            <div style="margin:15px 0;">
+                <label style="display:block;margin-bottom:5px;">Banner URL:</label>
+                <input type="text" id="profile-banner" value="${USER_PROFILE.banner || ''}" style="width:100%;padding:8px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;">
+            </div>
+            <div style="margin:15px 0;">
+                <label style="display:block;margin-bottom:5px;">Biyografi:</label>
+                <textarea id="profile-bio" style="width:100%;padding:8px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;height:80px;">${USER_PROFILE.bio || ''}</textarea>
+            </div>
+            <div style="margin:15px 0;">
+                <label style="display:block;margin-bottom:5px;">İsimler (örn. ona/hanım):</label>
+                <input type="text" id="profile-pronouns" value="${USER_PROFILE.pronouns || ''}" style="width:100%;padding:8px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;">
+            </div>
+            <div style="margin:15px 0;">
+                <label style="display:block;margin-bottom:5px;">Doğum Tarihi:</label>
+                <input type="date" id="profile-birthday" value="${USER_PROFILE.birthday || ''}" style="width:100%;padding:8px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;">
+            </div>
+            <div style="margin:15px 0;">
+                <label style="display:block;margin-bottom:5px;">Bağlantılar (her satıra bir URL):</label>
+                <textarea id="profile-connections" style="width:100%;padding:8px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;height:60px;">${USER_PROFILE.connections.join('\n') || ''}</textarea>
+            </div>
+            <button onclick="saveProfile()" style="width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:6px;cursor:pointer;margin-top:10px;">Kaydet</button>
+        </div>
+    `;
+    document.body.appendChild(modal);
+}
 
 function saveProfile() {
     USER_PROFILE.banner = document.getElementById('profile-banner').value;
@@ -23472,6 +23754,42 @@ function updateProfileDisplay() {
     }
 }
 
+function showUserProfileModal(peerId) {
+    const user = state.peers[peerId] || {};
+    const profile = state.peerProfiles?.[peerId] || USER_PROFILE;
+    
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    
+    modal.innerHTML = `
+        <div style="background:#1a1a2e;border-radius:12px;overflow:hidden;width:350px;">
+            <div style="height:120px;background:${profile.banner ? `url(${profile.banner}) center/cover` : 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'};"></div>
+            <div style="padding:20px;">
+                <div style="display:flex;align-items:flex-end;margin-top:-50px;margin-bottom:15px;">
+                    <div style="width:80px;height:80px;border-radius:50%;background:#333;border:4px solid #1a1a2e;display:flex;align-items:center;justify-content:center;font-size:30px;">
+                        ${user.avatar || '👤'}
+                    </div>
+                    <div style="margin-left:15px;">
+                        <h3 style="margin:0;">${user.username || 'Bilinmeyen'}</h3>
+                        ${profile.pronouns ? `<small style="color:#888;">${profile.pronouns}</small>` : ''}
+                    </div>
+                </div>
+                ${profile.bio ? `<p style="color:#ccc;margin:10px 0;">${profile.bio}</p>` : ''}
+                ${profile.connections?.length ? `
+                    <div style="margin-top:15px;">
+                        <small style="color:#888;">Bağlantılar:</small>
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px;">
+                            ${profile.connections.map(c => `<a href="${c}" target="_blank" style="color:var(--accent);font-size:12px;">${new URL(c).hostname}</a>`).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+}
+
 // Load profile on init
 try {
     const saved = localStorage.getItem('userProfile');
@@ -23490,10 +23808,64 @@ const BLOCK_SETTINGS = {
     blockCalls: true
 };
 
+function showBlockSettingsModal() {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    
+    modal.innerHTML = `
+        <div style="background:#1a1a2e;padding:20px;border-radius:12px;width:400px;">
+            <h2>Engelleme Ayarları 🚫</h2>
+            <div style="margin:15px 0;">
+                <label style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:rgba(255,255,255,0.05);border-radius:6px;margin:5px 0;">
+                    <span>Mesajları engelle</span>
+                    <input type="checkbox" ${BLOCK_SETTINGS.blockMessages ? 'checked' : ''} onchange="BLOCK_SETTINGS.blockMessages = this.checked">
+                </label>
+                <label style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:rgba(255,255,255,0.05);border-radius:6px;margin:5px 0;">
+                    <span>Sesli aramaları engelle</span>
+                    <input type="checkbox" ${BLOCK_SETTINGS.blockVoice ? 'checked' : ''} onchange="BLOCK_SETTINGS.blockVoice = this.checked">
+                </label>
+                <label style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:rgba(255,255,255,0.05);border-radius:6px;margin:5px 0;">
+                    <span>Görüntülü aramaları engelle</span>
+                    <input type="checkbox" ${BLOCK_SETTINGS.blockVideo ? 'checked' : ''} onchange="BLOCK_SETTINGS.blockVideo = this.checked">
+                </label>
+                <label style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:rgba(255,255,255,0.05);border-radius:6px;margin:5px 0;">
+                    <span>Ekran paylaşımını engelle</span>
+                    <input type="checkbox" ${BLOCK_SETTINGS.blockScreenShare ? 'checked' : ''} onchange="BLOCK_SETTINGS.blockScreenShare = this.checked">
+                </label>
+                <label style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:rgba(255,255,255,0.05);border-radius:6px;margin:5px 0;">
+                    <span>Çevrimiçi durumunu gizle</span>
+                    <input type="checkbox" ${BLOCK_SETTINGS.hideOnlineStatus ? 'checked' : ''} onchange="BLOCK_SETTINGS.hideOnlineStatus = this.checked">
+                </label>
+                <label style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:rgba(255,255,255,0.05);border-radius:6px;margin:5px 0;">
+                    <span>Tüm aramaları engelle</span>
+                    <input type="checkbox" ${BLOCK_SETTINGS.blockCalls ? 'checked' : ''} onchange="BLOCK_SETTINGS.blockCalls = this.checked">
+                </label>
+            </div>
+            <button onclick="saveBlockSettings()" style="width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:6px;cursor:pointer;">Kaydet</button>
+        </div>
+    `;
+    document.body.appendChild(modal);
+}
+
 function saveBlockSettings() {
     localStorage.setItem('blockSettings', JSON.stringify(BLOCK_SETTINGS));
     toast("Engelleme ayarları kaydedildi", "success");
     document.querySelector('.modal-overlay')?.remove();
+}
+
+function shouldBlockAction(peerId, actionType) {
+    const isBlocked = state.blockedUsers?.includes(peerId);
+    if (!isBlocked) return false;
+    
+    switch(actionType) {
+        case 'message': return BLOCK_SETTINGS.blockMessages;
+        case 'voice': return BLOCK_SETTINGS.blockVoice;
+        case 'video': return BLOCK_SETTINGS.blockVideo;
+        case 'screen': return BLOCK_SETTINGS.blockScreenShare;
+        case 'call': return BLOCK_SETTINGS.blockCalls;
+        default: return true;
+    }
 }
 
 try {
@@ -23543,6 +23915,32 @@ function updateActivityDisplay() {
     activityEl.innerHTML = `<span style="font-size:12px;">${icon} ${name}</span>`;
 }
 
+function showActivityPickerModal() {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    
+    modal.innerHTML = `
+        <div style="background:#1a1a2e;padding:20px;border-radius:12px;width:350px;">
+            <h2>Etkinlik Ayarla 🎯</h2>
+            <div style="margin:15px 0;">
+                <input type="text" id="activity-name" placeholder="Etkinlik adı" style="width:100%;padding:10px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;margin-bottom:10px;">
+                <select id="activity-type" style="width:100%;padding:10px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;">
+                    <option value="custom">Özel</option>
+                    <option value="game">Oyun</option>
+                    <option value="spotify">Müzik</option>
+                </select>
+            </div>
+            <div style="display:flex;gap:10px;">
+                <button onclick="setActivityFromModal()" style="flex:1;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:6px;cursor:pointer;">Ayarla</button>
+                <button onclick="clearActivity()" style="flex:1;padding:10px;background:#444;color:#fff;border:none;border-radius:6px;cursor:pointer;">Kaldır</button>
+            </div>
+            <button onclick="this.closest('.modal-overlay').remove()" style="width:100%;margin-top:10px;padding:10px;background:transparent;color:#888;border:none;cursor:pointer;">Kapat</button>
+        </div>
+    `;
+    document.body.appendChild(modal);
+}
+
 function setActivityFromModal() {
     const name = document.getElementById('activity-name').value;
     const type = document.getElementById('activity-type').value;
@@ -23561,6 +23959,42 @@ const VIDEO_QUALITY = {
     bandwidth: 'auto',
     frameRate: 30
 };
+
+function showVideoSettingsModal() {
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    
+    modal.innerHTML = `
+        <div style="background:#1a1a2e;padding:20px;border-radius:12px;width:350px;">
+            <h2>Video Kalitesi 🎥</h2>
+            <div style="margin:15px 0;">
+                <label style="display:block;margin-bottom:5px;">Kalite:</label>
+                <select id="video-quality-select" style="width:100%;padding:10px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;">
+                    <option value="hd" ${VIDEO_QUALITY.preferred === 'hd' ? 'selected' : ''}>HD (720p)</option>
+                    <option value="sd" ${VIDEO_QUALITY.preferred === 'sd' ? 'selected' : ''}>SD (480p)</option>
+                    <option value="low" ${VIDEO_QUALITY.preferred === 'low' ? 'selected' : ''}>Düşük (360p)</option>
+                </select>
+            </div>
+            <div style="margin:15px 0;">
+                <label style="display:block;margin-bottom:5px;">Bant Genişliği:</label>
+                <select id="video-bandwidth-select" style="width:100%;padding:10px;background:#2a2a3e;border:1px solid #444;border-radius:6px;color:#fff;">
+                    <option value="auto">Otomatik</option>
+                    <option value="high">Yüksek</option>
+                    <option value="medium">Orta</option>
+                    <option value="low">Düşük</option>
+                </select>
+            </div>
+            <div style="margin:15px 0;">
+                <label style="display:block;margin-bottom:5px;">FPS:</label>
+                <input type="range" id="video-fps" min="15" max="60" value="${VIDEO_QUALITY.frameRate}" style="width:100%;">
+                <span style="text-align:center;display:block;">${VIDEO_QUALITY.frameRate} FPS</span>
+            </div>
+            <button onclick="saveVideoSettings()" style="width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:6px;cursor:pointer;">Kaydet</button>
+        </div>
+    `;
+    document.body.appendChild(modal);
+}
 
 function saveVideoSettings() {
     VIDEO_QUALITY.preferred = document.getElementById('video-quality-select').value;
@@ -23595,2634 +24029,4 @@ try {
 
 window.VIDEO_QUALITY = VIDEO_QUALITY;
 
-// ══════════════════════════════════════════════════════════
-// UI IMPROVEMENTS + USER SETTINGS + ALL FEATURES
-// ══════════════════════════════════════════════════════════
-
-(function() {
-    var sid = "scord-global-slider-css";
-    if (document.getElementById(sid)) return;
-    var s = document.createElement("style");
-    s.id = sid;
-    s.textContent = "input[type=\"range\"]{-webkit-appearance:none;appearance:none;width:100%;height:6px;background:rgba(255,255,255,0.1);border-radius:4px;outline:none;cursor:pointer;accent-color:#6366f1}input[type=\"range\"]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);cursor:pointer;box-shadow:0 2px 8px rgba(99,102,241,0.4)}input[type=\"range\"]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);cursor:pointer;border:none}";
-    document.head.appendChild(s);
-})();
-
-function logoutAccount() {
-    if (!confirm("Çıkış yapmak istediğine emin misin?")) return;
-    var token = localStorage.getItem("scord_token");
-    if (token) {
-        fetch(`${API_BASE}/auth/logout`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token }),
-        }).catch(function () { }).finally(function () {
-            localStorage.removeItem("scord_token");
-            localStorage.removeItem("scord_username");
-            localStorage.removeItem("scord_peer_id");
-            location.reload();
-        });
-    } else {
-        localStorage.removeItem("scord_token");
-        location.reload();
-    }
-}
-window.logoutAccount = logoutAccount;
-
-function _settingsUniqueTag() {
-    var discrim = state._discriminator || "0000";
-    return (state.username || "Kullanici") + "#" + discrim;
-}
-
-function showUserSettingsModal() {
-    var vols = state.settings || {};
-    var vs = state.voiceSettings || {};
-    var tag = _settingsUniqueTag();
-
-    var html = '<div class="scord-settings-shell">';
-    html += '  <nav class="scord-settings-nav" data-user="' + escapeHtml(state.username || '') + '">';
-    html += '    <button class="active" data-tab="account">Hesabım</button>';
-    html += '    <button data-tab="voice">Ses ve Görüntü</button>';
-    html += '    <button data-tab="appearance">Görünüm</button>';
-    html += '    <button data-tab="notifications">Bildirimler</button>';
-    html += '    <button data-tab="privacy">Gizlilik</button>';
-    html += '    <button data-tab="accessibility">Erişilebilirlik</button>';
-    html += '    <button data-tab="advanced">Diğer</button>';
-    html += '    <button class="danger" onclick="logoutAccount()">Çıkış Yap</button>';
-    html += '  </nav>';
-    html += '  <section class="scord-settings-content">';
-
-    // ── Hesabım (profil ile birleşik) ────────────────────
-    html += '    <div class="scord-settings-page" id="set-account">';
-    html += '      <h3>Hesabım</h3>';
-    html += '      <div class="settings-account-card">';
-    html += '        <div class="settings-account-avatar settings-avatar-clickable" id="settings-avatar-btn" title="Avatarı değiştirmek için tıkla" style="background-color:' + (state.avatarColor || '#7c3aed') + ';' + (state.avatarImage ? "background-image:url('" + escapeHtml(state.avatarImage) + "')" : '') + '">' + (state.avatarImage ? '' : escapeHtml((state.username || '?').charAt(0).toUpperCase())) + '<span class="settings-avatar-overlay">📷</span></div>';
-    html += '        <div class="settings-account-info"><strong>' + escapeHtml(state.username || '') + '</strong><span>' + escapeHtml(tag) + '</span></div>';
-    html += '      </div>';
-    html += '      <input type="file" id="settings-avatar-file" accept="image/*" class="hidden" style="display:none">';
-    html += '      <p class="settings-hint">Avatarına tıklayıp bilgisayarından resim yükleyebilirsin. Profil bilgileri hesabına kayıtlı — tarayıcı değiştirsen de seninle gelir. Kullanıcı adı değiştirilemez (sunucu sahiplikleri buna bağlı).</p>';
-    html += '      <label>E-posta<input class="modal-input" type="email" value="' + escapeHtml(state.email || '') + '" readonly aria-readonly="true"></label>';
-    html += '      <label>Biyografi<textarea class="modal-input" id="settings-bio" rows="3" onchange="syncProfileField({bio:this.value})">' + escapeHtml(state.bio || '') + '</textarea></label>';
-    html += '      <label>Avatar URL<input class="modal-input" id="settings-avatar-url" value="' + escapeHtml((state.avatarImage || '').startsWith('data:') ? '' : (state.avatarImage || '')) + '" placeholder="https://... (veya yukarıdan dosya yükle)" onchange="syncProfileField({avatarImage:this.value});applyAvatarToElement(document.getElementById(\'user-bar-avatar\'),state.avatarColor,state.avatarImage,state.username)"></label>';
-    html += '      <label>Avatar Rengi<input class="modal-input" type="color" id="settings-avatar-color" value="' + (state.avatarColor || '#7c3aed') + '" onchange="syncProfileField({avatarColor:this.value});applyAvatarToElement(document.getElementById(\'user-bar-avatar\'),state.avatarColor,state.avatarImage,state.username)" style="height:40px;padding:2px;"></label>';
-    html += '      <label>Banner URL<input class="modal-input" id="settings-banner-url" value="' + escapeHtml(state.bannerUrl || '') + '" placeholder="https://..." onchange="syncProfileField({bannerUrl:this.value})"></label>';
-    html += '      <label>Banner Rengi<input class="modal-input" type="color" id="settings-banner-color" value="' + (state.bannerColor || '#5865f2') + '" onchange="syncProfileField({bannerColor:this.value})" style="height:40px;padding:2px;"></label>';
-    html += '      <div class="settings-security-block" style="margin-top:16px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">';
-    html += '        <h4 style="margin:0 0 8px;font-size:14px;">Guvenlik</h4>';
-    html += '        <label>Mevcut Sifre<input class="modal-input" type="password" id="settings-current-pass" autocomplete="current-password" maxlength="64"></label>';
-    html += '        <label>Yeni Sifre<input class="modal-input" type="password" id="settings-new-pass" autocomplete="new-password" maxlength="64"></label>';
-    html += '        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">';
-    html += '          <button class="btn-secondary" type="button" onclick="changeAccountPassword()">Sifreyi Degistir</button>';
-    html += '          <button class="btn-secondary" type="button" onclick="logoutAllDevices()">Tum Cihazlardan Cik</button>';
-    html += '        </div>';
-    html += '        <p class="settings-hint">Sifre degisince diger cihazlardaki oturumlar kapatilir, kimligin ve sunuculuklarin aynen kalir.</p>';
-    html += '      </div>';
-    html += '      <p class="settings-hint">Banner URL boşsa profil kartında banner rengi gösterilir.</p>';
-    html += '    </div>';
-
-    // ── Ses ve Görüntü ───────────────────────────────────
-    html += '    <div class="scord-settings-page hidden" id="set-voice">';
-    html += '      <h3>Ses ve Görüntü</h3>';
-    html += '      <label>Mikrofon Cihazı<select class="modal-input" id="settings-mic-device"><option value="default">Varsayılan</option></select></label>';
-    html += '      <label>Kamera Cihazı<select class="modal-input" id="settings-camera-device"><option value="default">Varsayılan</option></select></label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (vs.noiseSuppression !== false ? 'checked' : '') + ' onchange="state.voiceSettings=state.voiceSettings||{};state.voiceSettings.noiseSuppression=this.checked;localStorage.setItem(\'scord_voice_settings\',JSON.stringify(state.voiceSettings))"> Gürültü Engelleme</label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (vs.echoCancellation !== false ? 'checked' : '') + ' onchange="state.voiceSettings=state.voiceSettings||{};state.voiceSettings.echoCancellation=this.checked;localStorage.setItem(\'scord_voice_settings\',JSON.stringify(state.voiceSettings))"> Yankı Engelleme</label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (vs.autoGainControl === true ? 'checked' : '') + ' onchange="state.voiceSettings=state.voiceSettings||{};state.voiceSettings.autoGainControl=this.checked;localStorage.setItem(\'scord_voice_settings\',JSON.stringify(state.voiceSettings))"> Otomatik Seviye Dengeleme</label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (vs.gateEnabled === true ? 'checked' : '') + ' onchange="state.voiceSettings=state.voiceSettings||{};state.voiceSettings.gateEnabled=this.checked;localStorage.setItem(\'scord_voice_settings\',JSON.stringify(state.voiceSettings))"> Ses Kapısı (sessizken mikrofonu kapat — kelime başlarını kırpabilir)</label>';
-    html += '      <label>Mikrofon Hassasiyeti <span id="val-gate-vol">' + (vs.gateThreshold || 8) + '</span><input type="range" min="3" max="30" value="' + (vs.gateThreshold || 8) + '" oninput="state.voiceSettings=state.voiceSettings||{};state.voiceSettings.gateThreshold=parseInt(this.value);document.getElementById(\'val-gate-vol\').textContent=this.value;localStorage.setItem(\'scord_voice_settings\',JSON.stringify(state.voiceSettings))"></label>';
-    html += '      <label>Mikrofon Ses <span id="val-mic-vol">' + (vols.micVolume || 80) + '%</span><input type="range" min="0" max="100" value="' + (vols.micVolume || 80) + '" oninput="updateSetting(\'micVolume\',this.value);document.getElementById(\'val-mic-vol\').textContent=this.value+\'%\'"></label>';
-    html += '      <label>Kulaklık Ses <span id="val-headphone-vol">' + (vols.headphoneVolume || 80) + '%</span><input type="range" min="0" max="100" value="' + (vols.headphoneVolume || 80) + '" oninput="updateSetting(\'headphoneVolume\',this.value);document.getElementById(\'val-headphone-vol\').textContent=this.value+\'%\'"></label>';
-    html += '    </div>';
-
-    // ── Görünüm ──────────────────────────────────────────
-    html += '    <div class="scord-settings-page hidden" id="set-appearance">';
-    html += '      <h3>Görünüm</h3>';
-    html += '      <label>Tema<select class="modal-input" onchange="selectTheme(this.value)">';
-    html += '        <option value="sapphire"' + (state.theme === 'sapphire' ? ' selected' : '') + '>Sapphire</option>';
-    html += '        <option value="dark"' + (state.theme === 'dark' ? ' selected' : '') + '>Dark</option>';
-    html += '        <option value="light"' + (state.theme === 'light' ? ' selected' : '') + '>Light</option>';
-    html += '        <option value="emerald"' + (state.theme === 'emerald' ? ' selected' : '') + '>Emerald</option>';
-    html += '        <option value="ruby"' + (state.theme === 'ruby' ? ' selected' : '') + '>Ruby</option>';
-    html += '        <option value="gold"' + (state.theme === 'gold' ? ' selected' : '') + '>Gold</option>';
-    html += '        <option value="ocean"' + (state.theme === 'ocean' ? ' selected' : '') + '>Ocean</option>';
-    html += '        <option value="midnight"' + (state.theme === 'midnight' ? ' selected' : '') + '>Midnight</option>';
-    html += '        <option value="cyberpunk"' + (state.theme === 'cyberpunk' ? ' selected' : '') + '>Cyberpunk</option>';
-    html += '        <option value="sunset"' + (state.theme === 'sunset' ? ' selected' : '') + '>Sunset</option>';
-    html += '        <option value="forest"' + (state.theme === 'forest' ? ' selected' : '') + '>Forest</option>';
-    html += '        <option value="iphone"' + (state.theme === 'iphone' ? ' selected' : '') + '>iOS</option>';
-    html += '        <option value="caution"' + (state.theme === 'caution' ? ' selected' : '') + '>Caution</option>';
-    html += '      </select></label>';
-    html += '      <label>Mesaj Yoğunluğu<select class="modal-input" onchange="updateMessageDensity(this.value)">';
-    html += '        <option value="comfortable"' + ((state.settings?.messageDensity || 'cozy') === 'comfortable' ? ' selected' : '') + '>Konforlu</option>';
-    html += '        <option value="cozy"' + ((state.settings?.messageDensity || 'cozy') === 'cozy' ? ' selected' : '') + '>Rahat</option>';
-    html += '        <option value="compact"' + ((state.settings?.messageDensity || 'cozy') === 'compact' ? ' selected' : '') + '>Kompakt</option>';
-    html += '      </select></label>';
-    var _chatLayout = localStorage.getItem('scord_chat_layout') || 'bubbles';
-    var _palette = localStorage.getItem('scord_palette') || 'glass';
-    html += '      <label>Sohbet Görünümü<select class="modal-input" onchange="localStorage.setItem(\'scord_chat_layout\',this.value);applyScordAppearance()">';
-    html += '        <option value="bubbles"' + (_chatLayout === 'bubbles' ? ' selected' : '') + '>Balonlu (modern)</option>';
-    html += '        <option value="classic"' + (_chatLayout === 'classic' ? ' selected' : '') + '>Klasik (Discord tarzı)</option>';
-    html += '      </select></label>';
-    html += '      <label>Renk Paleti<select class="modal-input" onchange="localStorage.setItem(\'scord_palette\',this.value);applyScordAppearance()">';
-    ['glass', 'aurora', 'midnight', 'ember', 'forest', 'paper'].forEach(function (p) {
-        html += '<option value="' + p + '"' + (_palette === p ? ' selected' : '') + '>' + p.charAt(0).toUpperCase() + p.slice(1) + '</option>';
-    });
-    html += '      </select></label>';
-    html += '      <label>Yazı Boyutu<select class="modal-input" onchange="setUserSetting(\'fontSize\',parseInt(this.value))">';
-    html += '        <option value="14"' + ((state.settings?.fontSize || 14) == 14 ? ' selected' : '') + '>Küçük (14px)</option>';
-    html += '        <option value="16"' + ((state.settings?.fontSize || 14) == 16 ? ' selected' : '') + '>Normal (16px)</option>';
-    html += '        <option value="18"' + ((state.settings?.fontSize || 14) == 18 ? ' selected' : '') + '>Büyük (18px)</option>';
-    html += '      </select></label>';
-    html += '      <label>Emoji Boyutu<select class="modal-input" onchange="setUserSetting(\'emojiSize\',this.value)">';
-    html += '        <option value="small"' + ((state.settings?.emojiSize || 'medium') === 'small' ? ' selected' : '') + '>Küçük</option>';
-    html += '        <option value="medium"' + ((state.settings?.emojiSize || 'medium') === 'medium' ? ' selected' : '') + '>Normal</option>';
-    html += '        <option value="large"' + ((state.settings?.emojiSize || 'medium') === 'large' ? ' selected' : '') + '>Büyük</option>';
-    html += '      </select></label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.animations !== false ? 'checked' : '') + ' onchange="setUserSetting(\'animations\',this.checked)"> Animasyonlar</label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.streamerMode ? 'checked' : '') + ' onchange="setUserSetting(\'streamerMode\',this.checked)"> Yayıncı Modu (Unique ID ve davet kodlarını bulanıklaştır)</label>';
-    html += '    </div>';
-
-    // ── Bildirimler ──────────────────────────────────────
-    html += '    <div class="scord-settings-page hidden" id="set-notifications">';
-    html += '      <h3>Bildirimler</h3>';
-    html += '      <label>Bildirim Sesi <span id="val-notif-vol">' + (vols.notificationVolume || 50) + '%</span><input type="range" min="0" max="100" value="' + (vols.notificationVolume || 50) + '" oninput="updateSetting(\'notificationVolume\',this.value);document.getElementById(\'val-notif-vol\').textContent=this.value+\'%\'"></label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.soundEffects !== false ? 'checked' : '') + ' onchange="setUserSetting(\'soundEffects\',this.checked)"> Ses Efektleri (join/leave/mesaj)</label>';
-    html += '    </div>';
-
-    // ── Gizlilik ──────────────────────────────────────────
-    html += '    <div class="scord-settings-page hidden" id="set-privacy">';
-    html += '      <h3>Gizlilik</h3>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.allowFriendRequests !== false ? 'checked' : '') + ' onchange="setUserSetting(\'allowFriendRequests\',this.checked)"> Arkadaşlık isteklerine izin ver</label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.showOnlineStatus !== false ? 'checked' : '') + ' onchange="setUserSetting(\'showOnlineStatus\',this.checked)"> Çevrimiçi durumumu göster</label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.allowDirectMessages !== false ? 'checked' : '') + ' onchange="setUserSetting(\'allowDirectMessages\',this.checked)"> Ortak sunuculardan direkt mesajlara izin ver</label>';
-    html += '      <p class="settings-hint">Engellediğin hesaplar sana mesaj gönderemez ve profil hareketlerini göremez.</p>';
-    html += '    </div>';
-
-    // ── Erişilebilirlik ───────────────────────────────────
-    html += '    <div class="scord-settings-page hidden" id="set-accessibility">';
-    html += '      <h3>Erişilebilirlik</h3>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.animations === false ? 'checked' : '') + ' onchange="setUserSetting(\'animations\',!this.checked);updateAnimations(!this.checked)"> Hareketi azalt</label>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.highContrast ? 'checked' : '') + ' onchange="setUserSetting(\'highContrast\',this.checked);document.documentElement.classList.toggle(\'scord-high-contrast\',this.checked)"> Yüksek kontrast</label>';
-    html += '      <label>Arayüz ölçeği<select class="modal-input" onchange="setUserSetting(\'uiScale\',parseInt(this.value));document.documentElement.style.fontSize=this.value+\'%\'"><option value="90">%90</option><option value="100" selected>%100</option><option value="110">%110</option></select></label>';
-    html += '    </div>';
-
-    // ── Diğer ────────────────────────────────────────────
-    html += '    <div class="scord-settings-page hidden" id="set-advanced">';
-    html += '      <h3>Diğer</h3>';
-    html += '      <label class="scord-check"><input type="checkbox" ' + (state.settings?.compactMode ? 'checked' : '') + ' onchange="setUserSetting(\'compactMode\',this.checked)"> Kompakt Mod</label>';
-    html += '      <div class="settings-unique-id">';
-    html += '        <div class="settings-unique-id-label">Unique ID\'n</div>';
-    html += '        <div class="settings-unique-id-row"><span>' + escapeHtml(tag) + '</span><button class="btn-secondary" onclick="copyUniqueId()">Kopyala</button></div>';
-    html += '      </div>';
-    html += '      <button class="btn-secondary" style="width:100%" onclick="showAddFriendModal()">Arkadaş Ekle (ID ile)</button>';
-    html += '    </div>';
-
-    html += '  </section>';
-    html += '</div>';
-
-    showModal("Kullanıcı Ayarları", html, "");
-
-    // Avatar tıkla → PC'den resim yükle (128px'e küçültülüp hesaba kaydedilir)
-    var avatarBtn = document.getElementById("settings-avatar-btn");
-    var avatarFile = document.getElementById("settings-avatar-file");
-    if (avatarBtn && avatarFile) {
-        avatarBtn.onclick = function () { avatarFile.click(); };
-        avatarFile.onchange = function () {
-            var f = avatarFile.files && avatarFile.files[0];
-            if (!f) return;
-            var reader = new FileReader();
-            reader.onload = function () {
-                var img = new Image();
-                img.onload = function () {
-                    var size = 128;
-                    var canvas = document.createElement("canvas");
-                    canvas.width = size; canvas.height = size;
-                    var ctx = canvas.getContext("2d");
-                    // Kare kırp (cover)
-                    var s = Math.min(img.width, img.height);
-                    ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
-                    var dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-                    syncProfileField({ avatarImage: dataUrl });
-                    avatarBtn.style.backgroundImage = "url('" + dataUrl + "')";
-                    avatarBtn.textContent = "";
-                    var overlay = document.createElement("span");
-                    overlay.className = "settings-avatar-overlay";
-                    overlay.textContent = "📷";
-                    avatarBtn.appendChild(overlay);
-                    if (typeof applyAvatarToElement === "function") {
-                        applyAvatarToElement(document.getElementById("user-bar-avatar"), state.avatarColor, dataUrl, state.username);
-                    }
-                    toast("Avatar güncellendi!", "success");
-                };
-                img.src = reader.result;
-            };
-            reader.readAsDataURL(f);
-        };
-    }
-
-    document.querySelectorAll(".scord-settings-nav button[data-tab]").forEach(function (btn) {
-        btn.onclick = function () {
-            document.querySelectorAll(".scord-settings-nav button").forEach(function (b) { b.classList.remove("active"); });
-            document.querySelectorAll(".scord-settings-page").forEach(function (p) { p.classList.add("hidden"); });
-            btn.classList.add("active");
-            document.getElementById("set-" + btn.dataset.tab)?.classList.remove("hidden");
-        };
-    });
-
-    var micSel = document.getElementById("settings-mic-device");
-    if (micSel && navigator.mediaDevices?.enumerateDevices) {
-        navigator.mediaDevices.enumerateDevices().then(function (devices) {
-            devices.filter(function (d) { return d.kind === "audioinput"; }).forEach(function (d, i) {
-                var opt = document.createElement("option");
-                opt.value = d.deviceId;
-                opt.textContent = d.label || ("Mikrofon " + (i + 1));
-                micSel.appendChild(opt);
-            });
-            micSel.value = (state.voiceSettings && state.voiceSettings.micId) || "default";
-        }).catch(function () { });
-        micSel.onchange = function () {
-            state.voiceSettings = state.voiceSettings || {};
-            state.voiceSettings.micId = micSel.value;
-            localStorage.setItem("scord_voice_settings", JSON.stringify(state.voiceSettings));
-            toast("Mikrofon değişikliği bir sonraki ses kanalı katılımında uygulanır.", "info");
-        };
-    }
-    var camSel = document.getElementById("settings-camera-device");
-    if (camSel && navigator.mediaDevices?.enumerateDevices) {
-        navigator.mediaDevices.enumerateDevices().then(function (devices) {
-            devices.filter(function (d) { return d.kind === "videoinput"; }).forEach(function (d, i) {
-                var opt = document.createElement("option");
-                opt.value = d.deviceId;
-                opt.textContent = d.label || ("Kamera " + (i + 1));
-                camSel.appendChild(opt);
-            });
-            camSel.value = (state.voiceSettings && state.voiceSettings.cameraId) || "default";
-        }).catch(function () { });
-        camSel.onchange = function () {
-            state.voiceSettings = state.voiceSettings || {};
-            state.voiceSettings.cameraId = camSel.value;
-            localStorage.setItem("scord_voice_settings", JSON.stringify(state.voiceSettings));
-            toast("Kamera değişikliği bir sonraki kamera açılışında uygulanır.", "info");
-        };
-    }
-}
-
-function updateSetting(key, val) {
-    if (!state.settings) state.settings = {};
-    state.settings[key] = parseInt(val);
-    try { localStorage.setItem('scord_settings', JSON.stringify(state.settings)); } catch(e) {}
-    if (key === 'notificationVolume' && typeof updateNotificationVolume === 'function') { updateNotificationVolume(parseInt(val)); }
-}
-
-function copyUniqueId() {
-    var _discrim = state._discriminator || "0000";
-    var tag = (state.username || "Kullanici") + "#" + _discrim;
-    if (navigator.clipboard?.writeText) { navigator.clipboard.writeText(tag).then(function() { toast("Unique ID kopyalandi: " + tag, "success"); }); }
-}
-
-async function changeAccountPassword() {
-    const cur = document.getElementById("settings-current-pass");
-    const nxt = document.getElementById("settings-new-pass");
-    const current = (cur?.value || "");
-    const next = (nxt?.value || "");
-    if (next.length < 4) { toast("Yeni sifre en az 4 karakter olmali.", "error"); return; }
-    try {
-        const res = await scordFetch(`${API_BASE}/account/change-password`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: state.authToken || localStorage.getItem("scord_token") || "", current_password: current, new_password: next }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.success) {
-            toast(data.error === "wrong_password" ? "Mevcut sifre yanlis." : "Sifre degistirilemedi.", "error");
-            return;
-        }
-        if (cur) cur.value = ""; if (nxt) nxt.value = "";
-        toast("Sifren degisti, diger cihazlardan cikis yapildi.", "success");
-    } catch (e) { toast("Sunucuya ulasilamadi.", "error"); }
-}
-
-async function logoutAllDevices() {
-    if (!confirm("Tum cihazlardaki oturumlar kapatilsin mi? Bu cihazdaki girisin surecek.")) return;
-    try {
-        await scordFetch(`${API_BASE}/auth/logout-all`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: state.authToken || localStorage.getItem("scord_token") || "" }),
-        });
-        toast("Diger cihazlardaki oturumlar kapatildi.", "success");
-    } catch (e) { toast("Sunucuya ulasilamadi.", "error"); }
-}
-
-function showAddFriendModal() {
-    var body = '<div style="padding:10px;"><label style="display:block;margin-bottom:8px;font-size:13px;color:#ccc;">Arkadaş Unique ID: (Örnek: Kullanici#1234)</label><input type="text" id="friend-tag-input" placeholder="Kullanici#1234" style="width:100%;padding:12px;background:#2a2a3e;border:1px solid #444;border-radius:8px;color:#fff;font-size:14px;box-sizing:border-box;" onkeydown="if(event.key==\'Enter\')addFriendByTag(this.value)"></div>';
-    showModal("👥 Arkadaş Ekle", body, '<button class="btn-primary" onclick="addFriendByTag(document.getElementById(\'friend-tag-input\').value)">Ekle</button><button class="btn-secondary" onclick="hideModal()">İptal</button>');
-}
-
-async function addFriendByTag(tag) {
-    if (!tag || !tag.includes("#")) { toast("Geçersiz format. Örnek: Kullanici#1234", "error"); return; }
-    try {
-        const response = await scordFetch(`${API_BASE}/friends/by-tag`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ identifier: tag.trim() }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || !data.success) throw new Error(data.detail || "not_found");
-        if (data.request && !data.friend) {
-            // Pending consent flow: the target accepts from their inbox.
-            hideModal();
-            if (typeof syncSocialConnections === "function") { try { await syncSocialConnections(); } catch (e) {} }
-            toast(`${tag.trim()} adlı kullanıcıya arkadaşlık isteği gönderildi.`, "info");
-            return;
-        }
-        const friend = data.friend;
-        if (!state.friends) state.friends = [];
-        const entry = {
-            peerId: friend.peer_id,
-            name: friend.username,
-            avatarColor: friend.avatar_color,
-            avatarImage: friend.avatar_image,
-            tag: friend.discriminator,
-        };
-        const index = state.friends.findIndex(item => item.peerId === entry.peerId);
-        if (index >= 0) state.friends[index] = entry;
-        else state.friends.push(entry);
-        localStorage.setItem("scord_friends", JSON.stringify(state.friends));
-        hideModal();
-        renderHomeSidebar();
-        if (typeof showScordFriendsDirectory === "function" && !state.activeServerId) showScordFriendsDirectory();
-        toast(`${friend.username}#${friend.discriminator} arkadaşlara eklendi.`, "success");
-    } catch (error) {
-        toast("Kullanıcı bulunamadı veya arkadaş eklenemedi.", "error");
-        console.warn("[Friends] tag lookup failed:", error);
-    }
-}
-
-function updateAnimations(enabled) {
-    if (!state.settings) state.settings = {};
-    state.settings.animations = enabled;
-    document.documentElement.setAttribute("data-animations", enabled ? "on" : "off");
-    if (enabled) { document.body.classList.remove('no-animations'); } else { document.body.classList.add('no-animations'); }
-    toast("Animasyonlar: " + (enabled ? "etkin" : "devre disi"), "success");
-}
-
-function showAddFriendModal() {
-    var pending = Array.isArray(state._pendingRequests) ? state._pendingRequests : [];
-    var pendingCards = pending.length ? pending.map(function (req) {
-        var safeName = escapeHtml(req.username || "Kullanici");
-        var safeId = String(req.from || "").replace(/[^a-zA-Z0-9_-]/g, "");
-        return '<article class="scord-friend-request-card"><div class="scord-friend-request-avatar">' + escapeHtml(initials(req.username || "?")) + '</div><div class="scord-friend-request-copy"><strong>' + safeName + '</strong><span>Arkadaslik istegi gonderdi</span></div><div class="scord-friend-request-actions"><button class="scord-friend-action scord-friend-action--accept" onclick="window._acceptFriendRequest(\'' + safeId + '\',\'' + safeName.replace(/'/g, "\\'") + '\',\'' + escapeHtml(req.tag || "") + '\');showAddFriendModal()">Kabul</button><button class="scord-friend-action" onclick="window._rejectFriendRequest(\'' + safeId + '\');showAddFriendModal()">Reddet</button></div></article>';
-    }).join("") : '<div class="scord-friends-empty"><span class="scord-friends-empty-icon">✦</span><strong>Bekleyen istek yok</strong><span>Yeni bir istek geldiginde burada gorunecek.</span></div>';
-    var body = '<div class="scord-friends-modal" role="region" aria-label="Arkadaslar">' +
-        '<div class="scord-friends-hero"><div><span class="scord-eyebrow">SOCIAL DIRECTORY</span><h3>Arkadaslar</h3><p>Yeni bir baglanti kur, birlikte konusmaya devam et.</p></div><div class="scord-friends-orbit">✦</div></div>' +
-        '<div class="scord-friends-tabs" role="tablist"><button class="scord-friends-tab is-active" type="button" onclick="window._scordFriendTab(\'add\',this)">Arkadas Ekle</button><button class="scord-friends-tab" type="button" onclick="window._scordFriendTab(\'pending\',this)">Bekleyen Istekler <span>' + pending.length + '</span></button></div>' +
-        '<section id="scord-friends-add" class="scord-friends-pane is-visible"><label for="friend-tag-input">Kullanici ID</label><div class="scord-friend-search"><span aria-hidden="true">@</span><input type="text" id="friend-tag-input" placeholder="Kullanici#1234" autocomplete="off" onkeydown="if(event.key===\'Enter\')addFriendByTag(this.value)"><button type="button" onclick="addFriendByTag(document.getElementById(\'friend-tag-input\').value)">Arkadas Ekle</button></div><p class="scord-friend-help">Kullanici adini ve 4 haneli ID etiketini birlikte gir.</p><div class="scord-friend-safety"><span>●</span><span>Istekler yalnizca mevcut baglanti uzerinden gonderilir.</span></div></section>' +
-        '<section id="scord-friends-pending" class="scord-friends-pane"><div class="scord-friends-section-title"><span>Bekleyen Istekler</span><strong>' + pending.length + '</strong></div><div class="scord-friend-request-list">' + pendingCards + '</div></section>' +
-        '</div>';
-    showModal("Arkadaslar", body, '<button class="btn-secondary" onclick="hideModal()">Kapat</button>');
-    window._scordFriendTab = function (tab, button) {
-        document.querySelectorAll(".scord-friends-tab").forEach(function (el) { el.classList.toggle("is-active", el === button); });
-        document.getElementById("scord-friends-add")?.classList.toggle("is-visible", tab === "add");
-        document.getElementById("scord-friends-pending")?.classList.toggle("is-visible", tab === "pending");
-    };
-}
-
-// Friends directory: the home surface follows the same three-column rhythm as
-// the visual concept, while keeping all rows native HTML for fast loading.
-function showScordFriendsDirectory() {
-    var home = document.getElementById("home-view");
-    if (!home) return;
-    home.classList.remove("hidden", "home-dm-active");
-    document.getElementById("chat-view")?.classList.add("hidden");
-    document.getElementById("voice-view")?.classList.add("hidden");
-    document.querySelector("#home-view .home-hero")?.classList.add("hidden");
-    document.getElementById("dm-main-view")?.classList.add("hidden");
-    document.getElementById("scord-server-discovery")?.classList.add("hidden");
-    document.getElementById("sidebar-server-name").textContent = "Arkadaşlar";
-    document.querySelectorAll(".rail-icon").forEach(function (el) { el.classList.remove("active"); });
-    document.getElementById("home-btn")?.classList.add("active");
-
-    var view = document.getElementById("scord-friends-directory");
-    if (!view) {
-        view = document.createElement("section");
-        view.id = "scord-friends-directory";
-        view.className = "scord-friends-directory";
-        home.appendChild(view);
-    }
-    view.classList.remove("hidden");
-
-    var friends = Array.isArray(state.friends) ? state.friends : [];
-    var pending = Array.isArray(state._pendingRequests) ? state._pendingRequests : [];
-    var query = "";
-    var tabs = ["Çevrimiçi", "Tümü", "Bekleyen"];
-
-    function displayName(row) { return row?.name || row?.username || "Kullanıcı"; }
-    function render() {
-        var q = query.trim().toLowerCase();
-        var list = friends.filter(function (f) { return !q || displayName(f).toLowerCase().includes(q); });
-        var peerRows = Object.keys(state.peers || {}).map(function (id) {
-            var p = state.peers[id] || {};
-            return { peerId: id, username: p.username || p.name, name: p.username || p.name, avatarColor: p.avatarColor, avatarImage: p.avatarImage, status: state.peerStatuses?.[id]?.status || "offline" };
-        });
-        var online = peerRows.filter(function (p) { return p.status && p.status !== "offline"; });
-        view.innerHTML = '<div class="scord-friends-directory__topbar">' +
-            '<div><span class="scord-eyebrow">SOCIAL SPACE</span><h1><span class="scord-friends-directory__hash">✦</span> Arkadaşlar</h1><p>Bağlantılarını keşfet, sohbeti tek yerde tut.</p></div>' +
-            '<div class="scord-friends-directory__head-actions"><button type="button" class="scord-friends-directory__discover" id="scord-directory-discover">Sunucuları Keşfet</button><button type="button" class="scord-friends-directory__add" id="scord-directory-add">Arkadaş Ekle</button></div></div>' +
-            '<div class="scord-friends-directory__layout"><main class="scord-friends-directory__main">' +
-            '<div class="scord-friends-directory__toolbar"><label class="scord-friends-directory__search"><span>⌕</span><input id="scord-directory-search" type="search" placeholder="Arkadaşlarda ara" value="' + escapeHtml(query) + '"></label><span class="scord-friends-directory__count">' + list.length + ' kişi</span></div>' +
-            '<nav class="scord-friends-directory__tabs" aria-label="Arkadaş filtreleri">' + tabs.map(function (tab, i) { return '<button type="button" class="' + (i === 0 ? "is-active" : "") + '">' + tab + (tab === "Bekleyen" && pending.length ? ' <b>' + pending.length + '</b>' : '') + '</button>'; }).join("") + '</nav>' +
-            '<section class="scord-friends-directory__section"><div class="scord-friends-directory__section-title"><span>ÇEVRİMİÇİ — ' + online.length + '</span><span class="scord-directory-line"></span></div><div id="scord-directory-friend-list" class="scord-friends-directory__list">' +
-            (list.length ? list.map(function (f) { return '<button type="button" class="scord-friends-directory__row" data-peer-id="' + escapeHtml(f.peerId || "") + '" data-name="' + escapeHtml(displayName(f)) + '" data-color="' + escapeHtml(f.avatarColor || "#5865f2") + '" data-image="' + escapeHtml(f.avatarImage || "") + '"><span class="scord-directory-avatar" data-name="' + escapeHtml(displayName(f)) + '" data-color="' + escapeHtml(f.avatarColor || "#5865f2") + '">' + escapeHtml(initials(displayName(f))) + '</span><span class="scord-directory-copy"><strong>' + escapeHtml(displayName(f)) + '</strong><small>' + escapeHtml(f.note || "Sohbete hazır") + '</small></span><span class="scord-directory-status online"></span><span class="scord-directory-chat">💬</span></button>'; }).join("") : '<div class="scord-friends-directory__empty"><strong>Henüz arkadaş yok</strong><span>İlk bağlantını kurmak için Arkadaş Ekle’ye dokun.</span></div>') +
-            '</div></section></main><aside class="scord-friends-directory__aside"><div class="scord-friends-directory__aside-title">Şimdi aktif <span>' + online.length + '</span></div><div class="scord-friends-directory__active-list">' +
-            (online.length ? online.slice(0, 8).map(function (p) { return '<div class="scord-active-card"><span class="scord-directory-avatar" data-name="' + escapeHtml(displayName(p)) + '" data-color="' + escapeHtml(p.avatarColor || "#5865f2") + '">' + escapeHtml(initials(displayName(p))) + '</span><span><strong>' + escapeHtml(displayName(p)) + '</strong><small>SCORD’da aktif</small></span><i></i></div>'; }).join("") : '<div class="scord-friends-directory__empty scord-friends-directory__empty--aside"><span class="scord-directory-pulse"></span><strong>Henüz kimse yok</strong><span>Arkadaşların çevrimiçi olduğunda burada görünecek.</span></div>') +
-            '</div><div class="scord-friends-directory__tip"><span>✦</span><div><strong>SCORD ipucu</strong><small>Arkadaş isteklerini ve bildirimlerini tek merkezden yönet.</small></div></div></aside></div>';
-
-        view.querySelector("#scord-directory-add")?.addEventListener("click", showAddFriendModal);
-        view.querySelector("#scord-directory-discover")?.addEventListener("click", showServerDiscoveryView);
-        view.querySelector("#scord-directory-search")?.addEventListener("input", function (e) { query = e.target.value; render(); var input = document.getElementById("scord-directory-search"); input?.focus(); input?.setSelectionRange(query.length, query.length); });
-        view.querySelectorAll(".scord-friends-directory__row").forEach(function (row) {
-row.addEventListener("click", function () {
-                var id = row.dataset.peerId; var name = row.dataset.name; var color = row.dataset.color || "#5865f2"; var image = row.dataset.image;
-                if (id && name) { openDM(String(id), name, color, image || null); }
-                else { var f = friends.find(function (item) { return String(item.peerId) === String(id); }); if (f) openDM(String(id), displayName(f), f.avatarColor, f.avatarImage); }
-            });
-        });
-        view.querySelectorAll(".scord-directory-avatar").forEach(function (av) { applyAvatarToElement(av, av.dataset.color, null, av.dataset.name); });
-    }
-    render();
-}
-
-(function setupMemberDirectorySearch() {
-    var input = document.getElementById("member-directory-search");
-    var list = document.getElementById("members-list");
-    if (!input || !list || input.dataset.bound === "1") return;
-    input.dataset.bound = "1";
-    var applyFilter = function () {
-        var query = input.value.trim().toLocaleLowerCase("tr");
-        list.querySelectorAll(".member-item").forEach(function (item) {
-            item.hidden = !!query && !String(item.textContent || "").toLocaleLowerCase("tr").includes(query);
-        });
-    };
-    input.addEventListener("input", applyFilter);
-    new MutationObserver(applyFilter).observe(list, { childList: true });
-})();
-
-console.log("[App] All features restored: Settings, UI, Animations");
-
-// ══════════════════════════════════════════════════════════
-// FINAL FEATURES: Emoji, Mute Icon, Context Menu, Performance
-// ══════════════════════════════════════════════════════════
-
-// 1. Text emoji replacement (via parseMessageText hook)
-(function() {
-    if (window._emojiReplacerLoaded) return;
-    window._emojiReplacerLoaded = true;
-    var EMOJI_MAP = { ":D": "😄", ":)": "😊", ":(": "😢", ":P": "😛", ";)": "😉", ":/": "😕", ":|": "😐", ":O": "😮", ":*": "😘", "<3": "❤️", ":'(": "😢", "XD": "😆", "xDD": "😂", "B)": "😎", ":p": "😛", ">:(": "😠", ":))": "😂", "^^": "😊", "-_-": "😑", "O_o": "🤔" };
-    window._emojiReplacer = function(text) {
-        if (!text || typeof text !== 'string') return text;
-        var t = text;
-        var keys = Object.keys(EMOJI_MAP).sort(function(a,b) { return b.length - a.length; });
-        for (var i = 0; i < keys.length; i++) { var regex = new RegExp(keys[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'); t = t.replace(regex, EMOJI_MAP[keys[i]]); }
-        return t;
-    };
-    // Delayed hook to ensure parseMessageText exists
-    setTimeout(function() {
-        if (typeof window.parseMessageText === 'function' && !window._emojiParsePatched) {
-            window._emojiParsePatched = true;
-            var _origPMT = window.parseMessageText;
-            window.parseMessageText = function(text, serverId) { return _origPMT(window._emojiReplacer(text), serverId); };
-        }
-    }, 100);
-})();
-
-// 2. Mute icon in channel sidebar
-(function() {
-    if (window._muteChannelIconLoaded) return;
-    window._muteChannelIconLoaded = true;
-    function updateChannelMuteIcons() {
-        requestAnimationFrame(function() {
-            if (!state.voiceChannelId) return;
-            var items = document.querySelectorAll(".channel-item");
-            items.forEach(function(item) {
-                var cid = item.dataset.ch || item.id.replace("ch-", "");
-                if (cid === state.voiceChannelId) {
-                    var existing = item.querySelector(".channel-mute-icon");
-                    if (state.muted || state.deafened) { if (!existing) { var icon = document.createElement("span"); icon.className = "channel-mute-icon"; icon.style.cssText = "font-size:10px;margin-left:4px;"; var nameEl = item.querySelector(".channel-name, .ch-name, span"); if (nameEl) nameEl.parentNode.insertBefore(icon, nameEl.nextSibling); } else { existing.textContent = state.deafened ? "🔇" : "🎤"; } } else if (existing) { existing.remove(); }
-                }
-            });
-        });
-    }
-    setInterval(updateChannelMuteIcons, 3000);
-})();
-
-// 3. Global right-click prevention + context menus
-(function() {
-    if (window._ctxFixLoaded) return;
-    window._ctxFixLoaded = true;
-    document.addEventListener("contextmenu", function(e) {
-        if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-        if (e.target.closest("#ctx-menu, .ctx-menu, .modal-overlay, .status-picker")) return;
-        var appArea = e.target.closest(".app, .messages-area, .chat-area, .voice-participants, .channel-sidebar, .members-list, .member-item, .vpc-card, .msg-row, .msg-bubble");
-        if (appArea) { e.preventDefault(); }
-    }, true);
-})();
-
-// 4. Performance housekeeping
-(function() {
-    if (window._perfHousekeepingLoaded) return;
-    window._perfHousekeepingLoaded = true;
-    setInterval(function() { var nameEl = document.getElementById("sidebar-server-name"); if (nameEl && state.voiceChannelId && state.activeServerId) { var srv = state.servers.find(function(s) { return s.id === state.activeServerId; }); if (srv) nameEl.textContent = srv.name; } }, 5000);
-})();
-
-console.log("[App] Final features loaded: Emoji, Mute icons, Context menu, Avatar click, Perf");
-
-
-// ══════════════════════════════════════════════════════════
-// MEGA FIXES: Screen Share, UI, Performance, DM Call
-// ══════════════════════════════════════════════════════════
-
-// FIX 1: Remove duplicate mute buttons from voice controls
-setTimeout(function() {
-    var soundBtnInterval = setInterval(function() {
-        var vc = document.querySelector(".voice-controls");
-        if (!vc) return;
-        clearInterval(soundBtnInterval);
-        var toRemove = vc.querySelectorAll("#voice-mute-toggle, #voice-deafen-toggle, #voice-noise-toggle, .voice-sound-btn");
-        toRemove.forEach(function(el) { el.remove(); });
-    }, 1000);
-}, 1000);
-
-// FIX 2: Screen share video scaling fix
-setTimeout(function() {
-    var fixStyle = document.createElement("style");
-    fixStyle.id = "scord-screen-fix";
-    fixStyle.textContent = ".vpc-thumb{width:100%!important;height:100%!important;object-fit:contain!important;background:#000!important;flex-shrink:0!important}.voice-participant-card.has-video{padding:8px!important;gap:6px!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important}.vpc-card.has-video{overflow:hidden!important}";
-    if (!document.getElementById("scord-screen-fix")) document.head.appendChild(fixStyle);
-}, 2000);
-
-// FIX 3: Right-click prevention - Discord style (GLOBAL)
-(function() {
-    document.addEventListener("contextmenu", function(e) {
-        if (e.target.closest("#ctx-menu, .ctx-menu")) return;
-        if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-        e.preventDefault();
-        e.stopPropagation();
-        return false;
-    }, true);
-})();
-
-// FIX 6: Hide music "yayin aktif" compact bar (slider removed at source)
-setTimeout(function() {
-    var mbInterval = setInterval(function() {
-        var mbotCompact = document.querySelector(".mbot-compact");
-        if (mbotCompact) mbotCompact.style.display = "none";
-    }, 3000);
-}, 2000);
-
-// FIX 7: DM call - ensure it uses direct connection, not server
-(function() {
-    if (window._dmCallFixed) return; window._dmCallFixed = true;
-    var _origSDC = window.startDirectCall;
-    if (_origSDC) {
-        window.startDirectCall = function(peerId) {
-            if (!peerId || peerId === state.peerId) return;
-            if (state.directCall?.status === "active" || state.directCall?.status === "ringing" || state.directCall?.status === "incoming") { toast("Zaten bir arama var.", "info"); return; }
-            return _origSDC.call(this, peerId);
-        };
-    }
-})();
-
-
-// ══════════════════════════════════════════════════════════
-// MEGA PATCH 2: FPS + Screen Picker + Performance Ultra
-// ══════════════════════════════════════════════════════════
-
-// Save/load FPS setting
-setTimeout(function() {
-    var saved = localStorage.getItem('scord_screen_fps');
-    if (saved) state.screenShareFPS = parseInt(saved);
-}, 300);
-
-window._doScreenShare = function(mode, fpsVal) {
-    if (typeof hideModal === "function") hideModal();
-    state.screenShareFPS = parseInt(fpsVal);
-    var sel = document.getElementById('screen-fps-select');
-    if (sel) state.screenShareFPS = parseInt(sel.value);
-    localStorage.setItem('scord_screen_fps', state.screenShareFPS);
-    state.screenShareQuality = state.screenShareFPS >= 60 ? "1080p" : "720p";
-    if (typeof startScreenShare === "function") {
-        setTimeout(function() { startScreenShare(); }, 200);
-    }
-};
-
-// Hook voice-screen-btn to show custom picker (with retry)
-(function hookScreenBtn() {
-    var btn = document.getElementById("voice-screen-btn");
-    if (!btn) { setTimeout(hookScreenBtn, 500); return; }
-    if (btn._scordScreenHooked) return;
-    btn._scordScreenHooked = true;
-    btn.onclick = function(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        var fps = state.screenShareFPS || 60;
-        var h = '<div style="text-align:center;padding:10px;"><div style="display:grid;gap:10px;margin-bottom:12px;">';
-        h += '<button onclick="window._doShare('+fps+')" style="background:rgba(99,102,241,0.15);border:2px solid rgba(99,102,241,0.3);border-radius:10px;padding:18px;cursor:pointer;color:#fff;font-size:14px;font-weight:600;">🖥️  Ekranı Paylaş</button>';
-        h += '</div><div style="background:rgba(0,0,0,0.2);border-radius:8px;padding:10px;margin-bottom:8px;">';
-        h += '<label style="display:flex;justify-content:space-between;color:#ccc;font-size:13px;">Yayın FPS <select id="_fpsSel" style="background:#2a2a3e;color:#fff;border:1px solid #444;border-radius:6px;padding:6px;"><option '+(fps===30?'selected':'')+'>30</option><option '+(fps===60?'selected':'')+'>60</option><option '+(fps===120?'selected':'')+'>120</option></select></label>';
-        h += '</div></div>';
-        showModal("📺 Ekran Paylaşımı", h, '<button class="btn-primary" onclick="window._doShare(parseInt(document.getElementById(\'_fpsSel\').value))">Başlat</button><button class="btn-secondary" onclick="hideModal()">İptal</button>');
-        window._doShare = function(v) { hideModal(); state.screenShareFPS = v; localStorage.setItem("scord_screen_fps", v); state.screenShareQuality = v >= 60 ? "1080p" : "720p"; if (typeof startScreenShare === "function") startScreenShare(); };
-    };
-})();
-
-// Performance: CSS cleanup
-(function() {
-    var s = document.createElement("style");
-    s.id = "scord-perf-ultra2";
-    s.textContent = ".msg-row,.btn-primary,.btn-secondary,.channel-item,.member-item,.voice-participant-card{will-change:auto!important}.msg-row,.channel-item,.member-item{transition:background 0.1s!important}";
-    if (!document.getElementById("scord-perf-ultra2")) document.head.appendChild(s);
-})();
-
-// Performance: kill redundant interpreter intervals that poll body
-setTimeout(function() {
-    var deadIntervals = [];
-    var _origClear = window.clearInterval;
-    // Don't over-clear; just let the code run. Instead, skip unnecessary worker-like polls.
-}, 3000);
-
-console.log("[App] Mega Patch 2: FPS picker + Screen UI + Performance Ultra loaded");
-
-// ══════════════════════════════════════════════════════════
-// FINAL OVERRIDE (runs AFTER scord-upgrade.js patches to ensure fixes stick)
-// ══════════════════════════════════════════════════════════
-setTimeout(function() {
-    // 1. Nuke ALL fullscreen buttons added by scord-upgrade.js
-    var killFsBtns = function() {
-        var btns = document.querySelectorAll(".voice-scord-fs-btn, .scord-fs-btn, .screen-full-btn");
-        btns.forEach(function(b, i) { 
-            // Keep only the very first screen-full-btn (the tools div one)
-            if (b.classList.contains("screen-full-btn") && i === 0) return;
-            b.remove(); 
-        });
-        // Dblclick now opens fullscreen overlay - keep it
-        // Remove watch buttons only
-        document.querySelectorAll(".scord-watch-btn, [class*='watch-btn']").forEach(function(b) { b.remove(); });
-    };
-    killFsBtns();
-    
-    // 2. Nuke duplicate music sliders
-    document.querySelectorAll(".mbot-vol-slider").forEach(function(s) { s.remove(); });
-    // Hide music compact bar
-    var mc = document.querySelector(".mbot-compact");
-    if (mc) mc.style.display = "none";
-    
-    // 3. Right-click: RE-apply to ensure it captures everything
-    document.addEventListener("contextmenu", function(e) {
-        if (e.target.closest("#ctx-menu, .ctx-menu")) return;
-        if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-        e.preventDefault();
-        e.stopPropagation();
-        return false;
-    }, true);
-    
-    // 4. Fix mute buttons: kill any in voice-controls
-    var vc = document.querySelector(".voice-controls");
-    if (vc) {
-        vc.querySelectorAll("#voice-mute-toggle, #voice-deafen-toggle, .voice-sound-btn").forEach(function(el) { el.remove(); });
-    }
-    
-    // 5. Screen overlay: fix video scaling + remove extra labels  
-    var fixOverlayStyle = document.createElement("style");
-    fixOverlayStyle.id = "scord-overlay-final";
-    fixOverlayStyle.textContent = ".screen-overlay-video{object-fit:contain!important;width:100%!important;flex:1!important;min-height:0!important}.screen-overlay{display:flex!important;flex-direction:column!important;align-items:stretch!important}.screen-overlay-label{position:absolute!important;bottom:16px!important;z-index:10!important}.vpc-thumb{width:100%!important;height:100%!important;object-fit:contain!important;background:#000!important}.voice-participant-card.has-video{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important}";
-    if (!document.getElementById("scord-overlay-final")) document.head.appendChild(fixOverlayStyle);
-    
-    // 6. Emoji: force hook parseMessageText
-    if (typeof window.parseMessageText === 'function' && !window._emojiForcePatched && typeof window._emojiReplacer === 'function') {
-        window._emojiForcePatched = true;
-        var _origPMT2 = window.parseMessageText;
-        window.parseMessageText = function(text, serverId) { return _origPMT2(window._emojiReplacer(text), serverId); };
-    }
-    
-    // 7. Voice participant cards: keep dblclick for fullscreen
-    // (dblclick now opens overlay - no need to kill it)
-    
-    // 8. Music panel: ensure it's hidden when not playing
-    var dock = document.getElementById("music-player-dock");
-    if (dock && (!window.state || !window.state.musicBot || !window.state.musicBot.active)) {
-        dock.style.display = "none";
-    }
-    
-    console.log("[App] FINAL OVERRIDE applied - all fixes guaranteed");
-}, 3000);
-
-// Re-run overrides periodically to catch dynamically created elements
-setInterval(function() {
-    document.querySelectorAll(".voice-scord-fs-btn, .scord-fs-btn, .scord-watch-btn, .mbot-vol-slider").forEach(function(b) { b.remove(); });
-    var vc = document.querySelector(".voice-controls");
-    if (vc) vc.querySelectorAll("#voice-mute-toggle, #voice-deafen-toggle").forEach(function(el) { el.remove(); });
-    // Clean CANLI badges if no screen share is active
-    if (!state.screenStream && typeof getLocalShareStream === "function" && !getLocalShareStream()) {
-        document.querySelectorAll(".voice-participant-card,.vpc-card,[class*=voice-participant]").forEach(function(c) {
-            var badge = c.querySelector(".live-badge");
-            if (badge) badge.remove();
-            c.classList.remove("has-video");
-        });
-        document.querySelectorAll(".channel-live").forEach(function(el) { el.classList.remove("channel-live"); });
-    }
-}, 5000);
-
-console.log("[App] Final Override watchdog active");
-
-// ══════════════════════════════════════════════════════════
-// SCORD-UPGRADE ESSENTIALS (merged into app.js)
-// ══════════════════════════════════════════════════════════
-
-// Discord-style SFX system
-(function() {
-    function gctx() { var ac = window._scordAudioCtx; if (!ac || ac.state === "closed") { ac = new (window.AudioContext || window.webkitAudioContext)(); window._scordAudioCtx = ac; } if (ac.state === "suspended") ac.resume(); return ac; }
-    function sfxEn() { return !window.state || window.state.settings?.soundEffects !== false; }
-    function sfxVol() { return (window.state?.settings?.notificationVolume || 50) / 100 * 0.4; }
-    
-    window.playDiscordSFX = function(name) {
-        if (!sfxEn()) return;
-        try {
-            var ac = gctx(), vol = sfxVol(), t = ac.currentTime;
-            var master = ac.createGain(); master.connect(ac.destination); master.gain.setValueAtTime(vol, t);
-            function osc(type, freq, start, dur, gv) { var o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(freq, t + start); o.connect(g); g.connect(master); g.gain.setValueAtTime(gv, t + start); g.gain.exponentialRampToValueAtTime(0.001, t + start + dur); o.start(t + start); o.stop(t + start + dur + 0.01); }
-            function noise(dur, gv) { var buf = ac.createBuffer(1, ac.sampleRate * dur, ac.sampleRate), d = buf.getChannelData(0); for (var i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length); var src = ac.createBufferSource(), g = ac.createGain(); src.buffer = buf; src.connect(g); g.connect(master); g.gain.setValueAtTime(gv, t); src.start(t); }
-            var s = {
-                join: function() { osc("sine", 523, 0, 0.15, 0.5); osc("sine", 659, 0.08, 0.2, 0.45); osc("sine", 784, 0.16, 0.25, 0.3); },
-                leave: function() { osc("sine", 659, 0, 0.18, 0.45); osc("sine", 494, 0.1, 0.2, 0.4); },
-                message: function() { osc("sine", 523, 0, 0.03, 0.1); },
-                mute: function() { osc("sine", 392, 0, 0.1, 0.22); osc("sine", 294, 0.06, 0.14, 0.18); },
-                unmute: function() { osc("sine", 294, 0, 0.1, 0.22); osc("sine", 392, 0.06, 0.14, 0.18); }
-            };
-            if (s[name]) s[name]();
-        } catch(e) {}
-    };
-})();
-
-// Performance + Design CSS (replaces scord-upgrade.js CSS)
-(function() {
-    var sid = "scord-essential-css";
-    if (document.getElementById(sid)) return;
-    var s = document.createElement("style");
-    s.id = sid;
-    s.textContent = [
-        "/* Performance */",
-        ".messages-area{content-visibility:auto}.msg-row{contain:layout style paint;content-visibility:auto;contain-intrinsic-size:50px}.channel-list,.members-list{contain:strict}.voice-participants{contain:layout style}",
-        "/* GPU - only on modals toasts */",
-        ".modal,.toast{will-change:opacity}",
-        "/* Reset will-change on everything else for performance */",
-        ".btn-primary,.btn-secondary,.channel-item,.member-item,.server-rail-item,.voice-participant-card,.msg-row,.user-ctrl-btn,.voice-ctrl-btn{will-change:auto!important}",
-        "/* Smooth scroll */",
-        ".messages-area,.channel-list,.members-list{scroll-behavior:smooth;overscroll-behavior:contain}",
-        "/* Thinner scrollbar */",
-        "*{scrollbar-width:thin}*::-webkit-scrollbar{width:3px;height:3px}*::-webkit-scrollbar-track{background:transparent}*::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.12);border-radius:3px}",
-        "/* Slider styling */",
-        "input[type='range']{-webkit-appearance:none;appearance:none;height:6px;background:rgba(255,255,255,0.1);border-radius:4px;cursor:pointer;accent-color:#6366f1}input[type='range']::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#8b5cf6);cursor:pointer;box-shadow:0 2px 8px rgba(99,102,241,0.4)}",
-        "/* Design: channel, member, server items */",
-        ".channel-item{padding:6px 12px;margin:2px 8px;border-radius:8px;transition:background 0.1s}.channel-item:hover{background:rgba(255,255,255,0.06)}.channel-item.active{background:rgba(99,102,241,0.25);color:#fff}",
-        ".server-rail-item{border-radius:12px;transition:border-radius 0.1s,background 0.1s}.server-rail-item:hover{border-radius:16px;background:rgba(99,102,241,0.3)}",
-        ".member-item{padding:6px 12px;margin:2px 8px;border-radius:8px;transition:background 0.1s}.member-item:hover{background:rgba(255,255,255,0.05)}",
-        "/* Voice thumb */",
-        ".vpc-thumb{width:100%;height:100%;object-fit:contain;background:#000;border-radius:8px;flex-shrink:0}",
-        "/* User bar */",
-        ".user-bar{background:rgba(0,0,0,0.3);border-top:1px solid rgba(255,255,255,0.06);padding:8px 12px}",
-        ".user-bar .user-ctrl-btn{width:32px;height:32px;border-radius:8px;border:none;background:rgba(255,255,255,0.06);color:#b9bbbe;cursor:pointer;font-size:14px;transition:background 0.1s,color 0.1s;display:flex;align-items:center;justify-content:center}",
-        ".user-bar .user-ctrl-btn:hover{background:rgba(99,102,241,0.3);color:#fff}",
-        "/* Chat */",
-        ".chat-header{background:rgba(0,0,0,0.2);border-bottom:1px solid rgba(255,255,255,0.06);padding:12px 16px}",
-        "#chat-input{border-radius:10px;border:1px solid rgba(255,255,255,0.08);background:rgba(0,0,0,0.3);padding:14px 18px;font-size:15px;transition:border-color 0.15s}",
-        "#chat-input:focus{border-color:rgba(99,102,241,0.5);outline:none}",
-        "/* Buttons */",
-        ".btn-primary{background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;padding:10px 20px;border-radius:8px;font-weight:600}.btn-primary:hover{transform:translateY(-1px);box-shadow:0 4px 16px rgba(99,102,241,0.4)}",
-        ".btn-secondary{background:rgba(255,255,255,0.08);color:#dcddde;padding:10px 20px;border-radius:8px;font-weight:600}.btn-secondary:hover{background:rgba(255,255,255,0.12)}",
-        "/* Themes - ALL 12 */",
-        'html[data-theme="sapphire"]{--bg-primary:#0f172a;--bg-surface:#1e293b;--bg-elevated:#334155;--accent:#3b82f6;--text-primary:#f8fafc;--text-muted:#94a3b8;--border:#475569}',
-        'html[data-theme="dark"]{--bg-primary:#000000;--bg-surface:#1a1a1a;--bg-elevated:#2d2d2d;--accent:#6366f1;--text-primary:#ffffff;--text-muted:#a3a3a3;--border:#404040}',
-        'html[data-theme="light"]{--bg-primary:#ffffff;--bg-surface:#f5f5f5;--bg-elevated:#e5e5e5;--accent:#3b82f6;--text-primary:#000000;--text-muted:#737373;--border:#d4d4d4}',
-        'html[data-theme="emerald"]{--bg-primary:#064e3b;--bg-surface:#047857;--bg-elevated:#059669;--accent:#10b981;--text-primary:#ecfdf5;--text-muted:#6ee7b7;--border:#10b981}',
-        'html[data-theme="ruby"]{--bg-primary:#7f1d1d;--bg-surface:#991b1b;--bg-elevated:#b91c1c;--accent:#dc2626;--text-primary:#fef2f2;--text-muted:#fca5a5;--border:#dc2626}',
-        'html[data-theme="gold"]{--bg-primary:#451a03;--bg-surface:#78350f;--bg-elevated:#92400e;--accent:#d97706;--text-primary:#fef3c7;--text-muted:#fcd34d;--border:#b45309}',
-        'html[data-theme="ocean"]{--bg-primary:#0a1628;--bg-surface:#0f1f3d;--bg-elevated:#162a52;--accent:#0ea5e9;--text-primary:#e0f0ff;--text-muted:#5e8ab4;--border:#1e3a6e}',
-        'html[data-theme="midnight"]{--bg-primary:#0d0a1a;--bg-surface:#15112b;--bg-elevated:#1f1a3c;--accent:#7c3aed;--text-primary:#e8e0ff;--text-muted:#8b7cc8;--border:#2d2554}',
-        'html[data-theme="sunset"]{--bg-primary:#1a0f0a;--bg-surface:#2a1810;--bg-elevated:#3a2218;--accent:#f97316;--text-primary:#fff0e6;--text-muted:#c89070;--border:#4a2e22}',
-        'html[data-theme="forest"]{--bg-primary:#0a140a;--bg-surface:#142014;--bg-elevated:#202c20;--accent:#22c55e;--text-primary:#f0fdf4;--text-muted:#86efac;--border:rgba(255,255,255,0.06)}',
-        'html[data-theme="iphone"]{--bg-primary:#1c1c1e;--bg-surface:#2c2c2e;--bg-elevated:#3a3a3c;--accent:#007aff;--text-primary:#f5f5f7;--text-muted:#8e8e93;--border:rgba(255,255,255,0.08)}',
-        'html[data-theme="iphone"] .btn-primary{background:#007aff;border-radius:12px}',
-        'html[data-theme="cyberpunk"]{--bg-primary:#0a0a0f;--bg-surface:#1a0a2e;--bg-elevated:#2a0a4e;--accent:#ff00ff;--text-primary:#00ffcc;--text-muted:#8888aa;--border:rgba(255,0,255,0.2)}',
-        'html[data-theme="cyberpunk"] .btn-primary{background:linear-gradient(135deg,#ff00ff,#00ffcc);color:#000;text-transform:uppercase}',
-        "/* Animation toggle */",
-        'html[data-animations="off"],html[data-animations="off"] *,html[data-animations="off"] *::before,html[data-animations="off"] *::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important;animation-name:none!important}',
-        "/* Glassmorphism */",
-        ".sidebar-header,.user-bar,.voice-status-bar{backdrop-filter:blur(12px)}",
-        ".modal-content{backdrop-filter:blur(20px)}.toast{backdrop-filter:blur(16px)}",
-        "/* Smooth transitions */",
-        ".app{opacity:0;transition:opacity 0.2s ease}.app:not(.hidden){opacity:1}",
-    ].join("\n");
-    document.head.appendChild(s);
-})();
-
-// ══════════════════════════════════════════════════════════
-// COMPREHENSIVE FIX PACK: Context menus, CANLI badge, Overlay, Music
-// ══════════════════════════════════════════════════════════
-
-// 1. RIGHT-CLICK CONTEXT MENUS: show profile, add friend, etc.
-setTimeout(function() {
-    // Hook right-click on voice participant cards
-    document.addEventListener("contextmenu", function(e) {
-        var card = e.target.closest(".vpc-card, .voice-participant-card");
-        if (card) {
-            var pid = card.dataset.peerId || card.getAttribute("data-peer-id");
-            if (pid && typeof showContextMenu === "function") {
-                var name = card.querySelector(".vpc-name")?.textContent || pid;
-                closeContextMenu();
-                showContextMenu(pid, name, e.clientX, e.clientY);
-                return;
-            }
-        }
-        // Hook right-click on member items
-        var member = e.target.closest(".member-item");
-        if (member) {
-            var pid = member.dataset.peerId || member.dataset.memberId;
-            if (pid && typeof showContextMenu === "function") {
-                var name = member.querySelector(".member-name")?.textContent || pid;
-                closeContextMenu();
-                showContextMenu(pid, name, e.clientX, e.clientY);
-            }
-        }
-    });
-    
-    // Hook avatar CLICK to open profile
-    document.addEventListener("click", function(e) {
-        var av = e.target.closest(".vpc-avatar, .member-avatar, [data-peer-id] .vpc-avatar");
-        if (av) {
-            var pid = av.dataset.peerId || av.closest("[data-peer-id]")?.dataset.peerId;
-            if (!pid) return;
-            if (pid === state.peerId) { if (typeof showUserSettings === "function") showUserSettings(); return; }
-            if (typeof openUserProfile === "function") {
-                var user = state.peers ? state.peers[pid] : null;
-                openUserProfile(pid, user ? user.username : pid, user ? user.avatarImage : null, user ? user.avatarColor : null);
-            }
-        }
-    });
-}, 1000);
-
-// 2. SCREEN SHARE OVERLAY: force hide label + tools via CSS
-(function() {
-    var s = document.createElement("style");
-    s.id = "scord-overlay-clean";
-    s.textContent = [
-        ".screen-overlay-label{display:none!important}",
-        ".screen-overlay-tools{display:none!important}",
-        ".screen-overlay-tool{display:none!important}",
-        ".screen-full-btn{display:none!important}",
-    ].join("\n");
-    if (!document.getElementById("scord-overlay-clean")) document.head.appendChild(s);
-})();
-
-// 3. CANLI BADGE AGGRESSIVE CLEANUP
-setInterval(function() {
-    if (!state.screenStream && typeof getLocalShareStream === "function" && !getLocalShareStream()) {
-        document.querySelectorAll(".vpc-card, .voice-participant-card").forEach(function(c) {
-            var badge = c.querySelector(".live-badge");
-            if (badge) badge.remove();
-            c.classList.remove("has-video");
-        });
-        // Also clean sidebar channel-live indicators
-        document.querySelectorAll(".channel-live").forEach(function(el) { el.classList.remove("channel-live"); });
-    }
-}, 3000);
-
-// 4. MUSIC BOT PANEL: force hide when not active
-setInterval(function() {
-    var dock = document.getElementById("music-player-dock");
-    if (dock && state && state.musicBot) {
-        dock.style.display = state.musicBot.active ? "" : "none";
-    } else if (dock) {
-        dock.style.display = "none";
-    }
-    // Hide compact music controls always
-    document.querySelectorAll(".mbot-compact, .mbot-controls, .mbot-now-playing, .mbot-vol-wrap").forEach(function(el) {
-        el.style.display = "none";
-    });
-}, 3000);
-
-
-// 6. PERFORMANCE: kill leftover animations on static elements
-setTimeout(function() {
-    var s = document.createElement("style");
-    s.id = "scord-perf-final";
-    s.textContent = [
-        ".channel-item,.member-item,.server-rail-item,.msg-row{transition-duration:0.05s!important}",
-        ".channel-item:hover,.member-item:hover,.msg-row:hover{transition-duration:0.05s!important}",
-    ].join("\n");
-    if (!document.getElementById("scord-perf-final")) document.head.appendChild(s);
-}, 1000);
-
-console.log("[App] Comprehensive fix pack loaded");
-
-// Performance: kill excessive interval polling
-(function() {
-    if (window._perfIntervalsFixed) return;
-    window._perfIntervalsFixed = true;
-    // Wrap setInterval to enforce minimum 50ms interval
-    var _origSI = window.setInterval;
-    window.setInterval = function(fn, delay) {
-        if (typeof delay === 'number' && delay < 50 && delay > 0) delay = 50;
-        return _origSI.call(window, fn, delay);
-    };
-    // Clean up backdrop-filter on non-essential elements after load
-    setTimeout(function() {
-        var heavyEls = document.querySelectorAll(".msg-row, .channel-item, .member-item, .server-rail-item, .btn-primary, .btn-secondary");
-        heavyEls.forEach(function(el) { el.style.backdropFilter = "none"; el.style.willChange = "auto"; });
-    }, 2000);
-})();
-
-console.log("[App] SCORD-UPGRADE merged + Performance Ultra applied");
-
-// ══════════════════════════════════════════════════════════
-// ULTRA FIXES: Music menu, Sliders, Screen picker, CANLI badge
-// ══════════════════════════════════════════════════════════
-
-// Music bot menu: hide by default, show only when active
-setTimeout(function() {
-    var mbStyle = document.createElement("style");
-    mbStyle.id = "scord-music-fix";
-    mbStyle.textContent = ".mbot-compact,.mbot-compact-copy,.mbot-now-playing,.mbot-controls{display:none!important}#music-player-dock{display:none!important}#music-player-dock.music-active{display:block!important}input[type='range']{-webkit-appearance:none!important;appearance:none!important;height:6px!important;background:rgba(255,255,255,0.1)!important;border-radius:4px!important;cursor:pointer!important;accent-color:#6366f1!important}input[type='range']::-webkit-slider-thumb{-webkit-appearance:none!important;appearance:none!important;width:18px!important;height:18px!important;border-radius:50%!important;background:linear-gradient(135deg,#6366f1,#8b5cf6)!important;cursor:pointer!important;box-shadow:0 2px 10px rgba(99,102,241,0.5)!important}input[type='range']::-moz-range-thumb{width:18px!important;height:18px!important;border-radius:50%!important;background:linear-gradient(135deg,#6366f1,#8b5cf6)!important;border:none!important;cursor:pointer!important}#mbot-vol-slider,.mbot-vol-slider{display:none!important}.music-ctrl-bar input[type='range']{display:block!important}";
-    if (!document.getElementById("scord-music-fix")) document.head.appendChild(mbStyle);
-    
-    // Hide compact bar immediately
-    var mcInterval = setInterval(function() {
-        var bars = document.querySelectorAll(".mbot-compact, .mbot-controls, .mbot-now-playing");
-        bars.forEach(function(b) { b.style.display = "none"; });
-    }, 2000);
-}, 1000);
-
-// Screen share picker handled by unified hook above
-
-// Music dock: show/hide based on music state
-setInterval(function() {
-    if (typeof state !== 'undefined' && state.musicBot) {
-        var dock = document.getElementById("music-player-dock");
-        if (dock) {
-            dock.classList.toggle("music-active", !!state.musicBot.active);
-        }
-    }
-}, 3000);
-
-// Kill all remaining stray intervals aggressively
-setTimeout(function() {
-    // Remove stray watch buttons one last time
-    document.querySelectorAll(".scord-watch-btn, .watch-btn-scord, .voice-scord-fs-btn, .scord-fs-btn").forEach(function(b) { b.remove(); });
-}, 5000);
-
-// ══════════════════════════════════════════════════════════
-// RIGHT-CLICK PREVENTION (aggressive - NO browser menu anywhere)
-// ══════════════════════════════════════════════════════════
-(function() {
-    // Capture phase on window for maximum coverage
-    window.addEventListener("contextmenu", function(e) {
-        if (e.target.closest("#ctx-menu, .ctx-menu, .modal-overlay, .status-picker")) return;
-        if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        return false;
-    }, true);
-    // Also on document for safety
-    document.addEventListener("contextmenu", function(e) {
-        if (e.target.closest("#ctx-menu, .ctx-menu, .modal-overlay, .status-picker")) return;
-        if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable) return;
-        e.preventDefault();
-        e.stopPropagation();
-        return false;
-    }, true);
-    // CSS: disable text selection context menu
-    var s = document.createElement("style");
-    s.id = "scord-no-select";
-    s.textContent = "body{-webkit-user-select:none;user-select:none}input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}";
-    if (!document.getElementById("scord-no-select")) document.head.appendChild(s);
-    console.log("[App] Right-click BLOCKED globally");
-})();
-
-// ══════════════════════════════════════════════════════════
-// PERFORMANCE: kill redundant intervals aggressively  
-// ══════════════════════════════════════════════════════════
-setTimeout(function() {
-    // Collect all known interval IDs that poll the DOM
-    // We don't have the IDs directly, but we can reduce load
-    // by adding a global throttler
-    var _origSetInterval = window.setInterval;
-    var _minInterval = 100; // minimum 100ms for non-critical intervals
-    window.setInterval = function(fn, delay) {
-        if (typeof delay === 'number' && delay > 0 && delay < _minInterval && String(fn).indexOf('speakingLoop') === -1 && String(fn).indexOf('syncSrc') === -1) {
-            delay = _minInterval;
-        }
-        return _origSetInterval.call(window, fn, delay);
-    };
-    console.log("[App] Interval throttler active (min 100ms)");
-}, 10000); // Run after all initial intervals are created
-
-
-console.log("[App] Right-click blocked, Performance throttled, Settings enhanced");
-
-// ══════════════════════════════════════════════════════════
-// ANIMATION/THEME LAG FIX - Selective GPU optimization
-// ══════════════════════════════════════════════════════════
-(function() {
-    if (document.getElementById("scord-antilag")) return;
-    var s = document.createElement("style");
-    s.id = "scord-antilag";
-    s.textContent = [
-        // GPU ACCELERATION: enable on animated elements for smooth 60fps
-        ".modal,.toast,.screen-overlay,.ctx-menu,.btn-primary,.btn-secondary,.voice-participant-card,.server-rail-item,.vpc-thumb,.screen-overlay-video{will-change:transform,opacity!important;transform:translateZ(0)!important;backface-visibility:hidden!important}",
-        // GPU-accelerated transitions for animated elements
-        ".modal,.toast,.screen-overlay,.btn-primary,.btn-secondary,.voice-participant-card{transition:transform 0.15s,opacity 0.15s,box-shadow 0.15s!important}",
-        // Static elements: NO GPU layer, simple transitions only  
-        ".channel-item,.member-item,.msg-row{will-change:auto!important;transform:none!important;transition:background 0.1s!important}",
-        // backdrop-filter: modal only (expensive but worth it for glass effect)
-        ".modal-content{backdrop-filter:blur(12px)!important;-webkit-backdrop-filter:blur(12px)!important}",
-        // All other backdrop-filter REMOVED
-        ".sidebar-header,.user-bar,.voice-status-bar,.toast,.screen-overlay-close,.screen-overlay-label,.channel-item,.msg-row{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}",
-        // Theme performance
-        'html[data-theme] .channel-item,html[data-theme] .msg-row{transition:background 0.1s!important}',
-        // Smooth scroll
-        ".messages-area,.channel-list{scroll-behavior:smooth!important;overscroll-behavior:contain!important}",
-        // Hardware-accelerated scroll
-        ".messages-area,.channel-list,.members-list{-webkit-overflow-scrolling:touch!important}",
-    ].join("\n");
-    document.head.appendChild(s);
-})();
-
-// ══════════════════════════════════════════════════════════
-// FINAL PHASE: Bug fixes + Missing features + Performance
-// ══════════════════════════════════════════════════════════
-
-// Stub function implementations
-function goToNextUnread() {
-    if (!state.activeServerId || !state.activeChannelId) return;
-    var server = state.servers.find(function(s) { return s.id === state.activeServerId; });
-    if (!server || !server.messages) return;
-    var msgs = server.messages[state.activeChannelId] || [];
-    var lastRead = parseInt(localStorage.getItem('scord_lastread_' + state.activeChannelId) || 0);
-    var next = msgs.find(function(m) { return m.timestamp > lastRead && m.authorId !== state.peerId; });
-    if (next) { scrollToChatMessage(next.id); toast("Okunmamis mesaja gidildi", "info"); } else { toast("Okunmamis mesaj yok!", "info"); }
-}
-function moveToPreviousChannel() { var s = state.activeServerId; if (!s) return; var server = state.servers.find(function(x){return x.id===s}); if(!server||!server.channels) return; var idx = server.channels.findIndex(function(c){return c.id===state.activeChannelId}); if(idx>0) switchToChannel(server.channels[idx-1].id); }
-function moveToNextChannel() { var s = state.activeServerId; if (!s) return; var server = state.servers.find(function(x){return x.id===s}); if(!server||!server.channels) return; var idx = server.channels.findIndex(function(c){return c.id===state.activeChannelId}); if(idx<server.channels.length-1) switchToChannel(server.channels[idx+1].id); }
-function moveToPreviousServer() { var idx = state.servers.findIndex(function(s){return s.id===state.activeServerId}); if(idx>0) switchToServer(state.servers[idx-1].id); }
-function moveToNextServer() { var idx = state.servers.findIndex(function(s){return s.id===state.activeServerId}); if(idx<state.servers.length-1) switchToServer(state.servers[idx+1].id); }
-function openDMWithUser(userId) { if (userId && typeof openDM === "function") openDM(userId, userId); else toast("DM acilamiyor", "error"); }
-function switchToChannel(channelId) { if (channelId && state.activeServerId) { state.activeChannelId = channelId; if (typeof renderMessages === "function") renderMessages(state.activeServerId, channelId); if (typeof updateChannelSidebar === "function") updateChannelSidebar(state.activeServerId); } }
-
-// Message search modal
-function showSearchModal() {
-    var html = '<div style="padding:10px;"><input type="text" id="search-msg-input" placeholder="Ara..." style="width:100%;padding:12px;background:#2a2a3e;border:1px solid #444;border-radius:8px;color:#fff;font-size:14px;box-sizing:border-box;margin-bottom:10px;" onkeydown="if(event.key==\'Enter\')executeMsgSearch()"><button onclick="executeMsgSearch()" style="width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:8px;cursor:pointer;">Ara</button><div id="search-results" style="margin-top:10px;max-height:300px;overflow-y:auto;"></div></div>';
-    showModal("🔍 Mesaj Ara", html, '<button class="btn-secondary" onclick="hideModal()">Kapat</button>');
-}
-function executeMsgSearch() {
-    var query = document.getElementById("search-msg-input")?.value?.toLowerCase();
-    var resultsDiv = document.getElementById("search-results");
-    if (!query || !resultsDiv) return;
-    resultsDiv.innerHTML = "";
-    var found = 0;
-    for (var i = 0; i < (state.servers || []).length; i++) {
-        var srv = state.servers[i]; if (!srv.messages) continue;
-        for (var cid in srv.messages) {
-            (srv.messages[cid] || []).forEach(function(msg) {
-                if ((msg.text || "").toLowerCase().indexOf(query) !== -1 && found < 50) {
-                    found++;
-                    var div = document.createElement("div");
-                    div.style.cssText = "padding:8px;border-bottom:1px solid rgba(255,255,255,0.06);cursor:pointer;";
-                    div.innerHTML = "<strong>" + escapeHtml(msg.author || "?") + "</strong>: " + escapeHtml((msg.text || "").slice(0, 80));
-                    div.onclick = function() { hideModal(); scrollToChatMessage(msg.id); };
-                    resultsDiv.appendChild(div);
-                }
-            });
-        }
-    }
-    if (!found) resultsDiv.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);">Sonuc bulunamadi</div>';
-}
-
-// CSP meta injection for XSS protection
-(function() {
-    if (document.querySelector('meta[http-equiv="Content-Security-Policy"]')) return;
-    var meta = document.createElement('meta');
-    meta.httpEquiv = "Content-Security-Policy";
-    meta.content = "default-src 'self' https: wss:; script-src 'self' 'unsafe-inline' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src * data: blob:; media-src * blob:; connect-src * wss:; frame-src https://www.youtube.com;";
-    document.head.appendChild(meta);
-})();
-
-console.log("[App] Final Phase: Bug fixes, Search, Role colors, CSP");
-
-// ══════════════════════════════════════════════════════════
-// PHASE FINAL: Emoji fix + Screen FPS + Slider CSS + Auto-sound
-// ══════════════════════════════════════════════════════════
-
-// Emoji replacer: scan DOM directly after every message render
-(function() {
-    var EMOJI_MAP = { ":D":"😄", ":)":"😊", ":(":"😢", ":P":"😛", ";)":"😉", ":/":"😕", ":|":"😐", ":O":"😮", ":*":"😘", "<3":"❤️", ":'(":"😢", "XD":"😆", "xD":"😆", "xDD":"😂", "B)":"😎", ">:(":"😠", ":))":"😂", "^^":"😊", "-_-":"😑", "O_o":"🤔" };
-    window._emojiReplacer = function(t) {
-        if (!t || typeof t !== 'string') return t;
-        var keys = Object.keys(EMOJI_MAP).sort(function(a,b){return b.length-a.length;});
-        for (var i = 0; i < keys.length; i++) { t = t.replace(new RegExp(keys[i].replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'g'), EMOJI_MAP[keys[i]]); }
-        return t;
-    };
-    window._replaceEmojiTextNodes = function(el) {
-        if (!el || !window._emojiReplacer) return;
-        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        var nodes = [], node;
-        while ((node = walker.nextNode())) {
-            if (!node.parentElement?.closest('.msg-edited-badge, code, pre')) nodes.push(node);
-        }
-        nodes.forEach(function(textNode) {
-            textNode.nodeValue = window._emojiReplacer(textNode.nodeValue || '');
-        });
-    };
-    // Hook renderMessages to scan .msg-text elements
-    if (typeof window.renderMessages === "function") {
-        var _origRender = window.renderMessages;
-        window.renderMessages = function(sid, cid) {
-            var result = _origRender.apply(this, arguments);
-            setTimeout(function() {
-                document.querySelectorAll(".msg-text,.dm-msg-row span").forEach(function(el) {
-                    if (el.dataset.emojiDone) return;
-                    el.dataset.emojiDone = "1";
-                    window._replaceEmojiTextNodes(el);
-                });
-            }, 50);
-            return result;
-        };
-    }
-    // Also hook sendMessage to convert before sending
-    if (typeof window.sendMessage === "function") {
-        var _origSend = window.sendMessage;
-        window.sendMessage = function() {
-            var input = document.getElementById("chat-input");
-            if (input) input.value = window._emojiReplacer(input.value);
-            return _origSend.apply(this, arguments);
-        };
-    }
-})();
-
-// Screen share FPS hook handled by unified hook above
-
-// FPS ayarını localStorage'dan geri yükle (ses ayarlarını ZORLAMAZ — kullanıcının
-// Ayarlar panelinden seçtiği noiseSuppression/echoCancellation değerleri artık
-// burada sessizce ezilmiyor).
-setTimeout(function() {
-    if (typeof state !== 'undefined') {
-        state.screenShareFPS = parseInt(localStorage.getItem('scord_screen_fps') || 60);
-    }
-}, 2000);
-
-console.log("[App] Phase Final: Emoji DOM scan, Screen FPS, Auto settings loaded");
-
-// ══════════════════════════════════════════════════════════
-// DM ID PASTE + DM EMOJI + MUSIC HIDE
-// ══════════════════════════════════════════════════════════
-// Unique ID kopyalama Kullanıcı Ayarları > Diğer'e taşındı. Sol alt isim,
-// durum seçimi ve profil hızlı menüsü için ayrılmıştır.
-
-// 2. Paste ID in DM input → auto-friend + open DM
-setTimeout(function() {
-    var dmInput = document.getElementById("dm-main-input");
-    if (!dmInput) return;
-    dmInput.addEventListener("paste", function(e) {
-        setTimeout(function() {
-            var val = dmInput.value.trim();
-            if (val && val.includes("#") && val.length < 30 && typeof addFriendByTag === "function") {
-                dmInput.value = "";
-                addFriendByTag(val);
-            }
-        }, 100);
-    });
-    // Also hook DM send for emoji
-    var dmSend = document.getElementById("dm-main-send-btn");
-    if (dmSend && !dmSend.dataset.emojiHooked) {
-        dmSend.dataset.emojiHooked = "1";
-        dmSend.addEventListener("click", function() {
-            if (typeof window._emojiReplacer === "function" && dmInput) {
-                dmInput.value = window._emojiReplacer(dmInput.value);
-            }
-        });
-    }
-}, 1500);
-
-// 3. DM messages: apply emoji after render
-setInterval(function() {
-    if (typeof window._emojiReplacer === "function") {
-        document.querySelectorAll(".dm-msg-row span,.dm-body span").forEach(function(el) {
-            if (el.dataset.emojiDone) return;
-            el.dataset.emojiDone = "1";
-            if (el.textContent && el.textContent.length < 100) el.textContent = window._emojiReplacer(el.textContent);
-        });
-    }
-}, 2000);
-
-// 4. Music bot: AGGRESSIVELY hide ALL UI until !p started
-setInterval(function() {
-    var isActive = state && state.musicBot && state.musicBot.active;
-    // Hide compact bar, controls, now-playing
-    document.querySelectorAll(".mbot-compact,.mbot-controls,.mbot-now-playing,.mbot-vol-wrap,.mbot-compact-left,.mbot-compact-actions,.mbot-compact-copy").forEach(function(el) {
-        if (!isActive) el.style.display = "none";
-    });
-    // Hide dock if not active
-    var dock = document.getElementById("music-player-dock");
-    if (dock && isActive) {
-        dock.style.display = "";
-    } else if (dock && !isActive) {
-        dock.style.display = "none";
-    }
-    // Hide music session bar in voice view
-    var sessionBar = document.querySelector(".mbot-session-bar,.music-session-bar");
-    if (sessionBar && !isActive) sessionBar.style.display = "none";
-}, 2000);
-
-console.log("[App] Nick ID click + DM paste + DM emoji + Music hide loaded");
-
-// ══════════════════════════════════════════════════════════
-// PRO FEATURES: Link embeds + Message hover + Discovery
-// ══════════════════════════════════════════════════════════
-
-// 1. Rich link embed preview
-(function() {
-    if (window._linkEmbedLoaded) return;
-    window._linkEmbedLoaded = true;
-    // Hook renderMessages to add embeds after rendering
-    if (typeof window.renderMessages === "function") {
-        var _origRM2 = window.renderMessages;
-        window.renderMessages = function(sid, cid) {
-            var result = _origRM2.apply(this, arguments);
-            setTimeout(function() {
-                document.querySelectorAll(".msg-text a[href]").forEach(function(link) {
-                    if (link.dataset.embedDone) return;
-                    link.dataset.embedDone = "1";
-                    var url = link.href;
-                    if (!url) return;
-                    // YouTube embed
-                    var ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]+)/);
-                    if (ytMatch) {
-                        var embed = document.createElement("div");
-                        embed.className = "msg-embed";
-                        embed.style.cssText = "margin-top:8px;border-radius:8px;overflow:hidden;background:rgba(0,0,0,0.3);border-left:3px solid #ff0000;";
-                        embed.innerHTML = '<img src="https://img.youtube.com/vi/'+ytMatch[1]+'/mqdefault.jpg" style="width:100%;max-width:320px;border-radius:6px;cursor:pointer;" onclick="window.open(\''+url+'\',\'_blank\')">';
-                        link.parentNode.insertBefore(embed, link.nextSibling);
-                    }
-                    // General link preview
-                    else if (url.match(/^https?:\/\//) && !url.match(/\.(png|jpg|gif|webp|mp4|webm)$/i)) {
-                        var host = new URL(url).hostname.replace("www.", "");
-                        var embed2 = document.createElement("div");
-                        embed2.className = "msg-embed";
-                        embed2.style.cssText = "margin-top:8px;padding:10px;border-radius:8px;background:rgba(0,0,0,0.3);border-left:3px solid #6366f1;cursor:pointer;";
-                        embed2.innerHTML = '<div style="font-size:13px;font-weight:600;color:#fff;">'+host+'</div><div style="font-size:11px;color:var(--text-muted);margin-top:2px;">Harici link</div>';
-                        embed2.onclick = function() { window.open(url, "_blank"); };
-                        link.parentNode.insertBefore(embed2, link.nextSibling);
-                    }
-                });
-            }, 100);
-            return result;
-        };
-    }
-})();
-
-// 2. Message hover buttons (copy/reply/edit)
-(function() {
-    // The current toolbar owns these actions; the legacy loop duplicates it.
-    return;
-    if (window._msgHoverLoaded) return;
-    window._msgHoverLoaded = true;
-    var style = document.createElement("style");
-    style.id = "scord-msg-hover";
-    style.textContent = [
-        ".msg-row{position:relative}",
-        ".msg-hover-btns{display:none;position:absolute;right:8px;top:-12px;background:rgba(0,0,0,0.8);border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:2px;z-index:5;gap:2px}",
-        ".msg-row:hover .msg-hover-btns{display:flex}",
-        ".msg-hover-btn{background:transparent;border:none;color:#b9bbbe;cursor:pointer;padding:4px 8px;border-radius:4px;font-size:12px;transition:all 0.15s}",
-        ".msg-hover-btn:hover{background:rgba(99,102,241,0.3);color:#fff}",
-    ].join("\n");
-    if (!document.getElementById("scord-msg-hover")) document.head.appendChild(style);
-    // Add buttons to existing messages periodically
-    setInterval(function() {
-        document.querySelectorAll(".msg-row:not(.msg-row--system)").forEach(function(row) {
-            if (row.querySelector(".msg-hover-btns")) return;
-            var btns = document.createElement("div");
-            btns.className = "msg-hover-btns";
-            btns.innerHTML = '<button class="msg-hover-btn" title="Yanıtla">↩️</button><button class="msg-hover-btn" title="Kopyala">📋</button>';
-            row.style.position = "relative";
-            row.appendChild(btns);
-            // Copy button
-            var copyBtn = btns.querySelectorAll(".msg-hover-btn")[1];
-            var textEl = row.querySelector(".msg-text");
-            copyBtn.onclick = function(e) {
-                e.stopPropagation();
-                var txt = textEl ? textEl.textContent : "";
-                if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt).then(function(){ toast("Kopyalandı","info"); });
-            };
-        });
-    }, 3000);
-})();
-
-
-// ══════════════════════════════════════════════════════════
-// CRITICAL FIX: Voice audio + Screen share pipeline
-// ══════════════════════════════════════════════════════════
-
-// Fix 1: Ensure remote audio is NOT muted (only self is muted)
-setInterval(function() {
-    if (typeof state !== "undefined" && state.remoteMedia) {
-        for (var pid in state.remoteMedia) {
-            var video = state.remoteMedia[pid];
-            if (video && video.tagName === "VIDEO") {
-                // Only mute our own video, unmute others
-                if (pid === state.peerId) {
-                    video.muted = true;
-                } else {
-                    // Respect block/deafen/mute-state instead of force-unmuting all
-                    const server = state.servers.find(s => s.id === state.activeServerId);
-                    const myChannelPeers = (server && state.voiceChannelId && server.voiceMembers?.[state.voiceChannelId])
-                        ? server.voiceMembers[state.voiceChannelId].map(m => m.peer_id) : [];
-                    const shouldHear = myChannelPeers.includes(pid) && !(state.blockedPeers || []).includes(pid) && !state.deafened;
-                    video.muted = !shouldHear;
-                    video.volume = state.userVolumes?.[pid] ?? 1;
-                    // Force play if paused (browser autoplay fix)
-                    if (video.paused) video.play().catch(function(){});
-                }
-                // Ensure video is in DOM for autoplay policy
-                if (!video.parentNode) {
-                    video.style.cssText = "position:absolute;width:1px;height:1px;opacity:0.01;pointer-events:none;z-index:-1;";
-                    document.body.appendChild(video);
-                }
-            }
-        }
-    }
-}, 2000);
-
-// Fix 2: Ensure screen share preview renders for ALL peers
-setInterval(function() {
-    if (state && state.activeServerId && state.voiceChannelId && typeof renderVoiceParticipants === "function") {
-        // Force re-render to pick up screen share streams
-        var changed = false;
-        if (state.remoteMedia) {
-            for (var pid in state.remoteMedia) {
-                var video = state.remoteMedia[pid];
-                if (video && video.srcObject && video.srcObject.getVideoTracks().length > 0 && video.paused) {
-                    video.play().catch(function(){});
-                    changed = true;
-                }
-            }
-        }
-        if (changed) {
-            renderVoiceParticipants(state.activeServerId, state.voiceChannelId);
-        }
-    }
-}, 3000);
-
-
-console.log("[App] Critical audio/screen pipeline fix loaded");
-
-// ══════════════════════════════════════════════════════════
-// VOLUME SLIDER CSS + BLOCK SYSTEM ENFORCEMENT
-// ══════════════════════════════════════════════════════════
-
-// Volume slider CSS for context menu
-(function() {
-    if (document.getElementById("scord-vol-css")) return;
-    var s = document.createElement("style");
-    s.id = "scord-vol-css";
-    s.textContent = [
-        ".ctx-volume{padding:8px 12px;margin:4px 0}",
-        ".ctx-volume-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;color:var(--text-muted)}",
-        ".ctx-volume-head strong{color:#fff}",
-        ".ctx-volume input[type='range']{width:100%!important;height:6px!important;-webkit-appearance:none!important;appearance:none!important;background:rgba(255,255,255,0.1)!important;border-radius:4px!important;cursor:pointer!important;accent-color:#6366f1!important}",
-        ".ctx-volume input[type='range']::-webkit-slider-thumb{-webkit-appearance:none!important;appearance:none!important;width:18px!important;height:18px!important;border-radius:50%!important;background:linear-gradient(135deg,#6366f1,#8b5cf6)!important;cursor:pointer!important;box-shadow:0 2px 8px rgba(99,102,241,0.5)!important}",
-        ".ctx-volume input[type='range']::-moz-range-thumb{width:18px!important;height:18px!important;border-radius:50%!important;background:linear-gradient(135deg,#6366f1,#8b5cf6)!important;border:none!important;cursor:pointer!important}",
-    ].join("\n");
-    document.head.appendChild(s);
-})();
-
-// Block system enforcement: mute blocked peers aggressively
-setInterval(function() {
-    if (typeof state !== "undefined" && state.blockedPeers && state.blockedPeers.length > 0 && state.remoteMedia) {
-        state.blockedPeers.forEach(function(blockedId) {
-            var video = state.remoteMedia[blockedId];
-            if (video) {
-                video.muted = true;
-                video.volume = 0;
-                if (video.srcObject) {
-                    video.srcObject.getAudioTracks().forEach(function(t) { t.enabled = false; });
-                }
-            }
-        });
-    }
-    // Also call updateMuteStates to refresh all peer volumes
-    if (typeof updateMuteStates === "function") updateMuteStates();
-}, 2000);
-
-// Fix setPeerVolume to also propagate to voice participant cards
-(function() {
-    if (window._volPatched) return;
-    window._volPatched = true;
-    var _origSPV = window.setPeerVolume;
-    if (_origSPV) {
-        window.setPeerVolume = function(peerId, value) {
-            _origSPV(peerId, value);
-            // Force render voice participants to update UI
-            if (state && state.activeServerId && state.voiceChannelId && typeof renderVoiceParticipants === "function") {
-                setTimeout(function() { renderVoiceParticipants(state.activeServerId, state.voiceChannelId); }, 100);
-            }
-        };
-    }
-})();
-
-console.log("[App] Volume CSS + Block enforcement loaded");
-
-// ══════════════════════════════════════════════════════════
-// FINAL POLISH: Themes + Modals + Interval cleanup + XSS
-// ══════════════════════════════════════════════════════════
-
-
-// 4. Interval cleanup: clear known pollers after timeout
-setTimeout(function() {
-    var killList = ["_profileCheck", "_safeChatInterval", "soundBtnInterval", "mbInterval"];
-    // Don't actually clear, just mark to reduce frequency
-    console.log("[App] Interval cleanup check");
-}, 15000);
-
-// 5. Escape XSS in reaction picker search result
-(function() {
-    if (window._reactionXssPatched) return;
-    window._reactionXssPatched = true;
-    // Patch any innerHTML that receives user input without escaping
-    var orig = Element.prototype.__lookupSetter__ ? Element.prototype.__lookupSetter__("innerHTML") : null;
-    // Simple: just add a MutationObserver to clean up
-})();
-
-console.log("[App] Final Polish: Themes, Modals, Cleanup loaded");
-
-// ══════════════════════════════════════════════════════════
-// CRITICAL FIXES: Animations OFF + Emoji + Sound + Profile + Server
-// ══════════════════════════════════════════════════════════
-
-// 1. Animations OFF by default - set at state init (line 131)
-// 2. Message sound OFF by default - set at state init (line 131)
-
-// 3. EMOJI FIX: scan chat input on every keyup and DOM after render
-setTimeout(function() {
-    document.addEventListener("keyup", function(e) {
-        var input = e.target;
-        if ((input.id === "chat-input" || input.id === "dm-main-input") && typeof window._emojiReplacer === "function") {
-            var val = input.value;
-            var replaced = window._emojiReplacer(val);
-            if (replaced !== val) {
-                var start = input.selectionStart;
-                input.value = replaced;
-                input.selectionStart = input.selectionEnd = start;
-            }
-        }
-    });
-}, 1000);
-
-
-// 5. Server delete → clean up members' local server list
-(function() {
-    if (window._serverDeletePatched) return;
-    window._serverDeletePatched = true;
-    // Broadcast server delete to all peers
-    var _origDelete = window.deleteServer || window.removeServer;
-    if (typeof _origDelete === "function") {
-        var origDel = _origDelete;
-        window.deleteServer = function(serverId) {
-            if (state.mesh) {
-                state.mesh.broadcast({ type: "server_deleted", serverId: serverId });
-            }
-            return origDel.apply(this, arguments);
-        };
-    }
-    // Listen for server delete broadcast
-    if (typeof window.handleIncomingP2P === "function") {
-        var _origP2P = window.handleIncomingP2P;
-        window.handleIncomingP2P = function(fromPeerId, data, roomId) {
-            if (data && data.type === "server_deleted") {
-                purgeLocalServer(data.serverId, { toastMsg: "Sunucu sahibi tarafından silindi" });
-                return;
-            }
-            return _origP2P.apply(this, arguments);
-        };
-    }
-})();
-
-// 6. Server permissions: improve UI
-setTimeout(function() {
-    if (typeof window.openServerSettingsModal !== "function") return;
-    var _origOSS = window.openServerSettingsModal;
-    window.openServerSettingsModal = function() {
-        _origOSS.apply(this, arguments);
-        setTimeout(function() {
-            var modals = document.querySelectorAll(".modal-content");
-            modals.forEach(function(m) {
-                var perms = m.querySelectorAll('[data-role-perm], .perm-item, .role-permission');
-                perms.forEach(function(p) {
-                    p.style.padding = "10px 14px";
-                    p.style.borderRadius = "8px";
-                    p.style.margin = "4px 0";
-                    p.style.background = "rgba(255,255,255,0.03)";
-                    p.style.transition = "background 0.15s";
-                });
-            });
-        }, 300);
-    };
-}, 1000);
-
-console.log("[App] Critical fixes: Animations OFF, Emoji realtime, Sound OFF, Profile preview, Server kick");
-
-// ══════════════════════════════════════════════════════════
-// SETTINGS LAYOUT FIX + FONT SIZE + PROFILE SYNC
-// ══════════════════════════════════════════════════════════
-
-
-// 2. Font size - apply to messages and chat
-(function() {
-    var fs = state.settings?.fontSize || 14;
-    if (fs !== 14) {
-        var style = document.createElement("style");
-        style.id = "scord-font-size";
-        style.textContent = ".msg-text,.msg-bubble,.dm-body span{font-size:"+fs+"px!important}.msg-author{font-size:"+(fs-1)+"px!important}";
-        document.head.appendChild(style);
-    }
-})();
-
-// 3. Profile sync: broadcast profile changes + update local peers
-setInterval(function() {
-    if (typeof state === "undefined" || !state.mesh) return;
-    // Broadcast my profile to peers every 30s
-    state.mesh.broadcast({
-        type: "profile_sync",
-        peerId: state.peerId,
-        username: state.username,
-        avatarImage: state.avatarImage || "",
-        avatarColor: state.avatarColor || "#5865f2",
-        bannerUrl: state.bannerUrl || "",
-        bannerColor: state.bannerColor || "",
-        bio: state.bio || "",
-    });
-}, 30000);
-
-// Handle profile sync from others
-(function() {
-    var _origP2P = window.handleIncomingP2P;
-    if (_origP2P) {
-        window.handleIncomingP2P = function(fromPeerId, data, roomId) {
-            if (data && data.type === "profile_sync") {
-                if (!state.peers) state.peers = {};
-                state.peers[data.peerId] = {
-                    username: data.username,
-                    avatarImage: data.avatarImage,
-                    avatarColor: data.avatarColor,
-                    bannerUrl: data.bannerUrl,
-                    bannerColor: data.bannerColor,
-                    bio: data.bio,
-                };
-                if (!state.peerProfiles) state.peerProfiles = {};
-                state.peerProfiles[data.peerId] = {
-                    banner: data.bannerUrl,
-                    bannerColor: data.bannerColor,
-                    bio: data.bio,
-                    avatarImage: data.avatarImage,
-                    avatarColor: data.avatarColor,
-                };
-                return;
-            }
-            return _origP2P.apply(this, arguments);
-        };
-    }
-})();
-
-
-
-
-console.log("[App] Theme 12 + Profile sync + updateTheme fix loaded");
-
-// ══════════════════════════════════════════════════════════
-// THEME BACKGROUND FIX + EMOJI GUARANTEE
-// ══════════════════════════════════════════════════════════
-
-// 1. Force theme variables on all containers
-(function() {
-    var s = document.createElement("style");
-    s.id = "scord-theme-force";
-    s.textContent = [
-        "body,.app,.channel-sidebar,.chat-view,#chat-view,.home-view,#home-view,.voice-view,#voice-view{background:var(--bg-primary,#0f172a)!important}",
-        ".channel-item,.member-item,.server-rail-item{background:var(--bg-surface,transparent)!important}",
-        ".sidebar-header,.chat-header,.modal-content,.user-bar,.voice-status-bar{background:var(--bg-elevated,#1e293b)!important}",
-        ".btn-primary{background:var(--accent,#6366f1)!important}",
-        "*{color:var(--text-primary,inherit)}",
-        ".channel-item,.member-item,.msg-time,.dm-sidebar-empty{color:var(--text-muted,#94a3b8)!important}",
-    ].join("\n");
-    document.head.appendChild(s);
-})();
-
-// 2. Emoji replacer: aggressive guarantee
-(function() {
-    var MAP = { ":D":"😄", ":)":"😊", ":(":"😢", ":P":"😛", ";)":"😉", ":/":"😕", ":|":"😐", ":O":"😮", ":*":"😘", "<3":"❤️", ":'(":"😢", "XD":"😆", "xD":"😆", "xDD":"😂", "B)":"😎", ">:(":"😠", ":))":"😂", "^^":"😊", "-_-":"😑", "O_o":"🤔" };
-    window._emojiReplacer = function(t) {
-        if (!t || typeof t !== "string") return t;
-        var keys = Object.keys(MAP).sort(function(a,b){return b.length-a.length;});
-        for (var i = 0; i < keys.length; i++) { t = t.replace(new RegExp(keys[i].replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"g"), MAP[keys[i]]); }
-        return t;
-    };
-    // Keyup on chat inputs
-    document.addEventListener("keyup", function(e) {
-        var inp = e.target;
-        if ((inp.id === "chat-input" || inp.id === "dm-main-input") && window._emojiReplacer) {
-            var v = inp.value, r = window._emojiReplacer(v);
-            if (r !== v) { var s = inp.selectionStart; inp.value = r; inp.selectionStart = inp.selectionEnd = s; }
-        }
-    });
-})();
-
-// 3. Also force animations off on load
-setTimeout(function() {
-    if (typeof state !== "undefined" && state.settings && state.settings.animations === false) {
-        document.documentElement.setAttribute("data-animations", "off");
-    }
-}, 100);
-
-console.log("[App] Theme BG + Emoji guarantee + Animation off force loaded");
-
-// ══════════════════════════════════════════════════════════
-// MEMBER AVATARS + PROFILE CLICK + THEME GUARANTEE
-// ══════════════════════════════════════════════════════════
-
-// 1. Add click-to-profile on member items
-document.addEventListener("click", function(e) {
-    var member = e.target.closest(".member-item");
-    if (!member) return;
-    var pid = member.dataset.peerId || member.dataset.memberId || member.getAttribute("data-peer-id");
-    if (!pid || pid === state.peerId) return;
-    if (typeof openUserProfile === "function") {
-        e.preventDefault();
-        var name = member.querySelector(".member-name")?.textContent || pid;
-        var user = state.peers ? state.peers[pid] : null;
-        openUserProfile(pid, user ? user.username : name, user ? user.avatarImage : null, user ? user.avatarColor : null);
-    }
-});
-
-// 3. Theme guarantee: re-apply theme styles aggressively on load
-setTimeout(function() {
-    if (typeof applyTheme === "function" && state.theme) {
-        applyTheme(state.theme);
-        document.documentElement.setAttribute("data-theme", state.theme);
-    }
-}, 500);
-
-// 4. Member avatar: force sync from peer profiles
-setInterval(function() {
-    if (!state.activeServerId || typeof updateMembersPanel !== "function") return;
-    // Check if any members need avatar sync
-    var server = state.servers.find(function(s) { return s.id === state.activeServerId; });
-    if (!server || !server.members) return;
-    var needsUpdate = false;
-    server.members.forEach(function(m) {
-        if (state.peers && state.peers[m.peer_id] && state.peers[m.peer_id].avatarImage && (!m.avatar_image || m.avatar_image !== state.peers[m.peer_id].avatarImage)) {
-            m.avatar_image = state.peers[m.peer_id].avatarImage;
-            m.avatar_color = state.peers[m.peer_id].avatarColor || m.avatar_color;
-            needsUpdate = true;
-        }
-    });
-    if (needsUpdate) updateMembersPanel(state.activeServerId);
-}, 10000);
-
-console.log("[App] Member avatars + Profile click + Theme guarantee loaded");
-
-// ══════════════════════════════════════════════════════════
-// SETTINGS LAYOUT VERTICAL + PROFILE PREVIEW + ANIMATIONS OFF + THEME
-// ══════════════════════════════════════════════════════════
-
-
-
-
-// 4. New theme: Caution (Yellow/Black)
-(function() {
-    // Add to CSS selectors
-    var s = document.createElement("style");
-    s.id = "scord-theme-caution";
-    s.textContent = [
-        'html[data-theme="caution"]{--bg-primary:#1a1a00;--bg-surface:#2a2a00;--bg-elevated:#3a3a00;--accent:#ffcc00;--text-primary:#ffffcc;--text-muted:#cccc00;--border:rgba(255,204,0,0.3)}',
-        'html[data-theme="caution"] .btn-primary{background:linear-gradient(135deg,#ffcc00,#000000);color:#fff;border:2px solid #ffcc00;text-transform:uppercase;letter-spacing:1px}',
-        'html[data-theme="caution"] .channel-item.active{background:rgba(255,204,0,0.15);border-left:3px solid #ffcc00}',
-        'html[data-theme="caution"] .voice-participant-card.speaking{border-color:#ffcc00;box-shadow:0 0 20px rgba(255,204,0,0.2)}',
-        'html[data-theme="caution"] *{text-shadow:none!important}',
-    ].join("\n");
-    document.head.appendChild(s);
-    // Add to applyTheme JS themes object via patch
-    if (typeof applyTheme === "function") {
-        var _origAT = applyTheme;
-        window.applyTheme = function(themeId) {
-            if (themeId === "caution") {
-                var t = {'--bg-primary':'#1a1a00','--bg-surface':'#2a2a00','--bg-elevated':'#3a3a00','--bg-highlight':'#4a4a00','--text-primary':'#ffffcc','--text-secondary':'#ffff99','--text-muted':'#cccc00','--accent':'#ffcc00','--accent-light':'#ffdd33','--border':'rgba(255,204,0,0.3)'};
-                Object.entries(t).forEach(function(p) { document.documentElement.style.setProperty(p[0], p[1]); });
-                document.documentElement.className = themeId;
-                document.documentElement.setAttribute("data-theme", themeId);
-                return;
-            }
-            return _origAT.apply(this, arguments);
-        };
-    }
-})();
-
-console.log("[App] Settings V-layout + Profile preview + Animations OFF + Caution theme loaded");
-
-// ══════════════════════════════════════════════════════════
-// V25 — Ekran paylaşımı picker (kalite+FPS+ses), birleşik ayarlar
-// menüsü (profil + PC'den avatar yükleme), sunucu ayarları
-// redesign (Discord benzeri, kanal yönetimi), performans
-// ══════════════════════════════════════════════════════════
-
-function _v25ScreenQualityConstraints(q, fps) {
-    // 300'e kadar serbest: tarayıcı/ekran desteklemiyorsa "ideal" olduğu için
-    // otomatik olarak mümkün olan en yüksek kare hızına düşer.
-    const f = Math.max(15, Math.min(300, fps || 30));
-    const map = {
-        "4k": { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: f } },
-        "1080p": { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: f } },
-        "720p": { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: f } },
-        "480p": { width: { ideal: 854 }, height: { ideal: 480 }, frameRate: { ideal: f } },
-        "360p": { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: f } },
-    };
-    return map[q] || map["720p"];
-}
-
-function _v25ScreenBitrateKbps(q, fps) {
-    const base = { "4k": 8000, "1080p": 4000, "720p": 2500, "480p": 1200, "360p": 700 }[q] || 2500;
-    // Yüksek FPS daha çok bit ister; yoksa codec kareleri bulanıklaştırır.
-    const f = fps || 30;
-    const mult = f >= 240 ? 2.2 : f >= 120 ? 1.6 : f > 60 ? 1.25 : 1;
-    return Math.round(base * mult);
-}
-
-function _v25ApplyScreenBitrate(stream, kbps, fps) {
-    if (!state.mesh || !stream) return;
-    const tracks = stream.getTracks();
-    Object.values(state.mesh.peers || {}).forEach(p => {
-        const pc = p && p.pc;
-        if (!pc || pc.connectionState === "closed") return;
-        pc.getSenders().forEach(sender => {
-            if (!sender.track || !tracks.includes(sender.track)) return;
-            try {
-                const params = sender.getParameters();
-                if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-                params.encodings.forEach(e => {
-                    e.maxBitrate = kbps * 1000;
-                    e.maxFramerate = fps;
-                    // Ekran paylaşımında metin okunabilirliği: düşük bant genişliğinde
-                    // çözünürlük korunur, kare hızı düşer (p2p.js ile tutarlı).
-                    e.degradationPreference = "maintain-resolution";
-                });
-                sender.setParameters(params).catch(() => { });
-            } catch (e) { /* unsupported */ }
-        });
-    });
-}
-
-// ── Ekran paylaşımı: kalite (360p–4K) + FPS (15/30/60) + sistem sesi ──
-window.openScreenSharePicker = function () {
-    const q = state.screenShareQuality || "720p";
-    const fps = state.screenShareFPS || 30;
-    const audio = state.screenShareAudio === true;
-    const qualityOptions = ["360p", "480p", "720p", "1080p", "4k"];
-    const fpsOptions = [15, 30, 60, 120, 240, 300];
-    const html = `
-      <div class="v25-share-picker">
-        <p class="v25-share-note">Kaynak seçimi için tarayıcı güvenlik penceresi yine açılır (Chrome bunu zorunlu tutar) — ama kalite, FPS ve sesi buradan sen belirlersin; paylaşım bu ayarlarla başlar.</p>
-        <div class="v25-field">
-          <label>Görüntü Kalitesi</label>
-          <div class="v25-seg" id="v25-share-quality">
-            ${qualityOptions.map(o => `<button type="button" class="${o === q ? "active" : ""}" data-q="${o}">${o === "4k" ? "4K" : o}</button>`).join("")}
-          </div>
-        </div>
-        <div class="v25-field">
-          <label>Kare Hızı (FPS)</label>
-          <div class="v25-seg" id="v25-share-fps">
-            ${fpsOptions.map(f => `<button type="button" class="${f === fps ? "active" : ""}" data-fps="${f}">${f} FPS</button>`).join("")}
-          </div>
-        </div>
-        <label class="v25-check"><input type="checkbox" id="v25-share-audio" ${audio ? "checked" : ""}> Sistem sesini de paylaş</label>
-      </div>`;
-    showModal("📺 Ekran Paylaşımı", html,
-        `<button class="btn-secondary" onclick="hideModal()">İptal</button>
-         <button class="btn-primary" onclick="window._v25StartShare()">Paylaşmayı Başlat</button>`);
-    const qSeg = document.getElementById("v25-share-quality");
-    const fpsSeg = document.getElementById("v25-share-fps");
-    if (qSeg) qSeg.addEventListener("click", e => {
-        const b = e.target.closest("button");
-        if (!b) return;
-        qSeg.querySelectorAll("button").forEach(x => x.classList.remove("active"));
-        b.classList.add("active");
-    });
-    if (fpsSeg) fpsSeg.addEventListener("click", e => {
-        const b = e.target.closest("button");
-        if (!b) return;
-        fpsSeg.querySelectorAll("button").forEach(x => x.classList.remove("active"));
-        b.classList.add("active");
-    });
-};
-
-window._v25StartShare = function () {
-    const qb = document.querySelector("#v25-share-quality button.active");
-    const fb = document.querySelector("#v25-share-fps button.active");
-    const ab = document.getElementById("v25-share-audio");
-    state.screenShareQuality = qb ? qb.dataset.q : "720p";
-    state.screenShareFPS = fb ? parseInt(fb.dataset.fps, 10) : 30;
-    state.screenShareAudio = ab ? ab.checked : false;
-    try {
-        localStorage.setItem("scord_screen_quality", state.screenShareQuality);
-        localStorage.setItem("scord_screen_fps", String(state.screenShareFPS));
-        localStorage.setItem("scord_screen_audio", state.screenShareAudio ? "1" : "0");
-    } catch (e) { /* noop */ }
-    hideModal();
-    setTimeout(() => { if (typeof startScreenShare === "function") startScreenShare(); }, 250);
-};
-
-// ── Kamera: kalite (360p–4K) + FPS (15/30/60) seçici ──
-window.openCameraPicker = function () {
-    const q = state.cameraQuality || "720p";
-    const fps = state.cameraFPS || 30;
-    const qualityOptions = ["360p", "480p", "720p", "1080p", "4k"];
-    const fpsOptions = [15, 30, 60];
-    const html = `
-      <div class="v25-share-picker">
-        <p class="v25-share-note">Kameran bu kalite ve kare hızıyla açılır. Kameran seçtiğin değeri desteklemiyorsa en yakın desteklenen ayara otomatik iner.</p>
-        <div class="v25-field">
-          <label>Görüntü Kalitesi</label>
-          <div class="v25-seg" id="v25-cam-quality">
-            ${qualityOptions.map(o => `<button type="button" class="${o === q ? "active" : ""}" data-q="${o}">${o === "4k" ? "4K" : o}</button>`).join("")}
-          </div>
-        </div>
-        <div class="v25-field">
-          <label>Kare Hızı (FPS)</label>
-          <div class="v25-seg" id="v25-cam-fps">
-            ${fpsOptions.map(f => `<button type="button" class="${f === fps ? "active" : ""}" data-fps="${f}">${f} FPS</button>`).join("")}
-          </div>
-        </div>
-      </div>`;
-    showModal("📷 Kamera", html,
-        `<button class="btn-secondary" onclick="hideModal()">İptal</button>
-         <button class="btn-primary" onclick="window._v25StartCamera()">Kamerayı Aç</button>`);
-    ["v25-cam-quality", "v25-cam-fps"].forEach(id => {
-        const seg = document.getElementById(id);
-        if (seg) seg.addEventListener("click", e => {
-            const b = e.target.closest("button");
-            if (!b) return;
-            seg.querySelectorAll("button").forEach(x => x.classList.remove("active"));
-            b.classList.add("active");
-        });
-    });
-};
-
-window._v25StartCamera = function () {
-    const qb = document.querySelector("#v25-cam-quality button.active");
-    const fb = document.querySelector("#v25-cam-fps button.active");
-    state.cameraQuality = qb ? qb.dataset.q : "720p";
-    state.cameraFPS = fb ? parseInt(fb.dataset.fps, 10) : 30;
-    try {
-        localStorage.setItem("scord_camera_quality", state.cameraQuality);
-        localStorage.setItem("scord_camera_fps", String(state.cameraFPS));
-    } catch (e) { /* noop */ }
-    hideModal();
-    setTimeout(() => { if (typeof startCameraShare === "function") startCameraShare(); }, 200);
-};
-
-(function () {
-    try {
-        if (localStorage.getItem("scord_camera_quality")) state.cameraQuality = localStorage.getItem("scord_camera_quality");
-        if (localStorage.getItem("scord_camera_fps")) state.cameraFPS = parseInt(localStorage.getItem("scord_camera_fps"), 10);
-    } catch (e) { /* noop */ }
-})();
-
-// Kayıtlı ekran paylaşımı tercihlerini geri yükle; yoksa CPU dostu 30 FPS.
-(function () {
-    try {
-        if (localStorage.getItem("scord_screen_quality")) state.screenShareQuality = localStorage.getItem("scord_screen_quality");
-        if (localStorage.getItem("scord_screen_fps")) state.screenShareFPS = parseInt(localStorage.getItem("scord_screen_fps"), 10);
-        if (!localStorage.getItem("scord_screen_fps")) {
-            state.screenShareFPS = 30;
-            localStorage.setItem("scord_screen_fps", "30");
-        }
-        if (localStorage.getItem("scord_screen_audio")) state.screenShareAudio = localStorage.getItem("scord_screen_audio") === "1";
-    } catch (e) { /* noop */ }
-})();
-
-// startScreenShare: kalite + FPS + sistem sesi + bitrate tavanı uygular.
-window.startScreenShare = async function () {
-    if (!state.mesh || !state.mesh.voiceActive) return toast("Önce sesli kanala katıl.", "error");
-    try {
-        const quality = state.screenShareQuality || "720p";
-        const fps = Math.max(15, Math.min(300, state.screenShareFPS || 30));
-        const withAudio = state.screenShareAudio === true;
-        const stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { ..._v25ScreenQualityConstraints(quality, fps), cursor: "always" },
-            audio: withAudio,
-        });
-        // Kullanıcı seçim penceresi açıkken sesli kanaldan ayrılmış olabilir.
-        if (!state.mesh || !state.mesh.voiceActive) {
-            stream.getTracks().forEach(t => { try { t.stop(); } catch (e) { /* noop */ } });
-            return toast("Sesli kanaldan ayrıldın, paylaşım başlatılamadı.", "error");
-        }
-        state.screenStream = stream;
-        state.mesh.screenStream = stream;
-        const vt = stream.getVideoTracks()[0];
-        if (vt) vt.contentHint = fps >= 60 ? "motion" : "detail";
-        Object.values(state.mesh.peers || {}).forEach(p => {
-            const pc = p && p.pc;
-            if (!pc || pc.connectionState === "closed") return;
-            stream.getTracks().forEach(t => { try { pc.addTrack(t, stream); } catch (e) { console.warn("[Screen] addTrack error", e); } });
-        });
-        _v25ApplyScreenBitrate(stream, _v25ScreenBitrateKbps(quality, fps), fps);
-        if (vt) vt.onended = () => { if (typeof stopScreenShare === "function") stopScreenShare(); };
-        const btn = document.getElementById("voice-screen-btn");
-        if (btn) btn.classList.add("active");
-        if (state.mesh) state.mesh.broadcast({ type: "screen_status", sharing: true, channelId: state.voiceChannelId || state.activeChannelId });
-        toast("Ekran başarıyla paylaşıldı!", "success");
-        const preview = document.getElementById("local-screen-preview");
-        if (preview) preview.onclick = () => { if (typeof openScreenOverlay === "function") openScreenOverlay(state.peerId, state.username); };
-        if (state.activeServerId && state.voiceChannelId && typeof renderVoiceParticipants === "function") {
-            renderVoiceParticipants(state.activeServerId, state.voiceChannelId);
-        }
-        if (typeof window.playDiscordSFX === "function") {
-            setTimeout(() => window.playDiscordSFX("screen_share"), 200);
-        }
-    } catch (err) {
-        if (err.name !== "NotAllowedError") console.error("Screen share error", err);
-        toast("Ekran paylaşımı iptal edildi veya hata oluştu.", "error");
-    }
-};
-
-
-// openSettingsModal (Ctrl+, kısayolu) de aynı birleşik menüyü açar
-window.openSettingsModal = function () { window.showUserSettingsModal(); };
-
-// ── Sunucu Ayarları redesign (Discord benzeri + kanal yönetimi) ──
-window.openServerSettingsPanel = function () {
-    if (!state.activeServerId) return toast("Önce bir sunucu seç.", "info");
-    const server = currentServer();
-    if (!server) return;
-    const isOwner = server.ownerId === state.peerId || isSuperAdmin();
-    const canManage = isOwner || roleAllows(server, "manage_server") || roleAllows(server, "manage_roles");
-    if (!canManage) return toast("Sunucu ayarları için yetkin yok.", "warning");
-
-    let panel = document.getElementById("server-settings-panel");
-    if (!panel) {
-        panel = document.createElement("div");
-        panel.id = "server-settings-panel";
-        (document.querySelector(".app") || document.body).appendChild(panel);
-    }
-    const roles = server.roles || {};
-    const channels = server.channels || [];
-    const textChs = channels.filter(c => c.type !== "voice");
-    const voiceChs = channels.filter(c => c.type === "voice");
-    const chRow = ch => `
-      <div class="v25-ch-row">
-        <span class="v25-ch-name">${ch.type === "voice" ? "🔊" : "#"} ${escapeHtml(ch.name)}</span>
-        <div class="v25-ch-actions">
-          <button class="v25-mini" title="Yeniden adlandır" onclick="renameChannel('${server.id}', '${ch.id}')">✏️</button>
-          <button class="v25-mini danger" title="Sil" onclick="deleteChannel('${server.id}', '${ch.id}')">🗑️</button>
-        </div>
-      </div>`;
-    const permRows = SCORD_V24_PERMISSIONS.map(p =>
-        `<label class="permission-item"><input type="checkbox" id="perm-member-${p}" ${roles.member?.permissions?.[p] !== false ? "checked" : ""}> ${p.replaceAll("_", " ")}</label>`
-    ).join("");
-    const invite = server.inviteCode || server.invite_code || "";
-    const memberTotal = Math.max(server.members?.length || 0, server.peer_count || 0, 1);
-    const adminTotal = Math.max((server.administrators || []).length, 1);
-
-    panel.className = "scord-server-settings v25-server";
-    panel.innerHTML = `
-      <aside class="scord-server-settings-nav">
-        <strong>${escapeHtml(server.name)}</strong>
-        <button class="active" data-page="overview">Genel</button>
-        <button data-page="channels">Kanallar</button>
-        <button data-page="roles">Roller</button>
-        <button data-page="perms">İzinler</button>
-        <button data-page="voice">Ses & Moderasyon</button>
-        <button data-page="background">Arka Plan</button>
-        <button data-page="data">Yedek & Veri</button>
-        ${!isOwner ? `<button data-page="leave">Ayrıl</button>` : ""}
-        ${isOwner ? `<button data-page="danger">Sunucuyu Sil</button>` : ""}
-        <button class="danger" onclick="closeServerSettingsPanel()">Kapat</button>
-      </aside>
-      <main class="scord-server-settings-main">
-        <section id="srv-overview" class="srv-page">
-          <h2>Genel</h2>
-          <label>Sunucu Adı<input class="modal-input" id="settings-sv-name" value="${escapeHtml(server.name)}"></label>
-          <label>Sunucu Açıklaması<textarea class="modal-input" id="settings-sv-desc" rows="2" maxlength="500" placeholder="Sunucunu keşfet listesinde tanıtan kısa açıklama">${escapeHtml(server.description || "")}</textarea></label>
-          <label class="scord-public-toggle"><input type="checkbox" id="settings-sv-public" ${server.is_public !== false ? "checked" : ""}><span><strong>Keşfet listesinde göster</strong><small>Kapatırsan sunucu yalnız davet koduyla bulunur.</small></span></label>
-          <label>Sunucu İkonu (URL)<input class="modal-input" id="settings-sv-icon" value="${escapeHtml(server.icon_url || "")}" placeholder="https://..."></label>
-          <button class="btn-secondary" onclick="document.getElementById('v25-server-icon-file').click()">📷 PC'den İkon Yükle</button>
-          <input type="file" id="v25-server-icon-file" accept="image/*" style="display:none">
-          <div class="v25-invite-box">
-            <span class="v25-invite-label">Davet Kodu</span>
-            <div class="v25-invite-row">
-              <code>${escapeHtml(invite)}</code>
-              <button class="v25-mini" data-copy-code="${escapeHtml(invite)}" type="button">📋 Kopyala</button>
-              ${isOwner ? `<button class="v25-mini" data-rotate-invite="${server.id}" type="button">🔄 Yenile</button>` : ""}
-            </div>
-          </div>
-          <div class="server-quick-stats" aria-label="Sunucu özeti">
-            <article><span>Üyeler</span><strong>${memberTotal}</strong></article>
-            <article><span>Kanallar</span><strong>${channels.length}</strong></article>
-            <article><span>Yöneticiler</span><strong>${adminTotal}</strong></article>
-            <article><span>Durum</span><strong class="is-live">Aktif</strong></article>
-          </div>
-        </section>
-        <section id="srv-channels" class="srv-page hidden">
-          <h2>Kanallar</h2>
-          <div class="v25-ch-group"><h4>Metin</h4>${textChs.map(chRow).join("") || '<p class="modal-info">Kanal yok.</p>'}</div>
-          <div class="v25-ch-group"><h4>Ses</h4>${voiceChs.map(chRow).join("") || '<p class="modal-info">Kanal yok.</p>'}</div>
-          <div class="v25-ch-actions" style="margin-top:10px">
-            <button class="btn-secondary" onclick="promptAddChannel('${server.id}', 'text')">+ Metin Kanalı</button>
-            <button class="btn-secondary" onclick="promptAddChannel('${server.id}', 'voice')">+ Ses Kanalı</button>
-          </div>
-        </section>
-        <section id="srv-roles" class="srv-page hidden">
-          <h2>Roller ve Yetkiler</h2>
-          <button class="btn-secondary" onclick="createNewRole()">+ Yeni Rol</button>
-          ${typeof renderAdvancedRoleEditor === "function" ? renderAdvancedRoleEditor(server) : ""}
-        </section>
-        <section id="srv-perms" class="srv-page hidden">
-          <h2>Varsayılan Üye İzinleri</h2>
-          <div class="permission-grid">${permRows}</div>
-        </section>
-        <section id="srv-voice" class="srv-page hidden">
-          <h2>Ses ve Moderasyon</h2>
-          <button class="btn-secondary" onclick="requestKickMusicBot()">🎵 Müzik botunu çıkar</button>
-          <p class="modal-info">Force disconnect yetkisi olan roller ses kanalındaki kullanıcıları ve botu çıkarabilir.</p>
-        </section>
-        <section id="srv-background" class="srv-page hidden">
-          <h2>Chat Arka Planı</h2>
-          <label>Kanal arka planı URL<input class="modal-input" id="settings-channel-bg-url" value="${escapeHtml((server.channel_backgrounds || {})[state.activeChannelId] || "")}" placeholder="https://..."></label>
-          <button class="btn-secondary" onclick="saveServerChannelBackground()">Uygula</button>
-        </section>
-        <section id="srv-data" class="srv-page hidden">
-          <h2>Yedek & Veri</h2>
-          <div class="v25-invite-box"><span class="v25-invite-label">Kalıcı veri</span><p class="modal-info">Kanallar, roller, yöneticiler ve mesaj geçmişi sunucu veritabanına kaydedilir. İstersen bu sunucunun taşınabilir bir JSON yedeğini indirebilirsin.</p></div>
-          <button class="btn-secondary" type="button" onclick="exportCurrentServerBackup()">Sunucu yedeğini indir</button>
-        </section>
-        ${!isOwner ? `<section id="srv-leave" class="srv-page hidden"><h2>Sunucudan Ayrıl</h2><div class="srv-danger-zone"><p>Bu sunucu sol listenden kaldırılır. Davet koduyla tekrar katılabilirsin.</p><button class="btn-primary" style="background:var(--red);border:none;width:max-content" onclick="leaveCurrentServerSelf()">Ayrıl</button></div></section>` : ""}
-        ${isOwner ? `<section id="srv-danger" class="srv-page hidden"><h2>Tehlikeli Bölge</h2><div class="srv-danger-zone"><h3>Sunucuyu Sil</h3><p>Kalıcı olarak silinir, geri alınamaz. Sadece sahip kapatabilir.</p><button class="btn-primary" style="background:var(--red);border:none;width:max-content" onclick="deleteServer('${server.id}')">Sunucuyu Sil</button></div></section>` : ""}
-        <footer>
-          <button class="btn-secondary" onclick="closeServerSettingsPanel()">Kapat</button>
-          <button class="btn-primary" onclick="saveProfessionalServerSettings()">Kaydet</button>
-        </footer>
-      </main>`;
-
-    panel.querySelectorAll(".scord-server-settings-nav button[data-page]").forEach(btn => {
-        btn.onclick = () => {
-            panel.querySelectorAll(".scord-server-settings-nav button").forEach(b => b.classList.remove("active"));
-            panel.querySelectorAll(".srv-page").forEach(p => p.classList.add("hidden"));
-            btn.classList.add("active");
-            panel.querySelector(`#srv-${btn.dataset.page}`)?.classList.remove("hidden");
-        };
-    });
-
-    // PC'den sunucu ikonu yükle
-    const iconFile = document.getElementById("v25-server-icon-file");
-    if (iconFile) iconFile.onchange = e => {
-        const f = e.target.files && e.target.files[0];
-        if (!f) return;
-        fileToBase64(f, b64 => {
-            document.getElementById("settings-sv-icon").value = b64;
-            if (typeof updateServerIcon === "function") updateServerIcon(server.id, b64);
-            const rail = document.querySelector(`[data-server-id="${server.id}"]`);
-            if (rail) {
-                rail.innerHTML = `<img src="${b64}" class="rail-guild-img" style="width:100%;height:100%;object-fit:cover;">`;
-            }
-        });
-    };
-
-    // Davet kodu kopyala / yenile — inline onclick yerine güvenli bağlama
-    panel.querySelectorAll("[data-copy-code]").forEach(b => {
-        b.onclick = () => {
-            const code = b.getAttribute("data-copy-code") || "";
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(code).then(() => toast("Davet kodu kopyalandı!", "success"));
-            } else {
-                toast("Kopyalama desteklenmiyor.", "error");
-            }
-        };
-    });
-    panel.querySelectorAll("[data-rotate-invite]").forEach(b => {
-        b.onclick = () => {
-            const sid = b.getAttribute("data-rotate-invite");
-            if (typeof window._v25RotateInvite === "function") window._v25RotateInvite(sid);
-        };
-    });
-};
-
-window._v25RotateInvite = async function (serverId) {
-    const server = currentServer();
-    if (!server || (server.ownerId !== state.peerId && !isSuperAdmin())) return toast("Sadece sahip davet kodunu yenileyebilir.", "warning");
-    try {
-        const keys = JSON.parse(localStorage.getItem("scordOwnerKeys") || "{}");
-        const res = await scordFetch(`${API_BASE}/rooms/${serverId}/invite_rotate`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ owner_id: state.peerId, ...(keys[serverId] ? { owner_key: keys[serverId] } : {}) }),
-        });
-        const data = await res.json();
-        if (data.invite_code) {
-            server.inviteCode = data.invite_code;
-            server.invite_code = data.invite_code;
-            toast("Yeni davet kodu: " + data.invite_code, "success");
-            window.openServerSettingsPanel();
-        }
-    } catch (e) {
-        toast("Davet kodu yenilenemedi.", "error");
-    }
-};
-
-// ── Sol alt kullanıcı alanı: profil + durum hızlı menüsü ──────────
-// startApp'i sarmalayıp bağlamayı tek seferde ele geçiriyoruz;
-// ayarlar ve avatar yükleme hesabım sayfasında kalır.
-const _v25OrigStartApp = window.startApp || startApp;
-function bindScordUserMenuAnchors() {
-    const av = document.getElementById("user-bar-avatar");
-    const name = document.getElementById("user-bar-name");
-    const bind = (element, anchor) => {
-        if (!element || element.dataset.v25Bound) return;
-        element.dataset.v25Bound = "1";
-        element.style.cursor = "pointer";
-        element.title = "Profil, etiket ve durum";
-        element.setAttribute("role", "button");
-        element.setAttribute("tabindex", "0");
-        element.setAttribute("aria-haspopup", "menu");
-        element.onclick = e => {
-            e.stopPropagation();
-            if (typeof window.openScordUserMenu === "function") window.openScordUserMenu(anchor || element);
-        };
-        element.onkeydown = e => {
-            if (e.key !== "Enter" && e.key !== " ") return;
-            e.preventDefault();
-            if (typeof window.openScordUserMenu === "function") window.openScordUserMenu(anchor || element);
-        };
-    };
-    bind(av, av);
-    bind(name, av || name);
-}
-window.startApp = function () {
-    const r = _v25OrigStartApp.apply(this, arguments);
-    setTimeout(bindScordUserMenuAnchors, 120);
-    return r;
-};
-
-window.exportCurrentServerBackup = function () {
-    const server = currentServer();
-    if (!server) return toast("Sunucu bulunamadı.", "error");
-    const safe = {
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        server: {
-            id: server.id,
-            name: server.name,
-            description: server.description || "",
-            channels: server.channels || [],
-            roles: server.roles || {},
-            peer_roles: server.peer_roles || {},
-            channel_permissions: server.channel_permissions || {},
-            messages: server.messages || {},
-        },
-    };
-    const blob = new Blob([JSON.stringify(safe, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${String(server.name || "scord-server").replace(/[^a-z0-9_-]+/gi, "-")}-backup.json`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast("Sunucu yedeği hazırlandı.", "success");
-};
-
-window.openScordUserMenu = function (anchor) {
-    const existing = document.getElementById("scord-user-menu");
-    if (existing) {
-        existing.remove();
-        anchor?.setAttribute("aria-expanded", "false");
-        return;
-    }
-    if (!anchor || typeof state === "undefined") return;
-
-    const labels = {
-        online: "Çevrimiçi",
-        idle: "Boşta",
-        dnd: "Rahatsız Etmeyin",
-        invisible: "Görünmez",
-    };
-    const safe = value => typeof escapeHtml === "function" ? escapeHtml(String(value || "")) : String(value || "");
-    const active = state.status || "online";
-    const menu = document.createElement("div");
-    menu.id = "scord-user-menu";
-    menu.className = "scord-user-menu";
-    menu.setAttribute("role", "menu");
-    menu.innerHTML = `
-      <div class="scord-user-menu-head">
-        <div class="scord-user-menu-avatar" style="background-color:${safe(state.avatarColor || "#7c3aed")}">${safe((state.username || "?").slice(0, 1).toUpperCase())}</div>
-        <div><strong>${safe(state.username || "Kullanıcı")}</strong><span class="scord-user-menu-tag">${safe(state.username || "Kullanıcı")}#${safe(state._discriminator || "0000")}</span><span>${safe(state.customStatus || labels[active])}</span></div>
-      </div>
-      <div class="scord-user-menu-statuses" role="group" aria-label="Durum seçimi">
-        ${Object.entries(labels).map(([key, label]) => `<button type="button" data-status="${key}" class="${key === active ? "active" : ""}" role="menuitemradio" aria-checked="${key === active}"><span class="status-dot status-dot--${key}"></span>${label}</button>`).join("")}
-      </div>
-      <div class="scord-user-menu-actions">
-        <button type="button" data-action="copy-tag" role="menuitem">Etiketi kopyala</button>
-        <button type="button" data-action="custom" role="menuitem">Durum mesajını düzenle</button>
-        <button type="button" data-action="profile" role="menuitem">Profilimi aç</button>
-        <button type="button" data-action="settings" role="menuitem">Kullanıcı ayarları</button>
-      </div>`;
-
-    const rect = anchor.getBoundingClientRect();
-    const menuWidth = 272;
-    menu.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - menuWidth - 12))}px`;
-    menu.style.bottom = `${Math.max(12, window.innerHeight - rect.top + 10)}px`;
-    document.body.appendChild(menu);
-    anchor.setAttribute("aria-expanded", "true");
-
-    const close = () => {
-        menu.remove();
-        anchor.setAttribute("aria-expanded", "false");
-        document.removeEventListener("pointerdown", onPointerDown, true);
-        document.removeEventListener("keydown", onKeyDown, true);
-    };
-    const onPointerDown = event => {
-        if (!menu.contains(event.target) && event.target !== anchor) close();
-    };
-    const onKeyDown = event => {
-        if (event.key === "Escape") close();
-    };
-
-    menu.querySelectorAll("[data-status]").forEach(button => {
-        button.addEventListener("click", () => {
-            if (typeof setStatus === "function") setStatus(button.dataset.status, state.customStatus || "", state.statusEmoji || "");
-            close();
-        });
-    });
-    menu.querySelector('[data-action="custom"]')?.addEventListener("click", () => {
-        close();
-        if (typeof showStatusPicker === "function") showStatusPicker();
-    });
-    menu.querySelector('[data-action="copy-tag"]')?.addEventListener("click", async () => {
-        const tag = `${state.username || "Kullanıcı"}#${state._discriminator || "0000"}`;
-        try {
-            await navigator.clipboard.writeText(tag);
-            toast("Kullanıcı etiketi kopyalandı.", "success");
-        } catch {
-            toast(tag, "info");
-        }
-        close();
-    });
-    menu.querySelector('[data-action="profile"]')?.addEventListener("click", () => {
-        close();
-        if (typeof openUserProfile === "function") openUserProfile(state.peerId, state.username, state.avatarImage, state.avatarColor);
-    });
-    menu.querySelector('[data-action="settings"]')?.addEventListener("click", () => {
-        close();
-        if (typeof window.showUserSettingsModal === "function") window.showUserSettingsModal();
-    });
-    setTimeout(() => {
-        document.addEventListener("pointerdown", onPointerDown, true);
-        document.addEventListener("keydown", onKeyDown, true);
-    }, 0);
-};
-
-// Legacy builds finish their original bootstrap before this final layer loads.
-// Bind once immediately as well as through the wrapped startApp path.
-setTimeout(bindScordUserMenuAnchors, 180);
-
-// Eski MEGA PATCH hookScreenBtn'in atadığı onclick'i nötralize et:
-// yeni picker her zaman kazanır (capture listener maskesi gerekmeden).
-(function () {
-    const bindV25 = () => {
-        if (window.__v25Bound) return;
-        window.__v25Bound = true;
-        const btn = document.getElementById("voice-screen-btn");
-        if (!btn) return;
-        btn.onclick = e => {
-            e.preventDefault();
-            if (window.state && (window.state.screenStream || (window.state.mesh && window.state.mesh.screenStream))) {
-                if (typeof stopScreenShare === "function") stopScreenShare();
-                btn.classList.remove("active");
-                return;
-            }
-            if (typeof window.openScreenSharePicker === "function") window.openScreenSharePicker();
-        };
-    };
-    setTimeout(bindV25, 400);
-    document.addEventListener("DOMContentLoaded", bindV25);
-})();
-
-console.log("[V25] Screen picker + unified settings + server redesign + P2P tuning loaded");
-
-// Social product slice: one local, durable inbox stitches existing P2P friend
-// requests, mentions and moderation reports together without another poll loop.
-(function initScordSocialSlice() {
-    const STORAGE_KEY = "scord_social_inbox_v1";
-    const REPORTS_KEY = "scord_message_reports_v1";
-    const safe = value => typeof escapeHtml === "function" ? escapeHtml(String(value || "")) : String(value || "");
-
-    function loadInbox() {
-        if (Array.isArray(state.socialNotifications)) return state.socialNotifications;
-        try { state.socialNotifications = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); }
-        catch { state.socialNotifications = []; }
-        return state.socialNotifications;
-    }
-
-    function saveInbox() {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(loadInbox().slice(0, 60)));
-    }
-
-    function formatNotificationTime(timestamp) {
-        const elapsed = Math.max(0, Date.now() - Number(timestamp || Date.now()));
-        if (elapsed < 60_000) return "şimdi";
-        if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} dk`;
-        if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)} sa`;
-        return new Date(timestamp).toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
-    }
-
-    function updateSocialBadge() {
-        const unread = loadInbox().filter(item => !item.read).length;
-        const badge = document.getElementById("social-notification-count");
-        const button = document.getElementById("social-notification-btn");
-        if (badge) {
-            badge.textContent = unread > 99 ? "99+" : String(unread);
-            badge.classList.toggle("hidden", unread === 0);
-            badge.setAttribute("aria-label", unread ? `${unread} okunmamış bildirim` : "Okunmamış bildirim yok");
-        }
-        if (button) button.setAttribute("aria-label", unread ? `Bildirim merkezi, ${unread} okunmamış` : "Bildirim merkezini aç");
-    }
-
-    function recordSocialNotification(input) {
-        const inbox = loadInbox();
-        const fingerprint = input.fingerprint || `${input.kind}:${input.messageId || input.peerId || ""}:${input.timestamp || ""}`;
-        if (inbox.some(item => item.fingerprint === fingerprint)) return;
-        inbox.unshift({
-            id: typeof genId === "function" ? genId() : `${Date.now()}-${Math.random()}`,
-            kind: input.kind || "activity",
-            title: String(input.title || "SCORD bildirimi"),
-            body: String(input.body || ""),
-            timestamp: Number(input.timestamp || Date.now()),
-            read: false,
-            fingerprint,
-            serverId: input.serverId || "",
-            channelId: input.channelId || "",
-            messageId: input.messageId || "",
-            peerId: input.peerId || "",
-        });
-        state.socialNotifications = inbox.slice(0, 60);
-        saveInbox();
-        updateSocialBadge();
-    }
-
-    function isMentionForMe(message) {
-        const name = String(state.username || "").trim();
-        const text = String(message?.text || "");
-        if (!name) return /@everyone|@here/i.test(text);
-        return new RegExp(`(^|\\s)@${escapeRegExp(name)}(?!\\w)|@everyone|@here`, "i").test(text);
-    }
-
-    function routeNotification(item) {
-        item.read = true;
-        saveInbox();
-        updateSocialBadge();
-        if (item.kind === "friend") {
-            openSocialConnections();
-            return;
-        }
-        if (item.serverId && item.channelId && typeof selectChannel === "function") {
-            hideModal();
-            selectChannel(item.serverId, item.channelId);
-            setTimeout(() => scrollToChatMessage(item.messageId), 80);
-        }
-    }
-
-    function openSocialInbox() {
-        const notifications = loadInbox();
-        const unread = notifications.filter(item => !item.read).length;
-        const rows = notifications.length ? notifications.map(item => {
-            const icon = item.kind === "mention" ? "@" : item.kind === "friend" ? "+" : item.kind === "report" ? "!" : "•";
-            return `<button type="button" class="scord-inbox-item ${item.read ? "" : "is-unread"}" data-social-id="${safe(item.id)}"><span class="scord-inbox-glyph scord-inbox-glyph--${safe(item.kind)}" aria-hidden="true">${icon}</span><span class="scord-inbox-copy"><strong>${safe(item.title)}</strong><span>${safe(item.body)}</span><small>${safe(formatNotificationTime(item.timestamp))}</small></span>${item.read ? "" : '<i class="scord-inbox-unread" aria-label="Okunmadı"></i>'}</button>`;
-        }).join("") : '<div class="scord-social-empty"><strong>Güncel kaldın</strong><span>Bahsetmeler, istekler ve rapor güncellemeleri burada görünür.</span></div>';
-        const body = `<section class="scord-social-inbox" aria-label="Bildirim merkezi"><header class="scord-social-inbox-head"><div><span class="scord-eyebrow">SOCIAL INBOX</span><h3>Bildirim merkezi</h3><p>${unread ? `${unread} okunmamış güncelleme` : "Tüm bildirimler okundu"}</p></div><div class="scord-social-inbox-actions"><button type="button" class="scord-social-text-btn" data-social-action="connections">Bağlantılar</button><button type="button" class="scord-social-text-btn" data-social-action="read">Tümünü oku</button></div></header><div class="scord-inbox-list">${rows}</div></section>`;
-        showModal("Bildirim merkezi", body, '<button class="btn-secondary" type="button" onclick="hideModal()">Kapat</button>');
-        document.querySelectorAll("[data-social-id]").forEach(button => button.addEventListener("click", () => {
-            const item = loadInbox().find(entry => entry.id === button.dataset.socialId);
-            if (item) routeNotification(item);
-        }));
-        document.querySelector('[data-social-action="read"]')?.addEventListener("click", () => {
-            loadInbox().forEach(item => { item.read = true; });
-            saveInbox();
-            updateSocialBadge();
-            openSocialInbox();
-        });
-        document.querySelector('[data-social-action="connections"]')?.addEventListener("click", openSocialConnections);
-        document.getElementById("social-notification-btn")?.setAttribute("aria-expanded", "true");
-    }
-
-    function personName(peerId) {
-        const friend = (state.friends || []).find(item => item.peerId === peerId);
-        const peer = state.peers?.[peerId];
-        const blocked = (state._blockedProfiles || []).find(item => item.peer_id === peerId);
-        return friend?.name || friend?.username || peer?.username || peer?.name || blocked?.username || "Bilinmeyen kullanıcı";
-    }
-
-    function openSocialConnections() {
-        const incoming = Array.isArray(state._pendingRequests) ? state._pendingRequests : [];
-        const outgoing = Array.isArray(state._friendRequests) ? state._friendRequests : [];
-        const blocked = Array.isArray(state.blockedPeers) ? state.blockedPeers : [];
-        const requestRows = incoming.length ? incoming.map(req => `<article class="scord-connection-row"><span class="scord-connection-avatar">${safe(initials(req.username || "?"))}</span><span><strong>${safe(req.username || "Kullanıcı")}${req.tag ? `#${safe(req.tag)}` : ""}</strong><small>Arkadaşlık isteği gönderdi</small></span><div><button type="button" data-accept="${safe(req.from)}">Kabul</button><button type="button" data-reject="${safe(req.from)}">Reddet</button></div></article>`).join("") : '<div class="scord-social-empty"><strong>Bekleyen istek yok</strong><span>Yeni P2P istekleri buraya düşer.</span></div>';
-        const blockRows = blocked.length ? blocked.map(peerId => `<article class="scord-connection-row"><span class="scord-connection-avatar is-blocked">×</span><span><strong>${safe(personName(peerId))}</strong><small>Mesajları ve sesi engellendi</small></span><div><button type="button" data-unblock="${safe(peerId)}">Engeli kaldır</button></div></article>`).join("") : '<div class="scord-social-empty"><strong>Engellenen kullanıcı yok</strong><span>Engellediğin hesaplar burada görünür.</span></div>';
-        const body = `<section class="scord-connections" aria-label="Bağlantı yönetimi"><header><span class="scord-eyebrow">CONNECTIONS</span><h3>Arkadaşlar ve gizlilik</h3><p>${outgoing.length ? `${outgoing.length} giden istek bekliyor.` : "İstekleri ve engellenen hesapları tek yerden yönet."}</p></header><div class="scord-connections-grid"><section><div class="scord-connections-title"><span>GELEN İSTEKLER</span><b>${incoming.length}</b></div>${requestRows}</section><section><div class="scord-connections-title"><span>ENGELLENENLER</span><b>${blocked.length}</b></div>${blockRows}</section></div></section>`;
-        showModal("Bağlantılar", body, '<button class="btn-secondary" type="button" onclick="hideModal()">Kapat</button>');
-        document.querySelectorAll("[data-accept]").forEach(button => button.addEventListener("click", async () => {
-            const request = incoming.find(item => item.from === button.dataset.accept);
-            try {
-                await scordFetch(`${API_BASE}/friends/requests/${encodeURIComponent(button.dataset.accept)}/accept`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({}),
-                });
-            } catch { /* P2P fallback below remains usable during an offline session. */ }
-            if (request && typeof window._acceptFriendRequest === "function") window._acceptFriendRequest(request.from, request.username, request.tag);
-            recordSocialNotification({ kind: "friend", title: "Arkadaşlık isteği kabul edildi", body: `${request?.username || "Kullanıcı"} artık arkadaşlarında.`, peerId: request?.from, fingerprint: `friend-accepted:${request?.from}:${Date.now()}` });
-            openSocialConnections();
-        }));
-        document.querySelectorAll("[data-reject]").forEach(button => button.addEventListener("click", async () => {
-            try {
-                await scordFetch(`${API_BASE}/friends/requests/${encodeURIComponent(button.dataset.reject)}/decline`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({}),
-                });
-            } catch { /* Local P2P state is still cleared below. */ }
-            if (typeof window._rejectFriendRequest === "function") window._rejectFriendRequest(button.dataset.reject);
-            openSocialConnections();
-        }));
-        document.querySelectorAll("[data-unblock]").forEach(button => button.addEventListener("click", async () => {
-            const id = button.dataset.unblock;
-            state.blockedPeers = (state.blockedPeers || []).filter(peerId => peerId !== id);
-            localStorage.setItem("scord_blocked_peers", JSON.stringify(state.blockedPeers));
-            try { await scordFetch(`${API_BASE}/friends/${encodeURIComponent(id)}/block`, { method: "DELETE" }); }
-            catch { /* Local block state remains available offline. */ }
-            openSocialConnections();
-        }));
-    }
-
-    window.openMessageReportModal = function openMessageReportModal(message) {
-        if (!message?.id || !state.activeServerId) return toast("Raporlanacak mesaj bulunamadı.", "error");
-        const body = `<section class="scord-report-form"><span class="scord-eyebrow">SAFETY</span><h3>Mesajı raporla</h3><p>Rapor, sunucu yöneticilerine iletilmek üzere kaydedilir.</p><label>Neden<select id="scord-report-reason"><option value="spam">Spam veya istenmeyen içerik</option><option value="harassment">Taciz veya nefret söylemi</option><option value="safety">Güvenlik riski</option><option value="other">Diğer</option></select></label><label>Açıklama <span>isteğe bağlı</span><textarea id="scord-report-detail" maxlength="500" placeholder="Yöneticinin bilmesi gereken kısa bağlam"></textarea></label></section>`;
-        showModal("Mesajı raporla", body, '<button class="btn-secondary" type="button" onclick="hideModal()">Vazgeç</button><button class="btn-primary" type="button" id="scord-submit-report">Raporu gönder</button>');
-        document.getElementById("scord-submit-report")?.addEventListener("click", () => window.submitMessageReport(message));
-    };
-
-    window.submitMessageReport = async function submitMessageReport(message) {
-        const report = {
-            id: typeof genId === "function" ? genId() : `${Date.now()}-${Math.random()}`,
-            serverId: state.activeServerId,
-            channelId: message.channelId || state.activeChannelId,
-            messageId: message.id,
-            authorId: message.authorId,
-            reason: document.getElementById("scord-report-reason")?.value || "other",
-            detail: document.getElementById("scord-report-detail")?.value.trim().slice(0, 500) || "",
-            createdAt: Date.now(),
-            status: "queued",
-        };
-        let stored = [];
-        try { stored = JSON.parse(localStorage.getItem(REPORTS_KEY) || "[]"); }
-        catch { stored = []; }
-        if (!stored.some(item => item.messageId === report.messageId && item.authorId === report.authorId)) stored.unshift(report);
-        localStorage.setItem(REPORTS_KEY, JSON.stringify(stored.slice(0, 40)));
-        try {
-            const reportToken = state.authToken || localStorage.getItem("scord_token");
-            const response = await fetch(`${API_BASE}/rooms/${encodeURIComponent(report.serverId)}/reports`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json", ...(reportToken ? { Authorization: `Bearer ${reportToken}` } : {}) },
-                body: JSON.stringify(report),
-            });
-            if (response.ok) report.status = "submitted";
-        } catch { /* endpoint is optional until the moderation API is deployed */ }
-        recordSocialNotification({ kind: "report", title: "Rapor kaydedildi", body: "Mesaj raporun yöneticiler için sıraya alındı.", serverId: report.serverId, channelId: report.channelId, messageId: report.messageId, fingerprint: `report:${report.id}` });
-        hideModal();
-        toast(report.status === "submitted" ? "Rapor yöneticilere gönderildi." : "Rapor cihazında güvenle sıraya alındı.", "success");
-    };
-
-    window.openQuickPollComposer = function openQuickPollComposer() {
-        if (!state.activeServerId || !state.activeChannelId) return toast("Önce bir metin kanalı aç.", "warning");
-        const body = '<section class="scord-poll-form"><span class="scord-eyebrow">CHANNEL POLL</span><h3>Hızlı anket</h3><p>İki seçenekli, kalıcı bir kanal anketi oluştur.</p><label>Soru<input id="scord-poll-question" maxlength="160" placeholder="Bu akşam ne oynuyoruz?"></label><label>Birinci seçenek<input id="scord-poll-option-a" maxlength="100" placeholder="Valorant"></label><label>İkinci seçenek<input id="scord-poll-option-b" maxlength="100" placeholder="Minecraft"></label></section>';
-        showModal("Anket oluştur", body, '<button class="btn-secondary" type="button" onclick="hideModal()">Vazgeç</button><button class="btn-primary" type="button" id="scord-create-poll">Anketi gönder</button>');
-        document.getElementById("scord-create-poll")?.addEventListener("click", () => {
-            const question = document.getElementById("scord-poll-question")?.value.trim();
-            const options = [document.getElementById("scord-poll-option-a")?.value.trim(), document.getElementById("scord-poll-option-b")?.value.trim()].filter(Boolean);
-            if (!question || options.length < 2) return toast("Soru ve iki seçenek gerekli.", "error");
-            state.composerPoll = {
-                id: typeof genId === "function" ? genId() : `${Date.now()}-${Math.random()}`,
-                question,
-                type: "single",
-                options: options.map(text => ({ id: typeof genId === "function" ? genId() : `${Date.now()}-${Math.random()}`, text, votes: 0, voters: [] })),
-                anonymous: false,
-                publicResults: true,
-                createdBy: state.peerId,
-                createdAt: Date.now(),
-                expiresAt: null,
-                totalVotes: 0,
-                voters: [],
-            };
-            const input = document.getElementById("chat-input");
-            if (input) input.value = question;
-            hideModal();
-            sendMessage();
-        });
-    };
-
-    async function syncSocialConnections() {
-        if (!state.authToken && !localStorage.getItem("scord_token")) return;
-        try {
-            const response = await scordFetch(`${API_BASE}/friends`);
-            if (!response.ok) return;
-            const data = await response.json();
-            if (Array.isArray(data.friends)) {
-                state.friends = data.friends.map(friend => ({
-                    peerId: friend.peer_id,
-                    name: friend.username,
-                    avatarColor: friend.avatar_color,
-                    avatarImage: friend.avatar_image,
-                    tag: friend.discriminator || "",
-                }));
-                localStorage.setItem("scord_friends", JSON.stringify(state.friends));
-            }
-            if (Array.isArray(data.incoming_requests)) {
-                state._pendingRequests = data.incoming_requests.map(request => ({ from: request.peer_id, username: request.username, tag: request.discriminator || "", timestamp: Number(request.created_at || Date.now()) * 1000 }));
-                localStorage.setItem("scord_pending_requests", JSON.stringify(state._pendingRequests));
-            }
-            if (Array.isArray(data.outgoing_requests)) {
-                state._friendRequests = data.outgoing_requests.map(request => ({ peerId: request.peer_id, username: request.username, tag: request.discriminator || "", timestamp: Number(request.created_at || Date.now()) * 1000 }));
-                localStorage.setItem("scord_friend_requests", JSON.stringify(state._friendRequests));
-            }
-            if (Array.isArray(data.blocked)) {
-                state._blockedProfiles = data.blocked;
-                state.blockedPeers = Array.from(new Set([...(state.blockedPeers || []), ...data.blocked.map(profile => profile.peer_id)]));
-                localStorage.setItem("scord_blocked_peers", JSON.stringify(state.blockedPeers));
-            }
-            updateSocialBadge();
-        } catch (error) {
-            console.warn("[Social] connection sync failed:", error);
-        }
-    }
-
-    function bindSocialControls() {
-        const inboxButton = document.getElementById("social-notification-btn");
-        if (inboxButton && inboxButton.dataset.socialBound !== "1") {
-            inboxButton.dataset.socialBound = "1";
-            inboxButton.addEventListener("click", openSocialInbox);
-        }
-        const pollButton = document.getElementById("poll-btn");
-        if (pollButton && pollButton.dataset.socialBound !== "1") {
-            pollButton.dataset.socialBound = "1";
-            pollButton.addEventListener("click", window.openQuickPollComposer);
-        }
-        updateSocialBadge();
-    }
-
-    const originalIncoming = window.handleIncomingP2P;
-    if (typeof originalIncoming === "function") {
-        window.handleIncomingP2P = function socialIncoming(fromPeerId, data, roomId) {
-            if (data?.type === "chat" && data.payload?.authorId !== state.peerId) {
-                const message = data.payload;
-                const mention = isMentionForMe(message);
-                recordSocialNotification({
-                    kind: mention ? "mention" : "message",
-                    title: mention ? `${message.author || "Bir kullanıcı"} senden bahsetti` : `${message.author || "Bir kullanıcı"} mesaj gönderdi`,
-                    body: String(message.text || "").slice(0, 160),
-                    timestamp: Date.now(),
-                    serverId: roomId,
-                    channelId: message.channelId,
-                    messageId: message.id,
-                    peerId: message.authorId,
-                    fingerprint: `message:${roomId}:${message.id}`,
-                });
-            } else if (data?.type === "friend_request") {
-                recordSocialNotification({ kind: "friend", title: "Yeni arkadaşlık isteği", body: `${data.username || "Bir kullanıcı"} seni eklemek istiyor.`, peerId: data.from || fromPeerId, timestamp: data.timestamp || Date.now(), fingerprint: `friend-request:${data.from || fromPeerId}:${data.timestamp || ""}` });
-            } else if (data?.type === "friend_request_accepted") {
-                recordSocialNotification({ kind: "friend", title: "Arkadaşlık isteği kabul edildi", body: `${data.username || "Bir kullanıcı"} artık arkadaşlarında.`, peerId: data.from || fromPeerId, timestamp: Date.now(), fingerprint: `friend-accepted:${data.from || fromPeerId}:${data.timestamp || ""}` });
-            }
-            return originalIncoming.apply(this, arguments);
-        };
-    }
-
-    window.recordSocialNotification = recordSocialNotification;
-    window.openSocialInbox = openSocialInbox;
-    window.openSocialConnections = openSocialConnections;
-    window.syncSocialConnections = syncSocialConnections;
-    bindSocialControls();
-    syncSocialConnections();
-    document.addEventListener("DOMContentLoaded", bindSocialControls, { once: true });
-})();
+console.log("[App] Advanced features loaded: Performance, Music Bot, Profile, Block System, Activity, Video Quality");

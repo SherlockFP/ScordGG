@@ -1,1 +1,0 @@
-# SCORD static package
