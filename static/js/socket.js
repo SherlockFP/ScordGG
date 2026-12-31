@@ -1,15 +1,19 @@
 // WebSocket bağlantısı ve sunucu olaylarının S'ye işlenmesi. İşlenen her olay aynı adla emit edilir.
 import { S, emit, putUser, channel, withPending } from "./store.js";
 
-let ws, retry = 0, pingTimer, reconnectTimer, stopped = true, missed = 0;
+let ws, retry = 0, pingTimer, reconnectTimer, readyTimer, stopped = true, missed = 0;
 
 export function connect() {
   stopped = false;
   clearTimeout(reconnectTimer);
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onmessage = e => { const { t, d } = JSON.parse(e.data); receive(t, d); };
+  // Bazı ara sunucular (Render) açılır açılmaz gelen 4001 kapanışını iletmez: oturum HTTP ile de sorulur, "ready" gelmeyen bağlantı yenilenir
+  const mine = ws;
+  fetch("/api/auth/me").then(r => { if (r.status === 401 && !stopped && ws === mine && !S.online) emit("unauthorized"); }).catch(() => {});
+  readyTimer = setTimeout(drop, 12_000);
   ws.onclose = e => {
-    clearInterval(pingTimer);
+    clearInterval(pingTimer); clearTimeout(readyTimer);
     const was = S.online;
     S.online = false; S.ping = null;
     if (stopped) return;
@@ -18,7 +22,7 @@ export function connect() {
     reconnectTimer = setTimeout(connect, Math.min(15000, 500 * 2 ** retry++) * (0.7 + Math.random() * 0.6));
   };
 }
-export function disconnect() { stopped = true; clearTimeout(reconnectTimer); ws?.close(); }
+export function disconnect() { stopped = true; clearTimeout(reconnectTimer); clearTimeout(readyTimer); ws?.close(); }
 addEventListener("online", () => { if (!stopped && !S.online && ws?.readyState === 3) { retry = 0; connect(); } });
 
 /** Olay gönderir. Bağlantı yoksa düşer (kalıcı işler HTTP ile yapılır). */
@@ -29,6 +33,9 @@ export function send(t, d = null) {
 /** Yanıtsız üç pingden sonra (uyku, ağ değişimi) tarayıcının fark etmesini beklemeden yeniden bağlanır. */
 function ping() {
   if (++missed <= 3) return send("ping", performance.now());
+  drop();
+}
+function drop() {
   const dead = ws, closed = dead.onclose;
   dead.onclose = dead.onmessage = null; dead.close(); closed({ code: 1006 });
 }
@@ -54,7 +61,7 @@ const reducers = {
     S.voice = new Map(Object.entries(d.voice).map(([k, v]) => [+k, v]));
     S.voice.forEach(v => v.forEach(s => putUser(s.user)));
     S.members.clear(); S.unseen = d.unseen; S.saved = new Set(d.saved); S.reminders = d.reminders; S.scheduled = d.scheduled; S.online = true; away = false; retry = missed = 0;
-    clearInterval(pingTimer); pingTimer = setInterval(ping, 5000); ping();
+    clearTimeout(readyTimer); clearInterval(pingTimer); pingTimer = setInterval(ping, 5000); ping();
   },
   pong(d) { missed = 0; S.ping = Math.round(performance.now() - d); },
   message({ message: m }) {

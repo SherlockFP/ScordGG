@@ -92,4 +92,4 @@ export async function logout() {
 }
 
 applyPrefs();
-start(); // oturum yoksa sunucu 4001 ile kapatır ve giriş ekranı açılır
+start(); // oturum yoksa "unauthorized" gelir ve giriş ekranı açılır

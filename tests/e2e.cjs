@@ -33,6 +33,10 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
 
   let ayse = await person("ayse"), berk = await person("berk");
   let dm, sid, text;
+  await step("ara sunucu WebSocket kapanışını yutsa da giriş ekranı gelir", async () => {
+    const p = await person("sessiz"); await p.routeWebSocket(/\/ws$/, () => {});
+    await p.goto(URL); await p.waitForSelector("form"); await p.context().close();
+  });
   await step("kayıt", async () => { await register(ayse, "ayse", "Ayşe Yılmaz"); });
   await step("arkadaş bağlantısıyla kayıt olup istek gönderme", async () => {
     await register(berk, "berk", "Berk Aksoy", "/u/ayse");
