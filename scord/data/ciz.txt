@@ -1,0 +1,526 @@
+ada
+ahtapot
+akordeon
+akrep
+akvaryum
+altın
+alışveriş arabası
+ambulans
+ampul
+anahtar
+ananas
+apartman
+araba
+armut
+arp
+arı
+arı kovanı
+asansör
+aslan
+astronot
+at
+at nalı
+atkı
+atlı karınca
+avize
+ay
+ayak
+ayakkabı
+ayna
+ayran
+ayva
+ayçiçeği
+ayı
+ağaç
+ağaçkakan
+ağız
+aşçı
+baca
+baklava
+bal
+balerin
+balina
+balkon
+balon
+balta
+balık
+bardak
+basketbol potası
+battaniye
+baykuş
+bayrak
+bebek
+bebek arabası
+berber
+bere
+beyin
+bezelye
+beşik
+biber
+bilezik
+bilgisayar
+bisiklet
+bowling
+brokoli
+bukalemun
+buket
+bulut
+burun
+buzdağı
+buzdolabı
+börek
+büyüteç
+bıyık
+bıçak
+cadı
+cami
+canavar
+ceket
+cetvel
+ceviz
+cezve
+civciv
+cüzdan
+dalga
+dalgıç
+damat
+dart
+davul
+dağ
+dede
+defter
+deniz
+deniz feneri
+deniz kızı
+deniz yıldızı
+denizaltı
+denizanası
+denizatı
+deve
+deve kuşu
+dil
+dinozor
+diploma
+direksiyon
+diş
+diş fırçası
+diş macunu
+doktor
+dolap
+domates
+dondurma
+doğum günü pastası
+dudak
+duvar
+duş
+döner
+dönme dolap
+düdük
+dünya
+dürbün
+düğme
+ejderha
+ekmek
+el
+el feneri
+elbise
+eldiven
+elma
+elmas
+erik
+etek
+ev
+eşek
+fabrika
+fare
+fermuar
+fes
+fil
+fincan
+fiş
+flamingo
+flüt
+fok
+futbol topu
+fındık
+fırça
+fırın
+fıstık
+gazete
+gelin
+gemi
+gergedan
+geyik
+gitar
+goril
+gökkuşağı
+göl
+gömlek
+göz
+gözlük
+gül
+güneş
+güvercin
+halat
+halter
+halı
+hamak
+hamburger
+harita
+hastane
+havai fişek
+havlu
+havuç
+hayalet
+hazine sandığı
+hediye
+helikopter
+hemşire
+hindi
+hindistan cevizi
+hoparlör
+horoz
+ilaç
+incir
+inek
+iskelet
+itfaiye aracı
+itfaiyeci
+iğne
+kabak
+kafes
+kahve
+kaktüs
+kale
+kale direği
+kalem
+kalemtıraş
+kalkan
+kalp
+kamera
+kamp ateşi
+kamyon
+kanguru
+kaplan
+kaplumbağa
+kapı
+kar tanesi
+kara tahta
+kardan adam
+karga
+karnabahar
+karpuz
+kartal
+karınca
+kavanoz
+kavun
+kayak
+kaydırak
+kaykay
+kayık
+kayısı
+kaz
+kazak
+kazma
+kaş
+kaşık
+kedi
+kelebek
+keman
+kemer
+kemik
+kepçe
+kertenkele
+kestane
+keçi
+kilit
+kiraz
+kirpi
+kitap
+kivi
+klavye
+koala
+kol saati
+koltuk
+koltuk değneği
+kolye
+korkuluk
+korsan
+kova
+kovboy
+koyun
+kozalak
+kral
+kraliçe
+kravat
+ksilofon
+kukla
+kulak
+kulaklık
+kule
+kulübe
+kum saati
+kumbara
+kunduz
+kupa
+kurabiye
+kurbağa
+kurt
+kuyruklu yıldız
+kuyu
+kuğu
+kuş yuvası
+köfte
+köpek
+köpek balığı
+köprü
+küpe
+kürek
+küvet
+kılıç
+kızak
+lahana
+lahmacun
+lale
+lamba
+lavabo
+leylek
+limon
+lokum
+madalya
+makarna
+makas
+mandalina
+mantar
+mantı
+martı
+marul
+masa
+matkap
+maymun
+mayo
+mağara
+melek
+merdiven
+meyve suyu
+mikrofon
+mikroskop
+misket
+motosiklet
+mum
+mumya
+musluk
+muz
+müze
+mıknatıs
+mısır
+nar
+nazar boncuğu
+nehir
+ninja
+nota
+ok
+oklava
+okul
+olta
+orman
+otobüs
+oyuncak ayı
+oyuncak bebek
+palmiye
+palyaço
+panda
+pantolon
+papatya
+papağan
+papyon
+paraşüt
+parmak
+parmak izi
+pasta
+patates
+paten
+patlamış mısır
+patlıcan
+pencere
+penguen
+pense
+perde
+pergel
+peynir
+pijama
+pil
+pilav
+piramit
+piyano
+pizza
+polis
+portakal
+posta kutusu
+postacı
+prenses
+priz
+pul
+pusula
+radyo
+raket
+rende
+reçel
+robot
+roket
+sabun
+sakal
+saksafon
+saksı
+sakız
+salatalık
+salyangoz
+salıncak
+saman balyası
+sandalye
+saray
+sarımsak
+satranç
+saz
+saç
+saç kurutma makinesi
+semaver
+sera
+serçe
+sihirbaz
+silgi
+simit
+sincap
+sinek
+solucan
+soğan
+stadyum
+su aygırı
+su damlası
+sucuk
+sörf tahtası
+sünger
+süpürge
+sürahi
+süt
+süzgeç
+tabak
+tabure
+tahterevalli
+taksi
+takvim
+tarak
+tava
+tavuk
+tavus kuşu
+tavşan
+taç
+tekerlek
+tekerlekli sandalye
+teleferik
+telefon
+teleskop
+televizyon
+tencere
+tepsi
+terazi
+tereyağı
+terlik
+termometre
+termos
+testere
+tilki
+timsah
+tişört
+topaç
+topuklu ayakkabı
+tornavida
+trafik lambası
+traktör
+trambolin
+tramvay
+tren
+trompet
+turp
+tuvalet kağıdı
+tırmık
+tırtıl
+uzaylı
+uçak
+uçurtma
+uğur böceği
+vantilatör
+vida
+yanardağ
+yangın söndürücü
+yapboz
+yaprak
+yara bandı
+yarasa
+yastık
+yatak
+yay
+yazıcı
+yağmur
+yel değirmeni
+yelek
+yelkenli
+yengeç
+yonca
+yumurta
+yunus
+yusufçuk
+yüzük
+yılan
+yıldız
+zar
+zarf
+zebra
+zeytin
+zincir
+zürafa
+çadır
+çalar saat
+çamaşır makinesi
+çan
+çanta
+çatal
+çatı
+çay
+çaydanlık
+çekirge
+çekiç
+çekmece
+çeşme
+çiftçi
+çikolata
+çilek
+çimen
+çivi
+çizme
+çiçek
+çorap
+çorba
+çöl
+çöp kutusu
+önlük
+ördek
+örümcek
+örümcek ağı
+öğretmen
+ütü
+üzüm
+ıspanak
+ıstakoz
+şampuan
+şapka
+şeftali
+şeker
+şelale
+şemsiye
+şimşek
+şişe
+şort
+şömine
+şövalye
+şırınga

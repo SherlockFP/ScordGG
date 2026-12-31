@@ -11,3 +11,8 @@ node_modules/
 *.log
 .freebuff/
 .serena/
+
+*.db
+*.db-wal
+*.db-shm
+uploads/

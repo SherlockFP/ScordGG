@@ -1,0 +1,73 @@
+// Bütün sesler WebAudio ile üretilir; dosya yoktur.
+import { pref } from "./store.js";
+import { ac } from "./voice/ctx.js";
+
+let bus, hiss;
+function output() {
+  const ctx = ac();
+  if (!bus) {
+    bus = new GainNode(ctx);
+    bus.connect(new DynamicsCompressorNode(ctx, { threshold: -14, ratio: 6, release: .15 })).connect(ctx.destination);
+    hiss = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = hiss.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  bus.gain.value = (pref("soundVolume") / 100) ** 1.5; // kulağa doğrusal gelen düzey
+  return ctx;
+}
+/** Yumuşak girip üstel sönen zarf. */
+function shape(ctx, node, at, len, gain, attack) {
+  const g = new GainNode(ctx, { gain: 0 });
+  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(gain, at + attack); g.gain.exponentialRampToValueAtTime(.0001, at + len);
+  node.connect(g).connect(bus);
+}
+function tone(freq, { at = 0, len = .2, to, type = "sine", gain = .3, attack = .006, wobble, detune = 0 } = {}) {
+  const ctx = output(), t = ctx.currentTime + at + .01, o = new OscillatorNode(ctx, { type, frequency: freq, detune });
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t + len);
+  if (to) o.frequency.setValueAtTime(freq, t);
+  if (wobble) { const l = new OscillatorNode(ctx, { frequency: wobble[0] }), g = new GainNode(ctx, { gain: wobble[1] }); l.connect(g).connect(o.frequency); l.start(t); l.stop(t + len); }
+  shape(ctx, o, t, len, gain, attack);
+  o.start(t); o.stop(t + len + .02);
+}
+function noise({ at = 0, len = .2, freq = 1000, to, q = 1, type = "bandpass", gain = .4, attack = .002 } = {}) {
+  const ctx = output(), t = ctx.currentTime + at + .01, n = new AudioBufferSourceNode(ctx, { buffer: hiss, loop: true }), f = new BiquadFilterNode(ctx, { type, frequency: freq, Q: q });
+  if (to) { f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(to, t + len); }
+  n.connect(f); shape(ctx, f, t, len, gain, attack);
+  n.start(t, Math.random()); n.stop(t + len + .02);
+}
+/** Tahta çubuk tınısı: temel + dördüncü harmonik. */
+const mallet = (freq, at, gain = .28, len = .45) => { tone(freq, { at, len, gain }); tone(freq * 4, { at, len: len * .25, gain: gain * .25 }); };
+const kick = at => tone(150, { at, len: .3, to: 42, gain: .9, attack: .002 });
+const snare = at => { noise({ at, len: .16, freq: 2200, q: .6, gain: .5 }); tone(190, { at, len: .1, gain: .3, type: "triangle" }); };
+
+const UI = {
+  message: () => { mallet(784, 0, .2, .22); mallet(1047, .07, .16, .26); },
+  mention: () => { mallet(880, 0, .3, .3); mallet(1175, .09, .3, .3); mallet(1568, .18, .26, .45); },
+  join: () => { mallet(523, 0, .24, .3); mallet(784, .09, .26, .42); },
+  leave: () => { mallet(784, 0, .22, .28); mallet(523, .09, .24, .42); },
+  mute: () => tone(440, { len: .1, to: 300, gain: .26, type: "triangle" }),
+  unmute: () => tone(360, { len: .1, to: 540, gain: .26, type: "triangle" }),
+  success: () => [523, 659, 784, 1047].forEach((f, i) => mallet(f, i * .075, .24, .4)),
+  call: () => [[659, 0], [784, .16], [988, .32], [784, .48], [659, .9], [784, 1.06], [988, 1.22], [1319, 1.38]].forEach(([f, t]) => mallet(f, t, .3, .5)),
+  ring: () => { for (const at of [0, .5]) { tone(440, { at, len: .42, gain: .1, attack: .03 }); tone(554, { at, len: .42, gain: .08, attack: .03 }); } },
+  end: () => { tone(420, { len: .16, gain: .22 }); tone(310, { at: .17, len: .28, gain: .22 }); },
+};
+/** Arayüz sesi çalar. Bilinmeyen adlar sessizce geçilir. */
+export function play(name) { if (pref("sounds") && pref("soundVolume")) UI[name]?.(); }
+
+const BOARD = {
+  davul: ["Davul", "drum", () => { snare(0); snare(.14); kick(.28); noise({ at: .42, len: .9, freq: 7500, q: .4, gain: .35, type: "highpass" }); kick(.42); }],
+  alkis: ["Alkış", "hand", () => { for (let i = 0; i < 70; i++) { const at = Math.random() * 2.1; noise({ at, len: .035 + Math.random() * .03, freq: 900 + Math.random() * 1500, q: 1.4, gain: .3 * Math.min(1, at * 4 + .2, (2.3 - at) * 1.4) }); } }],
+  korna: ["Korna", "megaphone", () => { for (const [at, len] of [[0, .16], [.22, .8]]) for (const f of [349, 440, 523]) { tone(f, { at, len, type: "sawtooth", gain: .16, attack: .015 }); tone(f, { at, len, type: "square", gain: .05, detune: 9 }); } }],
+  zil: ["Zil", "bell", () => { for (const [r, g] of [[1, .4], [2.01, .22], [2.8, .16], [4.1, .1], [5.4, .06]]) tone(830 * r, { len: 1.8 / Math.sqrt(r), gain: g, attack: .002 }); }],
+  dusus: ["Düşüş", "arrow-down", () => { tone(1100, { len: 1.15, to: 90, gain: .3, wobble: [7, 24] }); noise({ at: 1.15, len: .3, freq: 160, q: .5, gain: 1, type: "lowpass" }); kick(1.15); }],
+  lazer: ["Lazer", "zap", () => [0, .13, .26].forEach(at => tone(1900, { at, len: .15, to: 160, type: "sawtooth", gain: .2, attack: .002 }))],
+  bip: ["Bip", "radio", () => tone(1000, { len: .6, gain: .32, attack: .004 })],
+  husran: ["Hüsran", "frown", () => [[466, 0, .3], [440, .32, .3], [415, .64, .3], [392, .96, 1]].forEach(([f, at, len]) => { tone(f, { at, len, type: "sawtooth", gain: .16, attack: .03, wobble: len > .5 ? [6, 9] : null }); tone(f / 2, { at, len, type: "triangle", gain: .22, attack: .03 }); })],
+  zafer: ["Zafer", "trophy", () => [[523, 0, .13], [523, .14, .13], [523, .28, .13], [698, .42, .4], [622, .7, .16], [698, .86, .9]].forEach(([f, at, len]) => { tone(f, { at, len, type: "square", gain: .11 }); tone(f * 1.26, { at, len, type: "square", gain: .07 }); tone(f / 2, { at, len, type: "triangle", gain: .22 }); })],
+  jeton: ["Jeton", "coins", () => { tone(988, { len: .08, type: "square", gain: .16 }); tone(1319, { at: .08, len: .55, type: "square", gain: .16 }); }],
+  cirtcirt: ["Cırcır", "moon", () => { for (let k = 0; k < 3; k++) for (let i = 0; i < 6; i++) tone(4300, { at: k * .5 + i * .04, len: .032, gain: .16, attack: .008 }); }],
+  roket: ["Roket", "rocket", () => { noise({ len: 1.7, freq: 180, to: 4200, q: .8, gain: .55, attack: .5 }); tone(70, { len: 1.7, to: 520, type: "sawtooth", gain: .1, attack: .4 }); }],
+};
+export const SOUNDBOARD = Object.entries(BOARD).map(([id, [label, icon]]) => ({ id, label, icon }));
+export function playSound(id) { if (pref("sounds") && pref("soundVolume")) BOARD[id]?.[2](); }

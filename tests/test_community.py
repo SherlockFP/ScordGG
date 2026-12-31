@@ -1,95 +1,120 @@
+import io
 import json
-import tempfile
+import os
 import unittest
-from pathlib import Path
-from unittest.mock import patch
-import server
+from unittest import mock
+
+from tests.helpers import ApiTest, User
+
+from scord import community, core, db
+
+HOUR = 3600_000
 
 
-class CommunityTests(unittest.TestCase):
+class Community(ApiTest):
     def setUp(self):
-        self.room = server.Room('test', 'Test', 'owner')
+        super().setUp()
+        self.owner, self.user = User(self, "sahip"), User(self, "uye")
+        self.s = self.owner.post("/servers", {"name": "Deneme"})
+        self.sid = self.s["id"]
+        self.user.post(f"/invites/{self.s['invite']}")
 
-    def create_poll(self):
-        server.community_action(self.room, 'owner', {'action':'create_poll','title':'Ne oynayalım?','options':['Satranç','Go']})
-        return self.room.community['polls'][0]
+    def on_loop(self, fn, *args):
+        async def run():
+            return fn(*args)
+        return self.http.portal.call(run)
 
-    def test_member_cannot_create_or_close(self):
-        with self.assertRaises(ValueError):
-            server.community_action(self.room,'member',{'action':'create_poll'})
-        poll=self.create_poll()
-        with self.assertRaises(ValueError):
-            server.community_action(self.room,'member',{'action':'close_poll','id':poll['id']})
-        self.assertFalse(poll['closed'])
+    def event(self, **kw):
+        return {"title": "Film gecesi", "description": "", "location": "Sesli", "starts_at": core.now() + HOUR} | kw
 
-    def test_vote_replaces_previous_and_closed_rejects(self):
-        poll=self.create_poll()
-        for option in [0,0,1]:
-            server.community_action(self.room,'member',{'action':'vote','id':poll['id'],'option':option})
-        snapshot=server.community_snapshot(self.room,'member')
-        self.assertEqual(snapshot['polls'][0]['counts'],[0,1])
-        self.assertEqual(snapshot['polls'][0]['my_vote'],1)
-        self.assertNotIn('votes',snapshot['polls'][0])
-        server.community_action(self.room,'owner',{'action':'close_poll','id':poll['id']})
-        with self.assertRaises(ValueError):
-            server.community_action(self.room,'member',{'action':'vote','id':poll['id'],'option':0})
+    def test_event_lifecycle(self):
+        path = f"/servers/{self.sid}/events"
+        self.user.post(path, self.event(), 403)
+        User(self).post(path, self.event(), 404)
+        User(self).get(path, 404)
+        self.owner.post(path, self.event(starts_at=core.now() - 1), 422)
+        self.owner.post(path, self.event(title=""), 422)
+        self.owner.post(path, self.event(cover=self.user.upload()), 422)
+        with self.user.ws() as ws:
+            e = self.owner.post(path, self.event(cover=self.owner.upload()))
+            self.assertEqual(ws.wait("event_update")["event"], e)
+            self.assertEqual(ws.wait("message")["message"]["meta"]["event"], "event")
+            self.assertEqual(e["going"], [self.owner.id])
+            self.assertCountEqual(self.user.put(f"/events/{e['id']}/rsvp")["going"], [self.owner.id, self.user.id])
+            self.user.put(f"/events/{e['id']}/rsvp")
+            self.assertEqual(len(self.owner.get(path)[0]["going"]), 2)
+            self.assertEqual(self.user.delete(f"/events/{e['id']}/rsvp")["going"], [self.owner.id])
+            self.user.patch(f"/events/{e['id']}", {"title": "x"}, 403)
+            self.user.delete(f"/events/{e['id']}", code=403)
+            new = self.owner.patch(f"/events/{e['id']}", {"title": "Oyun gecesi"})
+            self.assertEqual((new["title"], new["cover"], new["starts_at"]), ("Oyun gecesi", e["cover"], e["starts_at"]))
+            User(self).put(f"/events/{e['id']}/rsvp", code=404)
+            self.user.put(f"/events/{e['id']}/rsvp")
+            ws.drain()
+            self.user.post(f"/servers/{self.sid}/leave")
+            self.assertEqual(self.owner.get(path)[0]["going"], [self.owner.id])
+        self.owner.delete(f"/events/{e['id']}")
+        self.assertEqual(self.owner.get(path), [])
 
-    def test_invalid_options_do_not_mutate(self):
-        for options in [['Only one'],['Same','same'],['ok',123],['a','b']*4]:
-            with self.assertRaises(ValueError):
-                server.community_action(self.room,'owner',{'action':'create_poll','title':'Question','options':options})
-        self.assertEqual(self.room.community['polls'],[])
-        poll=self.create_poll()
-        with self.assertRaises(ValueError):
-            server.community_action(self.room,'member',{'action':'vote','id':poll['id'],'option':True})
-        self.assertEqual(poll['votes'],{})
+    def test_reminder_once_and_again_after_reschedule(self):
+        e = self.owner.post(f"/servers/{self.sid}/events", self.event(starts_at=core.now() + 10 * 60_000))
+        self.owner.post(f"/servers/{self.sid}/events", self.event(starts_at=core.now() + HOUR))
+        with self.owner.ws() as ws:
+            self.on_loop(community.tick)
+            n = ws.wait("notification")
+            self.assertEqual((n["kind"], n["data"]["event_id"], n["data"]["title"]), ("event", e["id"], e["title"]))
+            self.on_loop(community.tick)
+            self.assertNotIn("notification", [t for t, _ in ws.drain()])
+            self.owner.patch(f"/events/{e['id']}", {"starts_at": core.now() + 5 * 60_000})
+            self.on_loop(community.tick)
+            ws.wait("notification")
 
-    def test_moderator_event_rsvp_idempotent_and_private(self):
-        self.room.peer_roles['moderator']='mod'
-        server.community_action(self.room,'moderator',{'action':'create_event','title':'Oyun gecesi','description':'Birlikte oynayalım','starts_at':server.time.time()+3600})
-        event=self.room.community['events'][0]
-        for _ in range(3):
-            server.community_action(self.room,'member',{'action':'rsvp','id':event['id'],'attending':True})
-        snapshot=server.community_snapshot(self.room,'member')['events'][0]
-        self.assertEqual(snapshot['attendee_count'],1)
-        self.assertTrue(snapshot['attending'])
-        self.assertNotIn('attendees',snapshot)
-        server.community_action(self.room,'member',{'action':'rsvp','id':event['id'],'attending':False})
-        self.assertEqual(event['attendees'],[])
+    def test_xp_and_level_up(self):
+        ch = db.one("SELECT * FROM channels WHERE id=?", self.s["welcome_channel"])
+        with mock.patch("random.randint", return_value=25), self.user.ws() as ws:
+            for expected in (25, 25):  # ikinci mesaj aynı dakikada: XP yok
+                self.on_loop(community.award_xp, self.sid, self.user.id, ch)
+                self.assertEqual(core.member(self.sid, self.user.id)["xp"], expected)
+            db.run("UPDATE members SET xp_at=0 WHERE user_id=?", self.user.id)
+            self.on_loop(community.award_xp, self.sid, self.user.id, ch)
+            self.assertEqual(ws.wait("member_update")["member"]["xp"], 50)
+            got = dict(ws.drain())
+            self.assertEqual(got["notification"]["data"], {"server_id": self.sid, "level": 1})
+            self.assertEqual(got["message"]["message"]["meta"]["event"], "level")
+        self.on_loop(community.award_xp, self.sid, User(self).id, ch)  # üye olmayana etkisiz
+        board = self.owner.get(f"/servers/{self.sid}/leaderboard")
+        self.assertEqual([(b["user"]["id"], b["xp"], b["level"], b["rank"]) for b in board], [(self.user.id, 50, 1, 1), (self.owner.id, 0, 0, 2)])
+        User(self).get(f"/servers/{self.sid}/leaderboard", 404)
 
-    def test_persistence_round_trip(self):
-        self.create_poll()
-        filename = Path(__file__).parent / ('community-test-' + server.uuid.uuid4().hex + '.json')
-        try:
-            with patch.object(server,'DATABASE_FILE',str(filename)), patch.object(server,'rooms',{'test':self.room}):
-                server.save_db()
-                self.assertTrue(filename.exists())
-                server.rooms.clear()
-                server.load_db()
-                self.assertEqual(server.rooms['test'].community,self.room.community)
-        finally:
-            filename.unlink(missing_ok=True)
+    def test_message_awards_xp(self):
+        self.user.post(f"/channels/{self.s['welcome_channel']}/messages", {"content": "selam"})
+        self.assertGreaterEqual(core.member(self.sid, self.user.id)["xp"], 15)
 
-    def test_seed_rooms_opt_in_and_actual_presence_count(self):
-        self.assertEqual(self.room.to_dict()['peer_count'], 0)
-        with patch.object(server, 'load_db'), patch.object(server, 'ensure_template_rooms') as seed:
-            with patch.dict(server.os.environ, {'SCORD_SEED_DEMO_ROOMS': ''}):
-                server.startup_event()
-                seed.assert_not_called()
-            with patch.dict(server.os.environ, {'SCORD_SEED_DEMO_ROOMS': 'true'}):
-                server.startup_event()
-                seed.assert_called_once()
+    def test_config(self):
+        env = {"SCORD_TURN_URLS": "turn:a:3478, turns:a:443", "SCORD_TURN_USERNAME": "u", "SCORD_TURN_CREDENTIAL": "p",
+               "SCORD_STUN_URLS": "stun:b:1", "SCORD_GIPHY_KEY": ""}
+        with mock.patch.dict(os.environ, env):
+            c = self.user.get("/config")
+        self.assertEqual(c["ice"], [{"urls": ["stun:b:1"]}, {"urls": ["turn:a:3478", "turns:a:443"], "username": "u", "credential": "p"}])
+        self.assertEqual((c["turn"], c["gifs"]), (True, False))
+        self.user.http.cookies.clear()
+        self.user.get("/config", 401)
 
-    def test_started_event_rejects_rsvp(self):
-        self.room.community['events'].append({'id':'past', 'starts_at':0, 'attendees':[]})
-        with self.assertRaises(ValueError):
-            server.community_action(self.room,'member',{'action':'rsvp','id':'past','attending':True})
+    def test_gifs(self):
+        img = lambda host: {"title": "Kedi", "images": {"original": {"url": f"https://{host}/a.gif?cid=1"}, "fixed_width": {"url": f"https://{host}/b.gif?cid=1"}}}
+        reply = json.dumps({"data": [img("media.giphy.com"), img("kotu.example")]}).encode()
+        community._gifs.clear()
+        with mock.patch.dict(os.environ, {"SCORD_GIPHY_KEY": ""}):
+            self.user.get("/gifs?q=kedi", 404)
+        with mock.patch.dict(os.environ, {"SCORD_GIPHY_KEY": "gizli"}):
+            with mock.patch.object(community, "urlopen", side_effect=lambda *a, **k: io.BytesIO(reply)) as net:
+                want = [{"url": "https://media.giphy.com/a.gif", "preview": "https://media.giphy.com/b.gif", "title": "Kedi"}]
+                self.assertEqual(self.user.get("/gifs?q=kedi"), want)
+                self.assertEqual(self.user.get("/gifs?q=Kedi"), want)
+                self.assertEqual(net.call_count, 1)
+            with mock.patch.object(community, "urlopen", side_effect=TimeoutError):
+                self.assertNotIn("gizli", str(self.user.get("/gifs?q=baska", 502)))
 
-    def test_past_and_invalid_event_dates_rejected(self):
-        for date in [0,True,'tomorrow',float('nan'),float('inf')]:
-            with self.assertRaises(ValueError):
-                server.community_action(self.room,'owner',{'action':'create_event','title':'Event','description':'Description','starts_at':date})
-        self.assertEqual(self.room.community['events'],[])
 
-if __name__=='__main__':
+if __name__ == "__main__":
     unittest.main()
