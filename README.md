@@ -38,15 +38,16 @@ Sonra `http://localhost:8000`. Mikrofon ve kamera yalnızca `localhost` ya da **
 
 ### Render ücretsiz plan (kalıcı disk yok)
 
-Ücretsiz planda sunucu her uyuduğunda diski silinir. Verileri ücretsiz bir Supabase projesine yedekletin:
+Ücretsiz planda sunucu her uyuduğunda diski silinir. Verileri **gizli** bir GitHub deposuna yedekletin:
 
-1. [supabase.com](https://supabase.com) üzerinde bir proje açın.
-2. Render → servis → **Environment** bölümüne iki değer ekleyin:
-   - `SCORD_BACKUP_URL`: projenin adresi (`https://....supabase.co`)
-   - `SCORD_BACKUP_KEY`: Settings → API Keys altındaki gizli anahtar (`sb_secret_...` ya da `service_role`). Kimseyle paylaşmayın.
-3. Yeniden yayınlanınca `/healthz` adresinde `"storage":"supabase"` yazmalı.
+1. GitHub'da boş ve **private** bir depo açın, örneğin `scord-yedek`.
+2. [Fine-grained token](https://github.com/settings/personal-access-tokens/new) oluşturun: Repository access → Only select repositories → bu depo; Permissions → Contents → **Read and write**. Başka izin vermeyin.
+3. Render → servis → **Environment**:
+   - `SCORD_BACKUP_REPO`: `kullaniciadi/scord-yedek`
+   - `SCORD_BACKUP_TOKEN`: oluşturduğunuz anahtar (`github_pat_...`). Kimseyle paylaşmayın.
+4. Yeniden yayınlanınca `/healthz` adresinde `"storage":"github"` yazmalı.
 
-Klasör ve tablo açmanız gerekmez. Değişiklikler yaklaşık 10 saniyede bir kaydedilir, düzgün kapanışta kayıp olmaz; ani çökmede son saniyeler gidebilir. Supabase'e ulaşılamıyorsa site boş açılmaz, sebebini gösterip bekler. Kişi başı dosya alanı bu kipte 100 MB'tır (`SCORD_USER_QUOTA_MB`).
+Değişiklikler yaklaşık dakikada bir kaydedilir, düzgün kapanışta kayıp olmaz; ani çökmede son dakika gidebilir. Depo herkese açıksa ya da GitHub'a ulaşılamıyorsa site boş açılmaz, sebebini gösterip bekler. Kişi başı dosya alanı bu kipte 100 MB'tır (`SCORD_USER_QUOTA_MB`). Yedek depoyu uygulamanın kod deposuyla aynı yapmayın: her dosya bir commit'tir, Render'ı sürekli yeniden yayınlatır.
 
 ### Ücretli barındırma
 

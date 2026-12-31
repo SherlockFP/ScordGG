@@ -1,4 +1,6 @@
-"""Supabase yedeği: gerçek sunucu süreçleri, sahte Storage. Render'daki yeniden başlatma ve sürüm geçişi canlandırılır."""
+"""GitHub yedeği: gerçek sunucu süreçleri, sahte GitHub. Render'daki yeniden başlatma ve sürüm geçişi canlandırılır."""
+import base64
+import itertools
 import json
 import os
 import signal
@@ -11,6 +13,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -19,44 +22,73 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 600
 
 
 class Fake(BaseHTTPRequestHandler):
-    files: dict[str, bytes] = {}
-    bucket = False
-    down = False
+    """GitHub API'sinin kullandığımız kadarı."""
+    assets: dict[str, tuple[int, bytes]] = {}
+    contents: dict[str, bytes] = {}
+    release = down = False
+    private = True
+    ids = itertools.count(1)
 
-    def reply(self, code, body=b"{}"):
+    def reply(self, code, body=b"{}", **headers):
         self.send_response(code)
-        self.send_header("Content-Length", str(len(body)))
+        for k, v in headers.items():
+            self.send_header(k, v)
+        if code != 204:
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if code != 204:
+            self.wfile.write(body)
 
     def handle_any(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        path, F = self.path.removeprefix("/storage/v1/"), Fake
+        F, url = Fake, urlsplit(self.path)
+        me = f"http://127.0.0.1:{self.server.server_port}"
+        if url.path.startswith("/indir/"):  # imzalı adres: Authorization gelirse gerçek depo da reddeder
+            if self.headers["Authorization"]:
+                return self.reply(400)
+            return self.reply(200, next(d for i, d in F.assets.values() if i == int(url.path[7:])))
         if F.down:
             return self.reply(503)
-        if self.headers["apikey"] != "gizli":
-            return self.reply(403)
-        if path == "bucket/scord":
-            return self.reply(200 if F.bucket else 404)
-        if path == "bucket":
-            assert json.loads(body)["public"] is False
-            F.bucket = True
-            return self.reply(200)
-        if path == "object/list/scord":
-            q = json.loads(body)
-            found = sorted((n.split("/", 1)[1] for n in F.files if n.startswith(q["prefix"] + "/")), reverse=True)[:q["limit"]]
-            return self.reply(200, json.dumps([{"name": n, "id": n} for n in found]).encode())
+        if self.headers["Authorization"] != "Bearer gizli":
+            return self.reply(401)
+        path = url.path.removeprefix("/repos/ben/yedek")
+        say = lambda code, d: self.reply(code, json.dumps(d).encode())
+        release = {"id": 7, "upload_url": f"{me}/yukle{{?name,label}}"}
+        if path == "":
+            return say(200, {"private": F.private})
+        if path == "/releases/tags/scord":
+            return say(200, release) if F.release else self.reply(404)
+        if path == "/releases":
+            assert F.contents, "boş depoda sürüm açılamaz"
+            F.release = True
+            return say(201, release)
+        if path == "/yukle":
+            F.assets[parse_qs(url.query)["name"][0]] = next(F.ids), body
+            return self.reply(201)
+        if path == "/releases/7/assets":
+            return say(200, [{"name": n, "id": i, "state": "uploaded"} for n, (i, _) in F.assets.items()])
+        if path.startswith("/releases/assets/"):
+            id_ = int(path.rsplit("/", 1)[1])
+            name = next((n for n, (i, _) in F.assets.items() if i == id_), None)
+            if not name:
+                return self.reply(404)
+            if self.command == "DELETE":
+                del F.assets[name]
+                return self.reply(204)
+            return self.reply(302, Location=f"{me}/indir/{id_}")
+        name = path.removeprefix("/contents/")
+        if self.command == "PUT":
+            F.contents[name] = base64.b64decode(json.loads(body)["content"])
+            return self.reply(201)
+        if name not in F.contents:
+            return self.reply(404)
         if self.command == "DELETE":
-            for n in json.loads(body)["prefixes"]:
-                F.files.pop(n, None)
+            assert json.loads(body)["sha"] == "s"
+            del F.contents[name]
             return self.reply(200)
-        name = path.removeprefix("object/").removeprefix("authenticated/").removeprefix("scord/")
-        if self.command == "POST":
-            F.files[name] = body
-            return self.reply(200)
-        return self.reply(200, F.files[name]) if name in F.files else self.reply(404)
+        return self.reply(200, F.contents[name]) if "raw" in self.headers["Accept"] else say(200, {"sha": "s"})
 
-    do_GET = do_POST = do_DELETE = handle_any
+    do_GET = do_POST = do_PUT = do_DELETE = handle_any
 
     def log_message(self, *a):
         pass
@@ -64,7 +96,7 @@ class Fake(BaseHTTPRequestHandler):
 
 class Cloud(unittest.TestCase):
     def setUp(self):
-        Fake.files, Fake.bucket, Fake.down = {}, False, False
+        Fake.assets, Fake.contents, Fake.release, Fake.down, Fake.private = {}, {}, False, False, True
         self.fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         threading.Thread(target=self.fake.serve_forever, daemon=True).start()
         self.addCleanup(self.fake.server_close)
@@ -78,8 +110,8 @@ class Cloud(unittest.TestCase):
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         env = {**os.environ, "SCORD_DATABASE_FILE": f"{tmp.name}/rooms.json", "SCORD_DB": f"{tmp.name}/scord.db", "SCORD_UPLOADS": f"{tmp.name}/uploads",
-               "SCORD_BACKUP_URL": f"http://127.0.0.1:{self.fake.server_port}", "SCORD_BACKUP_KEY": key, "NO_PROXY": "127.0.0.1"}
-        code = f"import scord.cloud as c; c.EVERY=.3; c.HANDOVER=4; import uvicorn; uvicorn.run('server:app', port={port}, log_level='critical')"
+               "SCORD_BACKUP_REPO": "ben/yedek", "SCORD_BACKUP_API": f"http://127.0.0.1:{self.fake.server_port}", "SCORD_BACKUP_TOKEN": key, "NO_PROXY": "127.0.0.1"}
+        code = f"import scord.cloud as c; c.EVERY=c.POLL=.3; c.HANDOVER=4; import uvicorn; uvicorn.run('server:app', port={port}, log_level='critical')"
         p = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, env=env, stderr=subprocess.DEVNULL)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
@@ -103,7 +135,7 @@ class Cloud(unittest.TestCase):
         return http.get("/healthz").json()["storage"]
 
     def ready(self, http):
-        self.until(lambda: self.storage(http) == "supabase")
+        self.until(lambda: self.storage(http) == "github")
         return http
 
     def login(self, http):
@@ -122,6 +154,13 @@ class Cloud(unittest.TestCase):
         self.assertEqual(b.get("/api/auth/me").json()["bio"], "ilk")
         self.assertEqual(b.get(url).content, PNG)  # dosya yerelde yoktu
 
+        extra = b.post("/api/uploads", content=PNG, headers={"Content-Type": "image/png"}).json()["url"]
+        self.assertEqual(len([n for n in Fake.contents if n.startswith("dosya/")]), 2)
+        ch = b.post("/api/servers", json={"name": "S", "template": "bos"}).json()["channels"]
+        ch = next(c["id"] for c in ch if c["kind"] == "text")
+        m = b.post(f"/api/channels/{ch}/messages", json={"content": "", "attachments": [{"url": extra}]}).json()
+        b.delete(f"/api/messages/{m['id']}")
+        self.until(lambda: len([n for n in Fake.contents if n.startswith("dosya/")]) == 1)  # silinen ek depodan da gider
         b.patch("/api/me", json={"bio": "son an"})  # yeni sürüm yayına girerken yazılan
         c = self.ready(self.boot())
         self.assertEqual(self.login(c), 200)
@@ -131,25 +170,29 @@ class Cloud(unittest.TestCase):
         c.patch("/api/me", json={"bio": "kapanış"})
         c.process.send_signal(signal.SIGTERM)
         c.process.wait(10)
-        self.assertFalse([n for n in Fake.files if n.startswith("kilit/")])
-        self.assertLessEqual(len([n for n in Fake.files if n.startswith("db/")]), 6)
+        self.assertFalse([n for n in Fake.assets if n.startswith("kilit-")])
+        self.assertLessEqual(len([n for n in Fake.assets if n.startswith("db-")]), 6)
 
-        newest = max(n for n in Fake.files if n.startswith("db/"))
-        Fake.files[f"db/{time.time_ns()}.gz"] = Fake.files[newest][:100]  # yarım kalmış yükleme
+        newest = max(n for n in Fake.assets if n.startswith("db-"))
+        Fake.assets[f"db-{time.time_ns()}.gz"] = next(Fake.ids), Fake.assets[newest][1][:100]  # yarım kalmış yükleme
         d = self.ready(self.boot())
         self.login(d)
         self.assertEqual(d.get("/api/auth/me").json()["bio"], "kapanış")
 
     def test_never_starts_empty_when_unreachable(self):
-        Fake.files["db/1.gz"] = b"x"
+        Fake.assets["db-1.gz"] = 1, b"x"
         Fake.down = True
         a = self.boot()
-        self.until(lambda: "Supabase" in self.storage(a))
+        self.until(lambda: "GitHub" in self.storage(a))
         page = a.get("/")
         self.assertEqual(page.status_code, 503)
         self.assertIn("SCORD hazırlanıyor", page.text)
         self.assertEqual(a.post("/api/auth/register", json={"username": "ayse", "password": "parola123"}).status_code, 503)
-        self.assertEqual(Fake.files, {"db/1.gz": b"x"})
+        self.assertEqual(Fake.assets, {"db-1.gz": (1, b"x")})
         b = self.boot(key="yanlış".encode().hex())
         Fake.down = False
-        self.until(lambda: "SCORD_BACKUP_KEY" in self.storage(b), 20)
+        self.until(lambda: "SCORD_BACKUP_TOKEN" in self.storage(b), 20)
+        Fake.private = False
+        c = self.boot()
+        self.until(lambda: "herkese açık" in self.storage(c))
+        self.assertEqual(Fake.assets, {"db-1.gz": (1, b"x")})

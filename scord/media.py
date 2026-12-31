@@ -83,7 +83,7 @@ async def upload(request: Request, me: Me):
         name = clean_name(request.headers.get("x-filename", ""))
         if cloud.enabled():
             try:
-                await asyncio.to_thread(lambda: cloud.put(f"dosya/{id_}", part.read_bytes()))
+                await asyncio.to_thread(lambda: cloud.put_file(id_, part.read_bytes()))
             except (OSError, ValueError):
                 fail(502, "Dosya deposuna ulaşılamadı. Birazdan tekrar dene.")
         os.replace(part, db.UPLOAD_DIR / id_)

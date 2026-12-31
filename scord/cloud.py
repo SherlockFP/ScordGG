@@ -1,19 +1,22 @@
-"""Kalıcı diski olmayan barındırma (Render ücretsiz plan) için Supabase Storage yedeği.
+"""Kalıcı diski olmayan barındırma (Render ücretsiz plan) için gizli GitHub deposuna yedek.
 
-SQLite hızlı yerel kopyadır. Değişiklikler birkaç saniyede bir bütün görüntü olarak yüklenir, açılışta en yenisi geri alınır.
-Her görüntü ayrı adla yazılır: yarım kalan yükleme sağlam olanı ezemez, CDN eskisini veremez.
+SQLite hızlı yerel kopyadır. Değişiklikler dakikada bir kadar bütün görüntü olarak yüklenir, açılışta en yenisi geri alınır.
+Görüntüler "scord" sürümünün (release) ekleridir: eskisi silinince yer kaplamaz, her biri ayrı adla yazıldığı için yarım kalan
+yükleme sağlam olanı ezemez. Yüklenen fotoğraf ve dosyalar depoya dosya/ altında yazılır.
 
 Yayında yeni sürüm açılırken eskisi hâlâ çalışır. İkisi birden yazarsa biri kaybolur; bu yüzden devir teslim yapılır: yeni sunucu
-"kilit/" altına adını yazar, eskisi bunu görünce son kaydını yapıp kendi kilidini siler ve hizmeti durdurur, yenisi ondan sonra açılır.
-shortcut: görüntü en çok 50 MB (Supabase ücretsiz sınırı, sıkıştırılmış); aşılırsa Postgres'e ya da kalıcı diske geçin.
+"kilit-..." eki bırakır, eskisi bunu görünce son kaydını yapıp kendi kilidini siler ve hizmeti durdurur, yenisi ondan sonra açılır.
+shortcut: arkadaş grubu ölçeği; depo birkaç GB'a yaklaşırsa kalıcı diske ya da nesne deposuna geçin.
 """
 import asyncio
+import base64
 import gzip
 import json
 import logging
 import os
 import signal
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -22,59 +25,96 @@ from pathlib import Path
 from . import db
 
 log = logging.getLogger("scord")
-BUCKET = "scord"
-EVERY = 8.0     # iki kayıt arası en az bekleme (sn)
-HANDOVER = 30   # yanıt vermeyen eski sunucu bu kadar beklenir
+POLL = 10       # devir isteği bu aralıkla yoklanır (sn)
+EVERY = 45      # iki kayıt arası en az bekleme; GitHub saatte 500 yazmaya izin verir
+HANDOVER = 40   # yanıt vermeyen eski sunucu bu kadar beklenir
 KEEP = 6        # saklanan görüntü sayısı
 me = ""         # bu sürecin kilit adı
 problem: str | None = "Açılıyor"  # doluysa uygulama kapalıdır (bkz. app.guard); metin ziyaretçiye gösterilir
+failing = False  # son kayıt denemesi başarısız (bkz. /healthz)
 _saved = -1
+_release: dict = {}
+_writing = threading.Lock()  # her dosya bir commit: aynı anda iki commit dalda çakışır
 
 
-def _env(name: str) -> str:  # eski sürümün SCORD_SUPABASE_* adları bilerek okunmaz: silinmiş projeyi gösterebilir
+class Setup(Exception):
+    """Ziyaretçiye gösterilecek kurulum hatası."""
+
+
+def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
 def enabled() -> bool:
-    return bool(_env("SCORD_BACKUP_URL") and _env("SCORD_BACKUP_KEY"))
+    return bool(_env("SCORD_BACKUP_REPO") and _env("SCORD_BACKUP_TOKEN"))
 
 
-# ── Supabase Storage (engelleyen çağrılar; asyncio.to_thread ile) ─────────
-def _call(method: str, path: str, body: bytes | None = None, kind="application/json", timeout=30) -> bytes:
-    key = _env("SCORD_BACKUP_KEY")
-    req = urllib.request.Request(f"{_env('SCORD_BACKUP_URL').rstrip('/')}/storage/v1/{path}", data=body, method=method, headers={
-        "apikey": key, "Authorization": f"Bearer {key}", "Content-Type": kind, "x-upsert": "true", "Cache-Control": "no-store"})
+# ── GitHub (engelleyen çağrılar; asyncio.to_thread ile) ───────────────────
+def _call(method: str, path: str, body=None, accept="application/vnd.github+json", timeout=30) -> bytes:
+    """path: depoya göre yol ya da tam adres. body: JSON'a çevrilir; bytes ise olduğu gibi gider."""
+    url = path if "://" in path else f"{_env('SCORD_BACKUP_API') or 'https://api.github.com'}/repos/{_env('SCORD_BACKUP_REPO')}{path}"
+    raw = isinstance(body, bytes)
+    req = urllib.request.Request(url, data=body if raw or body is None else json.dumps(body).encode(), method=method, headers={
+        "Accept": accept, "User-Agent": "scord", "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/octet-stream" if raw else "application/json"})
+    req.add_unredirected_header("Authorization", f"Bearer {_env('SCORD_BACKUP_TOKEN')}")  # indirme başka sunucuya yönlenir, anahtar oraya gitmesin
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 
-def put(name: str, data: bytes):
-    _call("POST", f"object/{BUCKET}/{name}", data, "application/octet-stream", 120)
-
-
-def get(name: str) -> bytes:
-    return _call("GET", f"object/authenticated/{BUCKET}/{name}", timeout=120)
-
-
-def delete(*names: str):
-    if names:
-        _call("DELETE", f"object/{BUCKET}", json.dumps({"prefixes": names}).encode())
-
-
-def names(folder: str) -> list[str]:
-    """Klasördeki adlar, eskiden yeniye (adlar zamanla başlar)."""
-    found = json.loads(_call("POST", f"object/list/{BUCKET}", json.dumps({
-        "prefix": folder, "limit": 100, "sortBy": {"column": "name", "order": "desc"}}).encode()))
-    return sorted(f["name"] for f in found if f.get("id"))
-
-
-def _bucket():
+def _open():
+    global _release
+    if not json.loads(_call("GET", ""))["private"]:
+        raise Setup("Yedek deposu herkese açık. Mesajlar görünmesin diye GitHub'da depoyu gizli (private) yapın.")
     try:
-        _call("GET", f"bucket/{BUCKET}")
+        _release = json.loads(_call("GET", "/releases/tags/scord"))
     except urllib.error.HTTPError as e:
-        if e.code not in (400, 404):
+        if e.code != 404:
             raise
-        _call("POST", "bucket", json.dumps({"id": BUCKET, "name": BUCKET, "public": False}).encode())
+        try:
+            _call("GET", "/contents/README.md")
+        except urllib.error.HTTPError as e2:  # boş depoda sürüm açılamaz
+            if e2.code != 404:
+                raise
+            put_file("README.md", "SCORD yedeği. Uygulama yönetir; dosyaları elle değiştirmeyin.\n".encode())
+        _release = json.loads(_call("POST", "/releases", {"tag_name": "scord", "name": "SCORD yedeği"}))
+
+
+def assets(kind: str) -> list[tuple[str, int]]:
+    """Sürümün (ad, kimlik) ekleri, eskiden yeniye (adlar zamanla başlar)."""
+    found = json.loads(_call("GET", f"/releases/{_release['id']}/assets?per_page=100"))
+    return sorted((a["name"], a["id"]) for a in found if a["name"].startswith(kind) and a["state"] == "uploaded")
+
+
+def _add(name: str, data: bytes):
+    _call("POST", f"{_release['upload_url'].partition('{')[0]}?name={name}", data, timeout=120)
+
+
+def _drop(found: list[tuple[str, int]]):
+    for _, id_ in found:
+        try:
+            _call("DELETE", f"/releases/assets/{id_}")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:  # başkası silmiş olabilir
+                raise
+
+
+def _path(id_: str) -> str:
+    return id_ if id_ == "README.md" else f"dosya/{id_[:2]}/{id_}"
+
+
+def _commit(method: str, id_: str, **body):
+    with _writing:
+        for wait in (1, 2, 4, 0):
+            try:
+                return _call(method, f"/contents/{_path(id_)}", {"message": id_, **body}, timeout=120)
+            except urllib.error.HTTPError as e:
+                if not wait or e.code not in (409, 500, 502, 503):
+                    raise
+                time.sleep(wait)
+
+
+def put_file(id_: str, data: bytes):
+    _commit("PUT", id_, content=base64.b64encode(data).decode())
 
 
 # ── Görüntü ───────────────────────────────────────────────────────────────
@@ -93,8 +133,8 @@ def _snapshot() -> bytes:
 
 
 def _upload():
-    put(f"db/{time.time_ns()}.gz", _snapshot())
-    delete(*(f"db/{n}" for n in names("db")[:-KEEP]))
+    _add(f"db-{time.time_ns()}.gz", _snapshot())
+    _drop(assets("db-")[:-KEEP])
 
 
 async def save():
@@ -108,11 +148,11 @@ async def save():
 
 def _restore():
     db.DB_FILE.parent.mkdir(parents=True, exist_ok=True)
-    shots = names("db")
-    for name in reversed(shots):
+    shots = assets("db-")
+    for name, id_ in reversed(shots):
         tmp = db.DB_FILE.with_suffix(".gelen")
         try:
-            tmp.write_bytes(gzip.decompress(get(f"db/{name}")))
+            tmp.write_bytes(gzip.decompress(_call("GET", f"/releases/assets/{id_}", accept="application/octet-stream", timeout=120)))
             con = sqlite3.connect(tmp)
             try:
                 if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -125,7 +165,7 @@ def _restore():
         for end in ("-wal", "-shm"):
             Path(f"{db.DB_FILE}{end}").unlink(missing_ok=True)
         os.replace(tmp, db.DB_FILE)
-        log.info("Veritabanı Supabase'den geri alındı: %s", name)
+        log.info("Veritabanı GitHub'dan geri alındı: %s", name)
         return
     if shots:
         raise RuntimeError("Yedeklerin hiçbiri açılamadı.")  # boş başlayıp üstüne yazmayalım
@@ -133,20 +173,26 @@ def _restore():
 
 def _claim():
     global me
-    _bucket()
-    me = me or f"{time.time_ns()}-{os.getpid()}"
-    put(f"kilit/{me}", b"1")
+    _open()
+    if not me:
+        name = f"kilit-{time.time_ns()}-{os.getpid()}"
+        _add(name, b"1")
+        me = name
     end = time.monotonic() + HANDOVER
-    while (others := [n for n in names("kilit") if n < me]) and time.monotonic() < end:
+    while (others := [a for a in assets("kilit-") if a[0] < me]) and time.monotonic() < end:
         time.sleep(1)
-    delete(*(f"kilit/{n}" for n in others))  # çökmüş sunucudan kalan
+    _drop(others)  # çökmüş sunucudan kalan
 
 
 def _why(e: Exception) -> str:
+    if isinstance(e, Setup):
+        return str(e)
     if isinstance(e, urllib.error.HTTPError):
-        return f"Supabase isteği reddetti ({e.code}). SCORD_BACKUP_KEY değerini kontrol edin." if e.code in (400, 401, 403) else f"Supabase yanıtı: {e.code}."
+        return {401: "GitHub anahtarı geçersiz ya da süresi dolmuş. SCORD_BACKUP_TOKEN değerini yenileyin.",
+                403: "GitHub anahtarının yazma izni yok ya da istek sınırı doldu. Anahtara Contents: Read and write izni verin.",
+                404: "Yedek deposu bulunamadı. SCORD_BACKUP_REPO değerini ve anahtarın bu depoya erişimini kontrol edin."}.get(e.code, f"GitHub yanıtı: {e.code}.")
     if isinstance(e, (OSError, ValueError)):
-        return "Supabase'e ulaşılamıyor. Proje duraklatılmış olabilir ya da SCORD_BACKUP_URL yanlış."
+        return "GitHub'a ulaşılamıyor."
     return "Yedek geri alınamadı."
 
 
@@ -159,7 +205,7 @@ async def start(open_app):
                 await asyncio.to_thread(_claim)
                 await asyncio.to_thread(_restore)
             open_app()
-            _saved = db.con.total_changes if enabled() and await asyncio.to_thread(names, "db") else -1
+            _saved = db.con.total_changes if enabled() and await asyncio.to_thread(assets, "db-") else -1
             problem = None
             return
         except Exception as e:
@@ -172,22 +218,24 @@ async def start(open_app):
 
 async def keeper():
     """Kaydeder ve yeni bir sunucu devralmak isterse çekilir."""
-    global problem
-    wait = EVERY
+    global problem, failing
+    at = -EVERY
     while enabled():
-        await asyncio.sleep(wait)
+        await asyncio.sleep(POLL)
         try:
-            began = time.monotonic()
-            await save()
-            wait = max(EVERY, (time.monotonic() - began) * 10)  # büyük veritabanı hattı doldurmasın
-            if any(n > me for n in await asyncio.to_thread(names, "kilit")):
+            if time.monotonic() - at >= EVERY:
+                at = time.monotonic()
+                await save()
+                failing = False
+            if any(n > me for n, _ in await asyncio.to_thread(assets, "kilit-")):
                 problem = "Yeni sürüme geçiliyor"
                 await stop()
                 await asyncio.sleep(180)
                 os.kill(os.getpid(), signal.SIGTERM)  # yenisi açılamadıysa barındırma bizi baştan başlatsın
                 return
         except Exception as e:
-            log.warning("Supabase'e kaydedilemedi, yeniden denenecek: %s", e)
+            failing = True
+            log.warning("GitHub'a kaydedilemedi, yeniden denenecek: %s", e)
 
 
 async def stop():
@@ -200,7 +248,7 @@ async def stop():
     for _ in range(3):
         try:
             await save()
-            await asyncio.to_thread(delete, f"kilit/{me}")
+            await asyncio.to_thread(lambda: _drop([a for a in assets("kilit-") if a[0] == me]))
             me = ""
             return
         except Exception:
@@ -214,7 +262,7 @@ async def fetch(id_: str) -> bool:
     if not enabled():
         return False
     try:
-        data = await asyncio.to_thread(get, f"dosya/{id_}")
+        data = await asyncio.to_thread(_call, "GET", f"/contents/{_path(id_)}", None, "application/vnd.github.raw+json", 120)
     except (OSError, ValueError):
         return False
     part = db.UPLOAD_DIR / f"{id_}.{time.time_ns()}.part"
@@ -227,8 +275,10 @@ def forget(ids: list[str]):
     """Silinen dosyaları arka planda buluttan da siler."""
     if enabled() and ids:
         def work():
-            try:
-                delete(*(f"dosya/{i}" for i in ids))
-            except (OSError, ValueError) as e:
-                log.warning("Dosyalar Supabase'den silinemedi: %s", e)
+            for id_ in ids:
+                try:
+                    sha = json.loads(_call("GET", f"/contents/{_path(id_)}"))["sha"]
+                    _commit("DELETE", id_, sha=sha)
+                except (OSError, ValueError) as e:
+                    log.warning("Dosya GitHub'dan silinemedi: %s %s", id_, e)
         asyncio.get_running_loop().run_in_executor(None, work)
