@@ -9,14 +9,14 @@ from datetime import datetime, timedelta, timezone
 
 from . import db, hub, media, progress, views
 from .core import (ADMIN, ALL_PERMS, ATTACH, BAN, CONNECT, DEFAULT_PERMS, INVITE, KICK, MANAGE_CHANNELS, MANAGE_EVENTS, MANAGE_ROLES,
-                   MANAGE_SERVER, MENTION_ALL, MOD_PERMS, MOVE, SEND, SPEAK, STREAM, TIMEOUT, id_at, member, new_id, now)
+                   MANAGE_SERVER, MENTION_ALL, MOD_PERMS, MOVE, MUSIC, SEND, SPEAK, STREAM, TIMEOUT, id_at, member, new_id, now)
 
 log = logging.getLogger("scord")
 TURKEY = timezone(timedelta(hours=3))
 BOTS = ("shercord-bot", "system")
 PERMS = {"manage_server": MANAGE_SERVER | MANAGE_EVENTS | MENTION_ALL, "manage_roles": MANAGE_ROLES, "manage_channels": MANAGE_CHANNELS,
          "kick_members": KICK | BAN, "move_members": MOVE, "force_disconnect": TIMEOUT, "join_voice": CONNECT, "speak": SPEAK,
-         "screen_share": STREAM, "camera": STREAM, "send_messages": SEND | ATTACH}
+         "screen_share": STREAM, "camera": STREAM, "music_control": MUSIC, "send_messages": SEND | ATTACH}
 
 
 def _dicts(value) -> list[dict]:
@@ -139,6 +139,11 @@ def _import_room(rid: str, room: dict, base: int, used: set) -> bool:
         db.insert("channels", id=cid, server_id=sid, kind=kind, name=_str(c.get("name"), 50, "kanal"), topic=_str(c.get("topic"), 300), position=i,
                   category=_str(c.get("category"), 50, "Ses kanalları" if kind == "voice" else "Yazı kanalları"), legacy=c["id"],
                   send_roles=json.dumps(_senders(_dict(overrides.get(c["id"])), roles, bits)))
+
+    for key, url in _dict(room.get("channel_backgrounds")).items():
+        image = _image(url) if key in channels else None  # dış adresteki görseller gelmez: üyelerin IP adresini o siteye verirdi
+        if image and image["type"].startswith("image/"):
+            db.insert("channel_looks", channel_id=channels[key], url=image["url"], dim=88)
 
     people = {}  # eski kimlik → rol
     for m in (m for ms in history.values() for m in ms):

@@ -277,6 +277,12 @@ async def delete(message_id: int, me: Me):
     m, ch, p = find(message_id, me["id"])
     if not p & MANAGE_MESSAGES and (m["author_id"] != me["id"] or m["kind"] == "system"):
         fail(403, "Bu mesajı silme yetkin yok.")
+    erase(ch, m, me["id"])
+    return {"ok": True}
+
+
+def erase(ch, m, actor: int | None = None):
+    """Mesajı konusundaki yanıtlarla siler ve yayınlar. actor boşsa zamanı dolduğu için siliniyordur."""
     files = [r[0] for r in db.rows("SELECT attachments FROM messages WHERE (id=?1 OR thread_id=?1) AND attachments<>'[]'", m["id"])]
     with db.tx():
         db.run("DELETE FROM messages WHERE id=?1 OR thread_id=?1", m["id"])
@@ -286,14 +292,33 @@ async def delete(message_id: int, me: Me):
         left = [] if ch["server_id"] or m["kind"] == "system" else db.rows(  # özel sohbette her mesaj sayacı bir artırmıştı
             """UPDATE reads SET mentions=mentions-1 WHERE channel_id=? AND last_id<? AND user_id<>? AND mentions>0
                RETURNING user_id, mentions""", ch["id"], m["id"], m["author_id"])
-        if ch["server_id"] and m["author_id"] != me["id"]:
-            core.audit(ch["server_id"], me["id"], "message_delete", f"#{ch['name']}: {views.user(m['author_id'])['name']}")
+        if ch["server_id"] and actor and m["author_id"] != actor:
+            core.audit(ch["server_id"], actor, "message_delete", f"#{ch['name']}: {views.user(m['author_id'])['name']}")
     hub.push(hub.channel_users(ch), "message_delete", {"id": m["id"], "channel_id": ch["id"], "thread_id": m["thread_id"],
              "last_message_id": db.val("SELECT last_message_id FROM channels WHERE id=?", ch["id"])})
     for r in left:
         hub.push([r["user_id"]], "mention", {"channel_id": ch["id"], "mentions": r["mentions"]})
     storage.release(*files)
-    return {"ok": True}
+
+
+# ── Kendini silen ses kanalı sohbeti ──────────────────────────────────────
+def expire_minutes(channel_id: int) -> int:
+    return db.val("SELECT minutes FROM ephemeral WHERE channel_id=?", channel_id) or 0
+
+
+def set_expire(channel_id: int, minutes: int):
+    if minutes:
+        db.run("INSERT INTO ephemeral VALUES(?1,?2,?3) ON CONFLICT DO UPDATE SET minutes=?2", channel_id, minutes, new_id())  # açılmadan önce yazılanlar durur
+    else:
+        db.run("DELETE FROM ephemeral WHERE channel_id=?", channel_id)
+
+
+def expire():
+    """Dakikada bir çağrılır (community.tick). Sabitlenen mesaj silinmez."""
+    for e in db.rows("SELECT e.*, c.* FROM ephemeral e JOIN channels c ON c.id=e.channel_id"):
+        for m in db.rows("SELECT * FROM messages WHERE channel_id=? AND id BETWEEN ? AND ? AND pinned=0 ORDER BY id LIMIT 500",
+                         e["channel_id"], e["since"], core.id_at(now() - e["minutes"] * 60_000)):
+            erase(e, m)
 
 
 # ── Tepki ve sabitleme ────────────────────────────────────────────────────

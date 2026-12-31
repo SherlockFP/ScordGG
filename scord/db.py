@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS channels(
   view_roles TEXT NOT NULL DEFAULT '[]', send_roles TEXT NOT NULL DEFAULT '[]',
   owner_id INTEGER, dm_key TEXT UNIQUE, last_message_id INTEGER NOT NULL DEFAULT 0, legacy TEXT);
 CREATE INDEX IF NOT EXISTS channels_server ON channels(server_id);
+CREATE TABLE IF NOT EXISTS channel_looks(channel_id INTEGER PRIMARY KEY REFERENCES channels ON DELETE CASCADE, url TEXT NOT NULL, dim INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS channel_members(
   channel_id INTEGER NOT NULL REFERENCES channels ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
   closed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(channel_id, user_id)) WITHOUT ROWID;
@@ -174,6 +175,38 @@ CREATE INDEX IF NOT EXISTS streaks_b ON streaks(b_id);
 CREATE TABLE IF NOT EXISTS badges(
   user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(user_id, id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS automod(server_id INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE, config TEXT NOT NULL);
+
+-- Yönetim. reports/warnings: mesaj ve üyelik silinse de kayıt durur; content raporlandığı andaki metindir.
+CREATE TABLE IF NOT EXISTS reports(
+  id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL REFERENCES servers ON DELETE CASCADE, channel_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+  author_id INTEGER, reporter_id INTEGER NOT NULL, reason TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open', by_id INTEGER, done_at INTEGER, UNIQUE(message_id, reporter_id));
+CREATE INDEX IF NOT EXISTS reports_server ON reports(server_id, status, id);
+CREATE TABLE IF NOT EXISTS warnings(
+  id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL REFERENCES servers ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+  by_id INTEGER NOT NULL, reason TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS warnings_member ON warnings(server_id, user_id);
+CREATE TABLE IF NOT EXISTS invites(
+  code TEXT PRIMARY KEY, server_id INTEGER NOT NULL REFERENCES servers ON DELETE CASCADE, by_id INTEGER NOT NULL, created_at INTEGER NOT NULL,
+  expires_at INTEGER, max_uses INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS invites_server ON invites(server_id);
+-- Geçici ses kanalı sohbeti: since'ten sonra yazılanlar `minutes` dakika sonra silinir.
+CREATE TABLE IF NOT EXISTS ephemeral(channel_id INTEGER PRIMARY KEY REFERENCES channels ON DELETE CASCADE, minutes INTEGER NOT NULL, since INTEGER NOT NULL);
+-- Site yöneticisinin başkalarının sunucularında yaptıkları.
+CREATE TABLE IF NOT EXISTS site_log(id INTEGER PRIMARY KEY, actor_id INTEGER NOT NULL, server TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+
+-- Müzik botu. ref = "yt:kimlik" | "file:yükleme": geçmiş, silinen dosyayı temizlikten korumasın diye /uploads/ adresi yazılmaz.
+CREATE TABLE IF NOT EXISTS music_history(
+  id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels ON DELETE CASCADE, ref TEXT NOT NULL,
+  title TEXT NOT NULL, artist TEXT NOT NULL DEFAULT '', length REAL NOT NULL DEFAULT 0, plays INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL,
+  UNIQUE(channel_id, ref));
+-- server_id boşsa kişisel liste.
+CREATE TABLE IF NOT EXISTS music_playlists(
+  id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, server_id INTEGER REFERENCES servers ON DELETE CASCADE,
+  name TEXT NOT NULL, items TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS music_playlists_owner ON music_playlists(owner_id);
+CREATE INDEX IF NOT EXISTS music_playlists_server ON music_playlists(server_id);
+CREATE TABLE IF NOT EXISTS music_settings(server_id INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE, dj INTEGER NOT NULL DEFAULT 0);
 
 -- Günün Kelimesi: day = İstanbul günü (YYYY-MM-DD), guesses = JSON [sözcük], state: playing | won | lost
 CREATE TABLE IF NOT EXISTS word_days(day TEXT PRIMARY KEY, word TEXT NOT NULL) WITHOUT ROWID;

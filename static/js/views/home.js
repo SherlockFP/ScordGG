@@ -10,6 +10,7 @@ import { flame, streakHint, streakOf } from "../streaks.js";
 import { createServerFlow, inviteCode } from "./server-modals.js";
 import { activePanel, newDmModal, startDM } from "./friends.js";
 import { summary } from "./message.js";
+import { pulse } from "./pulse.js";
 
 const friends = () => [...S.relations].filter(([, r]) => r.kind === "friend").map(([id]) => id);
 const settled = () => S.servers.size > 0 || friends().length > 0;
@@ -18,12 +19,12 @@ const LIVE = 3 * 3600_000; // başlayan etkinlik bu süre "şu an" sayılır (ev
 registerView("home", el => {
   const page = h("div.home-in"), root = h("div.home-page", null, page);
   add(el, root);
-  let live = null, was = null;
+  let live = null, was = null; const line = pulse();
   const draw = () => {
     if (settled() === was) return;
     was = settled(); live?.destroy(); live = null;
     root.classList.toggle("lively", was);
-    if (was) { live = dashboard(); fill(page, nav(), live.el, servers(), codeForm(), discover()); } else fill(page, nav(), hero(), codeForm(), cards(), discover());
+    if (was) { live = dashboard(); fill(page, nav(), live.el, servers(), line.el, codeForm(), discover()); } else fill(page, nav(), hero(), codeForm(), cards(), line.el, discover());
   };
   const servers = () => {
     const box = h("section.home-list"), paint = () => fill(box, S.servers.size > 0 && [h("h3", null, "Sunucuların"), h("div.grid", null, [...S.servers.values()].map(s => tile(s, () => openServer(s.id), `${s.member_count} üye`)))]);
@@ -32,7 +33,7 @@ registerView("home", el => {
   };
   draw();
   const off = on("ready server_add server_remove relation", draw);
-  return () => { off(); live?.destroy(); };
+  return () => { off(); line.destroy(); live?.destroy(); };
 });
 
 const nav = () => iconButton("menu", "Menü", openNav, { class: "nav-toggle", style: { justifySelf: "start" } });

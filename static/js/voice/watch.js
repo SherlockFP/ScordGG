@@ -14,10 +14,31 @@ const position = s => s.playing ? s.pos + (Date.now() + offset - s.at) / 1000 : 
 const act = (action, more) => send("watch", { action, ...more });
 
 let api;
-const loadApi = () => api ||= new Promise((resolve, reject) => {
+export const loadApi = () => api ||= new Promise((resolve, reject) => {
   window.onYouTubeIframeAPIReady = () => resolve(window.YT);
   document.head.append(h("script", { src: "https://www.youtube.com/iframe_api", onerror: e => { e.target.remove(); api = null; reject(new Error("YouTube'a ulaşılamadı.")); } }));
 });
+
+/** YouTube oynatıcısını istenen saniyeye kilitler. 0,25 sn üstü kaymada atlar; atlamanın kendisi de zaman aldığından bir sonrakinde o kadar ileri hedefler. */
+export function follower() {
+  let seekAt = 0, lead = .15, stuck = 0;
+  return {
+    load(player, id, want, playing) { stuck = 0; seekAt = Date.now(); player[playing ? "loadVideoById" : "cueVideoById"]({ videoId: id, startSeconds: want }); },
+    retry(player) { stuck = 0; player.playVideo(); },
+    /** blocked(true): tarayıcı otomatik oynatmayı engelledi, kişi dokunarak başlatmalı. */
+    step(player, want, playing, changed, blocked) {
+      const YTS = window.YT.PlayerState, st = player.getPlayerState(), len = player.getDuration() || 0, drift = (player.getCurrentTime() || 0) - want;
+      if (playing && st !== YTS.PLAYING && st !== YTS.BUFFERING && st !== YTS.ENDED) { player.playVideo(); if (++stuck === 6) blocked(true); }
+      else if (playing) { if (stuck >= 6 && st === YTS.PLAYING) blocked(false); stuck = 0; }
+      else if (st === YTS.PLAYING || st === YTS.BUFFERING) player.pauseVideo();
+      // biten video da atlanır: aynı video sırada iki kez olabilir ya da biri geri sarmıştır
+      if (Math.abs(drift) > .25 && st !== YTS.BUFFERING && (changed || Date.now() - seekAt > 2500) && (!len || want < len - 1)) {
+        if (playing && Date.now() - seekAt < 6000 && Math.abs(drift) < 3) lead = Math.min(2, Math.max(0, lead - drift));
+        player.seekTo(want + (playing ? lead : 0), true); seekAt = Date.now();
+      }
+    },
+  };
+}
 
 /** Kutuyu düğmenin üstüne alttan tutturur: içeriği açıkken büyüse de ekrandan taşmaz. */
 export function above(el, anchor) {
@@ -55,7 +76,7 @@ export function watchQueue(anchor) {
 const VOLUME = "scord_watch_volume";
 /** Sahnedeki oynatıcı → {el, destroy} */
 export function watchPlayer() {
-  let player, ready = false, loadedId = "", seekAt = 0, lead = .15, stuck = 0, dead = false, dragging = false;
+  let player, ready = false, loadedId = "", dead = false, dragging = false; const sync = follower();
   let volume = +(localStorage.getItem(VOLUME) ?? 60);
   const holder = h("div.watch-video"), cover = h("div.watch-cover");
   const play = iconButton("pause", "Duraklat", () => { const s = state(); if (s) act(s.playing ? "pause" : "play", { pos: Math.max(0, position(s)) }); });
@@ -74,12 +95,9 @@ export function watchPlayer() {
   function tick(changed) {
     const s = state(), v = s?.queue[s.index];
     if (!v || !ready) return;
-    const want = Math.max(0, position(s)), YTS = window.YT.PlayerState;
-    if (v.id !== loadedId) {
-      loadedId = v.id; stuck = 0; seekAt = Date.now(); say();
-      player[s.playing ? "loadVideoById" : "cueVideoById"]({ videoId: v.id, startSeconds: want });
-    }
-    const st = player.getPlayerState(), len = player.getDuration() || 0, at = player.getCurrentTime() || 0;
+    const want = Math.max(0, position(s));
+    if (v.id !== loadedId) { loadedId = v.id; say(); sync.load(player, v.id, want, s.playing); }
+    const len = player.getDuration() || 0;
     const name = player.getVideoData?.()?.title;
     if (name && player.getVideoData().video_id === v.id) titles.set(v.id, name);
     title.textContent = titles.get(v.id) || v.title;
@@ -88,17 +106,7 @@ export function watchPlayer() {
       play.dataset.tip = l; play.setAttribute("aria-label", l); play.replaceChildren(icon(s.playing ? "pause" : "play"));
     }
     if (!dragging) { seek.max = Math.max(1, Math.floor(len)); seek.value = Math.min(want, len || want); paint(seek); time.textContent = `${duration(Math.min(want, len || want))}${len ? ` / ${duration(len)}` : ""}`; }
-    if (s.playing && st !== YTS.PLAYING && st !== YTS.BUFFERING && st !== YTS.ENDED) {
-      player.playVideo();
-      if (++stuck === 6) say(button("Videoyu başlat", () => { stuck = 0; say(); player.playVideo(); }, { kind: "primary", icon: "play" })); // tarayıcı otomatik oynatmayı engelledi
-    } else if (s.playing) { if (stuck >= 6 && st === YTS.PLAYING) say(); stuck = 0; }
-    else if (st === YTS.PLAYING || st === YTS.BUFFERING) player.pauseVideo();
-    // 0,25 sn üstü kaymada atlanır (biten video da: aynı video sırada iki kez olabilir ya da biri geri sarmıştır). Atlamanın kendisi de zaman aldığından bir sonrakinde o kadar ileri hedeflenir.
-    const drift = at - want;
-    if (Math.abs(drift) > .25 && st !== YTS.BUFFERING && (changed || Date.now() - seekAt > 2500) && (!len || want < len - 1)) {
-      if (s.playing && Date.now() - seekAt < 6000 && Math.abs(drift) < 3) lead = Math.min(2, Math.max(0, lead - drift));
-      player.seekTo(want + (s.playing ? lead : 0), true); seekAt = Date.now();
-    }
+    sync.step(player, want, s.playing, changed, on => on ? say(button("Videoyu başlat", () => { say(); sync.retry(player); }, { kind: "primary", icon: "play" })) : say());
   }
   const mount = () => {
     fill(cover, h("div.spinner")); cover.classList.add("on");

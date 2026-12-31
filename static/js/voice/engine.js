@@ -5,7 +5,7 @@ import { ac, keepAwake } from "./ctx.js";
 import { close as closeMic, configure, devicesChanged, mic, open as openMic, prepare } from "./mic.js";
 import { Peer } from "./peer.js";
 import { Player, rerouteAll, resumeAll } from "./player.js";
-import { baseBuffer, packetTime, targetBitrate } from "./tune.js";
+import { SIZES, baseBuffer, codecOrder, downscale, packetTime, targetBitrate, videoBitrate } from "./tune.js";
 
 /** status: idle | connecting | connected | reconnecting. media: kişi → {cam, screen} akışları; local: kendi görüntülerimiz. */
 export const V = { channelId: null, muted: false, deaf: false, video: false, screen: false, stats: { peers: {} },
@@ -13,6 +13,7 @@ export const V = { channelId: null, muted: false, deaf: false, video: false, scr
 
 const peers = new Map(), players = new Map(), local = {}, missing = new Map();
 let joined = false, session, ticker, meter, lastPlan = "";
+const shots = {}; // görüntü rolü → gönderim ayarı, bkz. tuneVideo
 const changed = () => emit("voice:me", V);
 export const myState = () => S.voice.get(V.channelId)?.find(s => s.user.id === S.me.id);
 const others = () => (S.voice.get(V.channelId) || []).filter(s => s.user.id !== S.me.id);
@@ -20,7 +21,8 @@ const others = () => (S.voice.get(V.channelId) || []).filter(s => s.user.id !== 
 const host = {
   local, watching: false,
   joined: () => joined,
-  plan: () => ({ bitrate: targetBitrate(pref("quality"), channel(V.channelId)?.bitrate, peers.size), peers: peers.size, ptime: packetTime(pref("latency")), dtx: pref("quality") !== "muzik" && !local.saud }), // müzikte ve yayın sesinde kısık bölümler kırpılmasın
+  plan: () => ({ bitrate: targetBitrate(pref("quality"), channel(V.channelId)?.bitrate, peers.size), peers: peers.size, viewers: [...peers.values()].filter(p => p.watched !== false).length, video: shots, ptime: packetTime(pref("latency")), dtx: pref("quality") !== "muzik" && !local.saud }), // müzikte ve yayın sesinde kısık bölümler kırpılmasın
+  watched: () => replan(),
   media: applyMedia,
   state: refreshStatus,
   board: (p, data) => { if (peers.get(p.id) === p) emit("voice:board", { from: p.id, data }); }, // data null: kanal açıldı
@@ -51,7 +53,7 @@ export function boardSend(d, to, light = false) {
 }
 /** Kişi sayısı, kalite ya da kanal bit hızı değişince gönderim sınırlarını yeniler. */
 function replan() {
-  const { bitrate, peers: n, ptime, dtx } = host.plan(), limits = `${bitrate}:${n}`, shape = `${ptime}:${dtx}`;
+  const { bitrate, peers: n, viewers, ptime, dtx } = host.plan(), limits = `${bitrate}:${n}:${viewers}`, shape = `${ptime}:${dtx}`;
   if (lastPlan === `${limits}|${shape}`) return;
   const reshape = lastPlan && !lastPlan.endsWith(`|${shape}`);
   lastPlan = `${limits}|${shape}`;
@@ -173,9 +175,21 @@ async function tick() {
   await Promise.all([...peers.values()].map(p => p.measure().catch(() => {})));
   if (!V.channelId) return;
   const list = [...peers.values()].filter(p => p.stats), live = list.filter(p => p.connected), avg = k => live.length ? live.reduce((n, p) => n + p.stats[k], 0) / live.length : 0;
-  V.stats = { peers: Object.fromEntries(list.map(p => [p.id, p.stats])), rtt: live.length ? Math.round(avg("rtt")) : null, jitter: Math.round(avg("jitter")), loss: avg("loss"),
+  V.stats = { capture: captured(now), peers: Object.fromEntries(list.map(p => [p.id, p.stats])), rtt: live.length ? Math.round(avg("rtt")) : null, jitter: Math.round(avg("jitter")), loss: avg("loss"),
     bitrate: live.reduce((n, p) => n + p.stats.bitrate, 0), sent: live.reduce((n, p) => n + p.stats.sent, 0), relay: live.some(p => p.stats.relay) };
   emit("voice:stats", V.stats);
+}
+/** Bizden yakalanan gerçek boyut ve kare hızı: seçim değil, tarayıcı ile ekranın verdiği. fps null: tarayıcı saymıyor. */
+const counted = {};
+function captured(now) {
+  const out = {};
+  for (const role of ["cam", "screen"]) {
+    const track = local[role]?.track; if (!track) { delete counted[role]; continue; }
+    const s = track.getSettings(), n = track.stats?.deliveredFrames, was = counted[role];
+    out[role] = { w: s.width || 0, h: s.height || 0, fps: n !== undefined && was?.track === track ? Math.round((n - was.n) / (now - was.at) * 1000) : null };
+    counted[role] = { track, n, at: now };
+  }
+  return out;
 }
 /** Ağ değişince (Wi-Fi ↔ mobil) kopmayı beklemeden yeni yol arar. */
 const reroute = () => peers.forEach(p => p.restart());
@@ -227,15 +241,13 @@ on("prefs", key => {
   if (key === "speakerId") rerouteAll();
   if (!V.channelId) return;
   if (["micId", "echo", "noise", "gain"].includes(key)) openMic();
-  if (["inputVolume", "sensitivity", "voiceMode"].includes(key)) { configure(); transmit(); }
+  if (["inputVolume", "sensitivity", "voiceMode", "voiceFilter"].includes(key)) { configure(); transmit(); }
   if (key === "quality") { openMic(); replan(); }
   if (key === "latency") { peers.forEach(p => { p.in = {}; p.setBuffer(baseBuffer(pref("latency"))); }); replan(); }
   if (key === "cameraId" && V.video) startCamera().catch(e => emit("error", e));
-  if (key === "screenFps" && local.screen) {
-    const { track } = local.screen, fps = pref("screenFps");
-    track.contentHint = screenHint();
-    track.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: fps, max: fps } }).then(() => peers.forEach(p => p.applySenders())).catch(() => {});
-  }
+  if (["screenSize", "screenFps", "screenMode", "screenKbps"].includes(key)) reshape("screen", key);
+  if (["camSize", "camFps"].includes(key)) reshape("cam", key);
+  if (key === "screenAudio" && local.screen && takeSound()) publish();
 });
 navigator.mediaDevices?.addEventListener?.("devicechange", () => devicesChanged());
 
@@ -254,34 +266,76 @@ function publish() {
   changed(); emit("voice:media", S.me.id);
 }
 function stopCapture(role) {
-  for (const r of role === "screen" ? ["screen", "saud"] : [role]) if (local[r]) { local[r].track.onended = null; local[r].track.stop(); delete local[r]; }
+  if (local[role]) { local[role].track.onended = null; local[role].stream.getTracks().forEach(t => t.stop()); delete local[role]; }
+  delete shots[role];
+  if (role === "screen") delete local.saud;
 }
+export const captureShape = (role, id) => ({ ...shape(role), ...(id && { deviceId: { ideal: id } }) });
+const shape = role => {
+  const [w, h] = SIZES[pref(`${role}Size`)] || [7680, 4320], fps = pref(`${role}Fps`); // kaynak: tarayıcı büyütmez, ekranın kendi boyutunda kalır
+  return { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps, max: fps } };
+};
+/** Akıcılık mı netlik mi? "oto": 60 kareden başlayarak akıcılık. */
+export const smoothScreen = () => pref("screenMode") === "oto" ? pref("screenFps") >= 60 : pref("screenMode") === "akici";
+/** Ekran kartının kodlayabildiği kodekler. Bilmeyen tarayıcıda boş kalır. */
+async function hardware(w, h, framerate, bitrate) {
+  const found = await Promise.all(["H264", "AV1", "VP9"].map(name => navigator.mediaCapabilities?.encodingInfo?.({ type: "webrtc", video: { contentType: `video/${name}${name === "H264" ? ";profile-level-id=42e01f;packetization-mode=1" : ""}`, width: w, height: h, bitrate, framerate } })
+    .then(r => r.supported && r.powerEfficient && name).catch(() => null)));
+  return found.filter(Boolean);
+}
+/** Yakalanan görüntüye göre bit hızı, kare sınırı, küçültme ve kodeği belirler, bağlantılara uygular. */
+async function tuneVideo(role) {
+  const { track } = local[role] || {}; if (!track) return;
+  const { width = 1280, height = 720 } = track.getSettings(), screen = role === "screen", size = pref(`${role}Size`), fps = pref(`${role}Fps`), smooth = screen ? smoothScreen() : true;
+  const scale = downscale(width, height, size), kbps = screen && pref("screenKbps"), [w, h] = [Math.round(width / scale), Math.round(height / scale)], bitrate = kbps ? kbps * 1000 : videoBitrate(w, h, fps, !screen);
+  track.contentHint = smooth ? "motion" : "detail";
+  shots[role] = { bitrate, manual: !!kbps, fps, scale, smooth, codecs: shots[role]?.codecs };
+  peers.forEach(p => p.applySenders());
+  if (!screen && h <= 720 && fps <= 30) { if (shots.cam.codecs) { shots.cam.codecs = null; peers.forEach(p => p.applySenders()); } return; } // sıradan kamerada tarayıcının varsayılanı en uyumlusu
+  const mine = shots[role], codecs = codecOrder(smooth, await hardware(w, h, fps, bitrate));
+  if (shots[role] !== mine) return; // bu sırada ayar yine değişti
+  mine.codecs = codecs; peers.forEach(p => p.applySenders());
+}
+/** Süren yayını ya da kamerayı yeniden başlatmadan yeni ayara geçirir. */
+async function reshape(role, key) {
+  const { track } = local[role] || {}; if (!track) return;
+  if (/Size|Fps/.test(key)) await track.applyConstraints(shape(role)).catch(e => { if (role === "cam") return startCamera(); console.warn("Yakalama ayarı uygulanamadı:", e.message); }); // tarayıcı uygulayamazsa sınırı kodlayıcı koyar
+  return tuneVideo(role);
+}
+/** Yayının sesini tercihe göre bağlar ya da ayırır → değişti mi */
+function takeSound() {
+  const { stream } = local.screen, sound = pref("screenAudio") ? stream.getAudioTracks()[0] : null;
+  if ((local.saud?.track || null) === (sound || null)) return false;
+  if (sound) { sound.contentHint = "music"; local.saud = { track: sound, stream }; } else delete local.saud;
+  return true;
+}
+/** Süren yayında sesi sonradan açmak ancak kaynak sesle birlikte seçildiyse olur. */
+export const screenHasSound = () => !!local.screen?.stream.getAudioTracks().length;
 export async function startCamera(facingMode) {
   const id = facingMode ? "" : pref("cameraId"), room = V.channelId;
-  const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, ...(id ? { deviceId: { ideal: id } } : { facingMode: facingMode || "user" }) };
+  const video = { ...shape("cam"), ...(id ? { deviceId: { ideal: id } } : { facingMode: facingMode || "user" }) };
   if (facingMode) stopCapture("cam"); // telefonlar iki kamerayı aynı anda açmaz
   const stream = await navigator.mediaDevices.getUserMedia({ video }).catch(e => { if (facingMode && V.channelId) publish(); throw e; }), track = stream.getVideoTracks()[0]; // çevrilemediyse kamera kapandı: herkese bildir
   if (V.channelId !== room || !room) return track.stop();
   stopCapture("cam");
-  track.contentHint = "motion"; track.onended = stopCamera;
+  track.onended = stopCamera;
   local.cam = { track, stream };
-  publish();
+  tuneVideo("cam"); publish();
 }
 export function stopCamera() { stopCapture("cam"); publish(); }
-const screenHint = () => pref("screenFps") >= 60 ? "motion" : "detail"; // akıcılık ya da net metin
 export async function startScreen() {
-  const fps = pref("screenFps"), room = V.channelId;
+  const room = V.channelId;
   const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: fps, max: fps } },
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true }, // kendi sekmemizin sesi yankı yapmasın
-    systemAudio: "include", selfBrowserSurface: "exclude", surfaceSwitching: "include",
+    video: { ...shape("screen"), cursor: "always" },
+    audio: pref("screenAudio") && { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true }, // kendi sekmemizin sesi yankı yapmasın
+    systemAudio: pref("screenAudio") ? "include" : "exclude", selfBrowserSurface: "exclude", surfaceSwitching: "include",
   });
   if (V.channelId !== room || !room) return stream.getTracks().forEach(t => t.stop());
   stopCapture("screen");
-  const track = stream.getVideoTracks()[0], sound = stream.getAudioTracks()[0];
-  track.contentHint = screenHint(); track.onended = stopScreen;
+  const track = stream.getVideoTracks()[0];
+  track.onended = stopScreen;
   local.screen = { track, stream };
-  if (sound) { sound.contentHint = "music"; local.saud = { track: sound, stream }; }
-  publish();
+  takeSound(); tuneVideo("screen"); publish();
 }
+on("voice_stop", d => { if (d.channel_id === V.channelId) d.what === "screen" ? stopScreen() : stopCamera(); }); // yetkili biri durdurdu
 export function stopScreen() { stopCapture("screen"); publish(); }

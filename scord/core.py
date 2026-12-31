@@ -1,6 +1,7 @@
 """Kimlik, oturum, yetki ve hız sınırı: bütün uçların ortak zemini."""
 import hashlib
 import json
+import os
 import re
 import secrets
 import time
@@ -89,11 +90,21 @@ def limit(key: str, count: int, seconds: float):
 
 # ── Yetkiler ──────────────────────────────────────────────────────────────
 ADMIN, MANAGE_SERVER, MANAGE_ROLES, MANAGE_CHANNELS, KICK, BAN, MANAGE_MESSAGES, TIMEOUT = (1 << i for i in range(8))
-SEND, ATTACH, CONNECT, SPEAK, STREAM, MENTION_ALL, MANAGE_EVENTS, INVITE, MOVE = (1 << i for i in range(8, 17))
-ALL_PERMS = (1 << 17) - 1
+SEND, ATTACH, CONNECT, SPEAK, STREAM, MENTION_ALL, MANAGE_EVENTS, INVITE, MOVE, MUSIC = (1 << i for i in range(8, 18))
+ALL_PERMS = (1 << 18) - 1
 DEFAULT_PERMS = SEND | ATTACH | CONNECT | SPEAK | STREAM | INVITE
-MOD_PERMS = DEFAULT_PERMS | KICK | BAN | MANAGE_MESSAGES | TIMEOUT | MENTION_ALL | MANAGE_EVENTS | MOVE
+MOD_PERMS = DEFAULT_PERMS | KICK | BAN | MANAGE_MESSAGES | TIMEOUT | MENTION_ALL | MANAGE_EVENTS | MOVE | MUSIC
 DM_PERMS = DEFAULT_PERMS | MENTION_ALL
+
+
+def site_admins() -> list[str]:
+    """SCORD_ADMINS'teki kullanıcı adları. Kayıtta bu adlar ayrılmıştır (auth.register): sonradan alan biri yönetici olamaz."""
+    return [n.strip().lower() for n in os.environ.get("SCORD_ADMINS", "").split(",") if n.strip()]
+
+
+def is_site_admin(user_id: int) -> bool:
+    names = site_admins()
+    return bool(names) and db.val("SELECT username FROM users WHERE id=?", user_id) in names
 
 
 def member(server_id: int, user_id: int):
@@ -105,7 +116,7 @@ def perms(server_id: int, user_id: int) -> int:
     m = member(server_id, user_id)
     if not m:
         return 0
-    if db.val("SELECT owner_id FROM servers WHERE id=?", server_id) == user_id:
+    if db.val("SELECT owner_id FROM servers WHERE id=?", server_id) == user_id or is_site_admin(user_id):
         return ALL_PERMS
     p = 0
     for r in db.rows("""SELECT perms FROM roles r WHERE server_id=?1 AND (is_default=1 OR
@@ -129,7 +140,7 @@ def need(server_id: int, user_id: int, bit: int) -> int:
 
 def rank(server_id: int, user_id: int) -> int:
     """Rol hiyerarşisi: sahibi en üstte. Yalnızca daha düşük sıradakiler yönetilebilir."""
-    if db.val("SELECT owner_id FROM servers WHERE id=?", server_id) == user_id:
+    if db.val("SELECT owner_id FROM servers WHERE id=?", server_id) == user_id or is_site_admin(user_id):
         return 1 << 30
     return db.val("""SELECT max(position) FROM roles WHERE id IN
                      (SELECT role_id FROM member_roles WHERE server_id=? AND user_id=?)""", server_id, user_id) or 0
@@ -189,6 +200,9 @@ def same_origin(headers) -> bool:
 
 
 def audit(server_id: int, actor_id: int, action: str, detail: str = ""):
+    if is_site_admin(actor_id) and (s := db.one("SELECT name, owner_id FROM servers WHERE id=?", server_id)) and s["owner_id"] != actor_id:
+        db.insert("site_log", id=new_id(), actor_id=actor_id, server=s["name"], action=action, detail=detail[:500])  # sunucu silinse de kalır
+        detail = f"{detail[:470]} (site yöneticisi)".strip()
     db.insert("audit", id=new_id(), server_id=server_id, actor_id=actor_id, action=action, detail=detail[:500])
 
 

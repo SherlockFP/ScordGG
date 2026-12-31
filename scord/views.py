@@ -2,7 +2,7 @@
 import json
 
 from . import db, hub, progress, voice
-from .core import INVITE, can_view, id_at, id_time, now, perms
+from .core import INVITE, MANAGE_MESSAGES, can_view, id_at, id_time, now, perms, site_admins
 
 
 def user(uid_or_row) -> dict:
@@ -18,7 +18,7 @@ def user(uid_or_row) -> dict:
 
 
 def me(u) -> dict:
-    return user(u) | {"status": u["status"], "banner": u["banner"], "bio": u["bio"], "pronouns": u["pronouns"],
+    return user(u) | {"site_admin": u["username"] in site_admins(), "status": u["status"], "banner": u["banner"], "bio": u["bio"], "pronouns": u["pronouns"],
                       "birthday": u["birthday"], "dm_policy": u["dm_policy"], "settings": json.loads(u["settings"])}
 
 
@@ -45,7 +45,11 @@ def channel(ch, uid: int | None = None) -> dict:
     d = {"id": ch["id"], "server_id": ch["server_id"], "kind": ch["kind"], "name": ch["name"], "icon": ch["icon"],
          "topic": ch["topic"], "category": ch["category"], "position": ch["position"], "slowmode": ch["slowmode"],
          "bitrate": ch["bitrate"], "view_roles": json.loads(ch["view_roles"]), "send_roles": json.loads(ch["send_roles"]),
-         "owner_id": ch["owner_id"], "last_message_id": ch["last_message_id"]}
+         "owner_id": ch["owner_id"], "last_message_id": ch["last_message_id"], "background": None}
+    if ch["server_id"] and (look := db.one("SELECT url, dim FROM channel_looks WHERE channel_id=?", ch["id"])):
+        d["background"] = {"url": look["url"], "dim": look["dim"]}
+    if ch["kind"] == "voice":
+        d["expire"] = db.val("SELECT minutes FROM ephemeral WHERE channel_id=?", ch["id"]) or 0
     if ch["server_id"] is None:
         d["members"] = [user(r) for r in db.rows(
             "SELECT u.* FROM channel_members m JOIN users u ON u.id=m.user_id WHERE m.channel_id=?", ch["id"])]
@@ -60,10 +64,12 @@ def emoji(e) -> dict:
 
 def server(s, uid: int) -> dict:
     """Bir üyenin gördüğü haliyle sunucu; göremediği kanallar listede yoktur."""
+    from . import moderation  # moderation → messages → views döngüsü
     sid, p = s["id"], perms(s["id"], uid)
     return {"id": sid, "name": s["name"], "icon": s["icon"], "banner": s["banner"], "description": s["description"],
             "owner_id": s["owner_id"], "invite": s["invite"] if p & INVITE else "", "public": bool(s["public"]), "welcome": s["welcome"],
             "welcome_channel": s["welcome_channel"], "perms": p,
+            "reports": moderation.waiting(sid, uid) if p & MANAGE_MESSAGES else 0,
             "member_count": db.val("SELECT count(*) FROM members WHERE server_id=?", sid),
             "my_roles": [r[0] for r in db.rows("SELECT role_id FROM member_roles WHERE server_id=? AND user_id=?", sid, uid)],
             "roles": [role(r) for r in db.rows("SELECT * FROM roles WHERE server_id=? ORDER BY position DESC, id", sid)],
@@ -148,7 +154,7 @@ def dms(uid: int) -> list[dict]:
 
 
 def bootstrap(u) -> dict:
-    from . import saved, scheduled  # messages → views döngüsü
+    from . import music, saved, scheduled  # messages → views döngüsü
     uid = u["id"]
     servers = [server(s, uid) for s in db.rows(
         "SELECT s.* FROM servers s JOIN members m ON m.server_id=s.id WHERE m.user_id=? ORDER BY m.position, m.joined_at", uid)]
@@ -156,5 +162,5 @@ def bootstrap(u) -> dict:
     seen = [c["id"] for s in servers for c in s["channels"]] + [c["id"] for c in dm_list]
     return {"me": me(u), "servers": servers, "dms": dm_list, "relations": relations(uid), "streaks": progress.streaks(uid),
             "unseen": db.val("SELECT count(*) FROM notifications WHERE user_id=? AND seen=0 AND kind<>'friend_request'", uid),  # istekler relations ile sayılır
-            "voice": {cid: voice.states(cid) for cid in seen if voice.rooms.get(cid)},
+            "voice": {cid: voice.states(cid) for cid in seen if voice.rooms.get(cid)}, "music": music.briefs(seen),
             "calls": voice.ringing(uid), "saved": saved.ids(uid), "reminders": saved.reminders(uid), "scheduled": scheduled.listing(uid)}

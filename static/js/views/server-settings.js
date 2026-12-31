@@ -4,16 +4,19 @@ import { PERM, S, display, memberOf, on } from "../store.js";
 import { loadMembers } from "../socket.js";
 import { add, avatar, busy, button, confirmBox, copy, dayOf, empty, field, fill, fullTime, h, icon, iconButton, menu, modal, oops, pickFile, popover, promptBox, select, serverIcon, spinner, timeOf, toast, toggle } from "../ui.js";
 import { scene } from "../art.js";
+import { openProfile } from "./profile.js";
 import { serverCard } from "./discover.js";
 import { channelSettings, createChannelModal, createServerFlow, dropFiles, imagePick, inviteModal, loadError, uploadImage } from "./server-modals.js";
 import { automod } from "./automod.js";
+import { reports, warnModal } from "./moderation.js";
+import { backup } from "./server-backup.js";
 import { rolePanelModal } from "./role-panel.js";
 export { channelSettings, createChannelModal, createServerFlow, inviteModal };
 
 const num = n => n.toLocaleString("tr-TR");
 const fold = v => v.toLocaleLowerCase("tr");
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const rankOf = (s, uid, roles) => s.owner_id === uid ? Infinity : Math.max(0, ...s.roles.filter(r => roles.includes(r.id)).map(r => r.position));
+const rankOf = (s, uid, roles) => s.owner_id === uid || uid === S.me.id && S.me.site_admin ? Infinity : Math.max(0, ...s.roles.filter(r => roles.includes(r.id)).map(r => r.position));
 const myRank = s => rankOf(s, S.me.id, s.my_roles);
 const PEOPLE = PERM.MANAGE_ROLES | PERM.KICK | PERM.BAN | PERM.TIMEOUT | PERM.MANAGE_SERVER;
 
@@ -22,12 +25,15 @@ const SECTIONS = [
   ["genel", "Genel", "settings", s => s.perms & PERM.MANAGE_SERVER, general],
   ["roller", "Roller", "shield", s => s.perms & PERM.MANAGE_ROLES, roles],
   ["uyeler", "Üyeler", "users", s => s.perms & PEOPLE, people],
+  ["kanallar", "Kanallar", "hash", s => s.perms & PERM.MANAGE_CHANNELS, channels],
   ["emojiler", "Emojiler", "smile", s => s.perms & PERM.MANAGE_SERVER, emojis],
+  ["raporlar", "Raporlar", "flag", s => s.perms & PERM.MANAGE_MESSAGES, reports],
   ["yasaklar", "Yasaklar", "ban", s => s.perms & PERM.BAN, ctx => { bans(ctx); ctx.on("member_remove", () => bans(ctx)); }],
   ["koruma", "Otomatik koruma", "shield-check", s => s.perms & PERM.MANAGE_SERVER, automod],
   ["kayitlar", "Denetim kaydı", "scroll-text", s => s.perms & PERM.MANAGE_SERVER, auditLog],
-  ["istatistik", "İstatistikler", "chart-column", () => true, stats],
-  ["tehlike", "Sahiplik ve silme", "triangle-alert", s => s.owner_id === S.me.id, danger],
+  ["istatistik", "Bilgiler ve istatistik", "chart-column", () => true, stats],
+  ["yedek", "Yedek", "database-backup", s => s.owner_id === S.me.id, backup],
+  ["tehlike", "Sahiplik ve silme", "triangle-alert", s => s.owner_id === S.me.id || S.me.site_admin, danger],
 ];
 
 export function openServerSettings(id, section) {
@@ -49,7 +55,7 @@ export function openServerSettings(id, section) {
   const allowed = () => SECTIONS.filter(x => x[3](ctx.server));
   function drawNav() {
     fill(nav, h("div.ss-server", null, serverIcon(ctx.server, 34), h("b.ellipsis", null, ctx.server.name)),
-      allowed().map(([key, label, ic]) => h("button.side-link", { type: "button", dataset: { key }, class: key === current ? "active" : "", "aria-current": key === current ? "page" : null, onclick: () => show(key) }, icon(ic, 18), h("span", null, label))));
+      allowed().map(([key, label, ic]) => h("button.side-link", { type: "button", dataset: { key }, class: key === current ? "active" : "", "aria-current": key === current ? "page" : null, onclick: () => show(key) }, icon(ic, 18), h("span", null, label), key === "raporlar" && ctx.server.reports > 0 && h("span.badge", null, ctx.server.reports))));
   }
   function show(key) {
     if (ctx.blocked()) return;
@@ -143,7 +149,8 @@ const GROUPS = [
     ["CONNECT", "Bağlan", "Ses kanallarına girer."],
     ["SPEAK", "Konuş", "Mikrofonunu açabilir."],
     ["STREAM", "Yayın aç", "Kamerasını ve ekranını paylaşır."],
-    ["MOVE", "Üyeleri taşı", "Üyeleri başka ses kanalına taşır ya da sesten çıkarır."]]],
+    ["MOVE", "Üyeleri taşı", "Üyeleri başka ses kanalına taşır ya da sesten çıkarır."],
+    ["MUSIC", "Müzik kontrolü", "Müzik botunu herkes için yönetir, DJ modunu açar, botu çıkarır. Üyeleri taşıma yetkisi olanlar da yapabilir."]]],
 ];
 const COLORS = ["", "#f0605a", "#ff8a4c", "#f5a524", "#a3c955", "#3fb984", "#2fbfa7", "#45c4d6", "#5aa9f0", "#7c83ff", "#a978f5", "#e36bb8", "#a8adb8"];
 const roleDot = r => h("i.srv-role-dot", { style: { background: r.color || "var(--text-3)" } });
@@ -299,8 +306,9 @@ function people(ctx) {
     const assign = p & PERM.MANAGE_ROLES && (above || self), items = [
       (self || above && p & PERM.MANAGE_SERVER) && { label: "Takma adı değiştir", icon: "pencil", run: () => nickname(m) },
       above && p & PERM.TIMEOUT && (quiet ? { label: "Susturmayı kaldır", icon: "mic", run: () => patch(m, { timeout_minutes: 0 }) } : !mine.some(r => r.perms & PERM.ADMIN) && { label: "Sustur", icon: "timer", run: () => timeoutBox(ctx.id, u) }),
+      above && p & PERM.TIMEOUT && { label: "Uyar", icon: "triangle-alert", run: () => warnModal(ctx.id, u) },
       { label: "Kullanıcı adını kopyala", icon: "copy", run: () => copy(u.username) },
-      s.owner_id === S.me.id && !self && { label: "Sahipliği devret", icon: "crown", run: () => transfer(ctx, u) },
+      (s.owner_id === S.me.id || S.me.site_admin) && s.owner_id !== u.id && { label: "Sahipliği devret", icon: "crown", run: () => transfer(ctx, u) },
       above && p & (PERM.KICK | PERM.BAN) && "-",
       above && p & PERM.KICK && { label: "Sunucudan at", icon: "user-minus", danger: true, run: () => removeBox(ctx.id, u, false) },
       above && p & PERM.BAN && { label: "Yasakla", icon: "ban", danger: true, run: () => removeBox(ctx.id, u, true) }].filter(Boolean);
@@ -353,6 +361,33 @@ function removeBox(id, u, ban) {
 async function transfer(ctx, u) {
   if (!await confirmBox({ title: "Sahiplik devredilsin mi?", body: `${ctx.server.name} sunucusunun yeni sahibi ${u.name} olur. Bunu senden geri yalnızca o alabilir.`, label: "Devret", danger: true })) return;
   try { await api.post(`/servers/${ctx.id}/owner`, { user_id: u.id }); toast(`Sunucunun yeni sahibi ${u.name}.`, { kind: "ok" }); } catch (e) { oops(e); }
+}
+
+// ── Kanallar ──
+function channels(ctx) {
+  const list = h("div.ch-list");
+  add(ctx.el, h("div.row", null, button("Yazı kanalı", () => createChannelModal(ctx.id, "", "text"), { icon: "plus" }), button("Ses kanalı", () => createChannelModal(ctx.id, "", "voice"), { icon: "plus" })),
+    h("p.muted", null, "Oklarla sırala ya da kenar çubuğunda sürükle. Konu, izinler ve yavaş mod dişli simgesindedir."), list);
+  const move = busy(async e => {
+    const b = e.currentTarget, id = +b.closest("[data-id]").dataset.id, all = groups().flat(), i = all.findIndex(c => c.id === id), to = i + +b.dataset.move;
+    const other = all[to], next = all.map(c => ({ id: c.id, category: c.category }));
+    if (other.category === all[i].category) [next[i], next[to]] = [next[to], next[i]]; else next[i].category = other.category; // kategori sınırında komşu kategoriye geçer
+    await api.put(`/servers/${ctx.id}/channels/order`, { items: next });
+  });
+  const groups = () => { const g = new Map(); for (const c of ctx.server.channels) (g.get(c.category) || g.set(c.category, []).get(c.category)).push(c); return [...g.values()]; };
+  function draw() {
+    const all = groups().flat(), had = document.activeElement?.closest?.(".ch-row") && [document.activeElement.closest(".ch-row").dataset.id, document.activeElement.dataset.move];
+    fill(list, all.length ? groups().map(g => [h("h3", null, g[0].category || "Kategorisiz"), g.map(c => { const i = all.indexOf(c); return h("div.ch-row", { dataset: { id: c.id } }, icon(c.kind === "voice" ? "volume-2" : c.view_roles.length ? "lock" : c.send_roles.length ? "megaphone" : "hash", 18),
+      h("span.grow", null, h("b.ellipsis", null, c.name), c.topic && h("small.ellipsis", null, c.topic)),
+      h("span.ch-tools", null, iconButton("arrow-up", `${c.name}: yukarı taşı`, move, { "data-move": -1, disabled: i === 0, class: "small" }), iconButton("arrow-down", `${c.name}: aşağı taşı`, move, { "data-move": 1, disabled: i === all.length - 1, class: "small" }),
+      iconButton("pencil", `${c.name}: yeniden adlandır`, async () => { const name = await promptBox({ title: "Kanalı yeniden adlandır", label: "Kanal adı", value: c.name, max: 40 }); if (name && name !== c.name) api.patch(`/channels/${c.id}`, { name }).catch(oops); }, { class: "small" }),
+      iconButton("settings", `${c.name} ayarları`, () => channelSettings(c.id), { class: "small" }),
+      iconButton("trash-2", `${c.name} kanalını sil`, async () => { if (await confirmBox({ title: `${c.name} silinsin mi?`, body: "Kanal ve içindeki bütün mesajlar kalıcı olarak silinir.", label: "Kanalı sil", danger: true })) api.del(`/channels/${c.id}`).catch(oops); }, { class: "small" }))); })])
+      : h("p.muted", null, "Bu sunucuda henüz kanal yok."));
+    if (had) { const r = list.querySelector(`[data-id="${had[0]}"]`); (r?.querySelector(`[data-move="${had[1]}"]:not(:disabled)`) || r?.querySelector("button:not(:disabled)"))?.focus(); }
+  }
+  for (const ev of ["channel_create", "channel_update", "channel_delete", "channels_order", "server_refresh"]) ctx.on(ev, draw);
+  draw();
 }
 
 // ── Emojiler ──
@@ -455,7 +490,8 @@ async function stats(ctx) {
     const week = d.messages_7d.reduce((n, x) => n + x.count, 0);
     const tile = (label, value, dot) => h("div.stat-tile", null, h("small", null, label), h("strong", null, num(value)), dot && h("i.status-dot.online"));
     const rank = (title, rows, max) => h("section.stat-card", null, h("h3", null, title), rows.length ? h("ol.top-list", null, rows.map(([face, label, count]) => h("li", null, face, h("span.ellipsis", null, label), h("span.top-bar", { "aria-hidden": "true" }, h("i", { style: { width: `${count / max * 100}%` } })), h("b", null, num(count))))) : h("p.muted", null, "Henüz mesaj yok."));
-    fill(el, h("div.stat-tiles", null, tile("Üye", d.members), tile("Çevrimiçi", d.online, true), tile("Son 7 gün", week), tile("Toplam mesaj", d.messages)),
+    fill(el, h("div.stat-owner", null, d.owner.id ? h("button.person", { type: "button", onclick: e => openProfile(d.owner.id, e.currentTarget) }, avatar(d.owner, 38, { status: true }), h("span", null, h("small", null, "Sahibi"), h("b.ellipsis", null, d.owner.name))) : h("span.muted", null, "Bu sunucunun sahibi yok"), h("span", null, h("small", null, "Kuruluş"), h("b", null, new Date(d.created_at).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" })))),
+      h("div.stat-tiles", null, tile("Üye", d.members), tile("Çevrimiçi", d.online, true), tile("Kanal", d.channels), tile("Rol", d.roles), tile("Son 7 gün mesaj", week), tile("Toplam mesaj", d.messages)),
       h("section.stat-card", null, h("h3", null, "Son 7 günde mesajlar"), barChart(d.messages_7d)),
       h("div.stat-pair", null, rank("En hareketli kanallar", d.top_channels.map(c => [icon("hash", 16), c.name, c.count]), d.top_channels[0]?.count), rank("En çok yazanlar", d.top_members.map(m => [avatar(m.user, 24), m.user.name, m.count]), d.top_members[0]?.count)),
       h("p.muted", null, "Yalnızca görebildiğin kanallar sayılır."));
@@ -478,7 +514,7 @@ function danger(ctx) {
   const remove = button("Sunucuyu kalıcı olarak sil", busy(async () => { await api.del(`/servers/${ctx.id}`); toast(`${name} silindi.`, { kind: "ok" }); }), { kind: "danger", icon: "trash-2" });
   remove.disabled = true;
   add(ctx.el, h("section.stat-card", null, h("h3", null, "Sahipliği devret"), h("p", null, "Yeni sahip her şeyi yönetebilir ve sunucuyu silebilir. Sen üye olarak kalırsın."),
-      button("Yeni sahibi seç", busy(async e => { const b = e.currentTarget, m = await loadMembers(ctx.id); personPicker(b, [...m.values()].map(x => x.user).filter(u => u.id !== S.me.id), ctx.id, u => transfer(ctx, u)); }), { icon: "crown", kind: "at-start" })),
+      button("Yeni sahibi seç", busy(async e => { const b = e.currentTarget, m = await loadMembers(ctx.id); personPicker(b, [...m.values()].map(x => x.user).filter(u => u.id !== ctx.server.owner_id), ctx.id, u => transfer(ctx, u)); }), { icon: "crown", kind: "at-start" })),
     h("section.stat-card", null, h("h3", null, "Sunucuyu sil"), h("p", null, "Bütün kanallar, mesajlar, roller ve emojiler herkes için silinir. Geri alınamaz."),
       field(`Onaylamak için sunucunun adını yaz: ${name}`, input), h("div", null, remove)));
 }

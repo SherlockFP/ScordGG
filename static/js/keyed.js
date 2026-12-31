@@ -31,7 +31,7 @@ export function keyed(el) {
   };
 }
 /** Kartta görünen her şeyin imzası. */
-export const userSig = u => `${u.name}|${u.avatar}|${u.accent}|${u.status}|${u.color || ""}|${u.custom?.emoji}|${u.custom?.text}|${u.activity?.type}|${u.activity?.name}|${u.activity?.channel_id}`;
+export const userSig = u => `${u.name}|${u.avatar}|${u.accent}|${u.status}|${u.color || ""}|${u.custom?.emoji}|${u.custom?.text}|${u.activity?.type}|${u.activity?.name}|${u.activity?.details}|${u.activity?.channel_id}`;
 /** Art arda gelen olayları tek çizime toplar; cancel() ile iptal edilir. */
 export function batch(fn, ms = 60) {
   let t = 0;

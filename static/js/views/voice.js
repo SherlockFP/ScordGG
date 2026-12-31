@@ -8,6 +8,8 @@ import * as engine from "../voice/engine.js";
 import { mic } from "../voice/mic.js";
 import { MIC_TEXT, soundboard, voiceStage } from "../voice/stage.js";
 import { above } from "../voice/watch.js";
+import { openMusic } from "./music.js";
+import { cameraDialog, screenDialog } from "../voice/share.js";
 
 export const V = engine.V;
 export { voiceStage };
@@ -32,7 +34,7 @@ export function toggleMute() {
 export function toggleDeaf() {
   const deaf = !V.deaf;
   if (deaf) mutedBefore = V.muted;
-  engine.setAudio({ deaf, muted: deaf || mutedBefore }); play(deaf ? "mute" : "unmute");
+  engine.setAudio({ deaf, muted: deaf || mutedBefore }); play(deaf ? "deafen" : "undeafen");
 }
 const captureError = (e, what) => {
   if (e.name === "NotAllowedError") { if (what === "Kamera") toast("Kamera izni kapalı. Adres çubuğundaki site izinlerinden açabilirsin.", { kind: "error" }); return; } // ekran seçiminden vazgeçmek hata değildir
@@ -43,15 +45,23 @@ const mayStream = () => {
   if (!can(channel(V.channelId)?.server_id, PERM.STREAM)) return toast("Bu sunucuda görüntü paylaşma yetkin yok.", { kind: "error" }), false;
   return true;
 };
-export async function toggleCamera() {
+/** Seçim penceresini atlayıp son ayarlarla başlatır → başladı mı */
+const beginCamera = () => mayStream() && engine.startCamera().then(() => V.video, e => { captureError(e, "Kamera"); return false; });
+export const beginScreen = () => {
+  if (!mayStream()) return false;
+  if (!navigator.mediaDevices?.getDisplayMedia) return toast("Bu tarayıcı ekran paylaşımını desteklemiyor.", { kind: "error" }), false;
+  return engine.startScreen().then(() => V.screen, e => { captureError(e, "Ekran paylaşımı"); return false; });
+};
+/** ask: ilk açılışta kalite penceresini göster. Görüntülü aramada sorulmaz. */
+export async function toggleCamera({ ask = true } = {}) {
   if (V.video) return engine.stopCamera();
-  if (mayStream()) await engine.startCamera().catch(e => captureError(e, "Kamera"));
+  if (!mayStream()) return;
+  if (!ask || pref("camQuick")) await beginCamera(); else cameraDialog(beginCamera);
 }
 export async function toggleScreen() {
   if (V.screen) return engine.stopScreen();
   if (!mayStream()) return;
-  if (!navigator.mediaDevices?.getDisplayMedia) return toast("Bu tarayıcı ekran paylaşımını desteklemiyor.", { kind: "error" });
-  await engine.startScreen().catch(e => captureError(e, "Ekran paylaşımı"));
+  if (pref("screenQuick") || !navigator.mediaDevices?.getDisplayMedia) await beginScreen(); else screenDialog(beginScreen);
 }
 export function setUserVolume(userId, percent) { setPref("userVolumes", { ...pref("userVolumes"), [userId]: percent }); }
 
@@ -64,11 +74,11 @@ export async function startCall(id, { video = false } = {}) {
   const ch = channel(id);
   if (!ch) return;
   goChannel(id);
-  if (V.channelId === id) return video && !V.video ? toggleCamera() : undefined;
+  if (V.channelId === id) return video && !V.video ? toggleCamera({ ask: false }) : undefined;
   const calling = !S.voice.get(id)?.length;
   await joinVoice(id);
   if (V.channelId !== id) return;
-  if (video && !V.video) toggleCamera();
+  if (video && !V.video) toggleCamera({ ask: false });
   if (!calling) return;
   play("ring"); rang = id;
   ring = { id, loop: setInterval(play, 3000, "ring"), timer: setTimeout(() => {
@@ -107,6 +117,7 @@ on("offline", () => closeIncoming());
 
 // ── Olaylar: sesler, bildirimler ──
 let present = null; // kanaldakiler; null = henüz ilk liste gelmedi
+let live = null; // yayında olanlar
 on("voice_joined", d => { if (d.channel_id === V.channelId && !present) { present = new Set([...d.peers, S.me.id]); play("join"); } });
 on("voice", d => {
   if (d.states.some(s => s.user.id !== S.me.id) && d.channel_id === rang) { rang = 0; stopRinging(); }
@@ -114,10 +125,12 @@ on("voice", d => {
   if (d.channel_id !== V.channelId || !present) return;
   const now = new Set(d.states.map(s => s.user.id));
   if ([...now].some(id => !present.has(id))) play("join"); else if ([...present].some(id => !now.has(id))) play("leave");
-  present = now;
+  const on = new Set(d.states.filter(s => s.screen).map(s => s.user.id));
+  if (live && [...on].some(id => !live.has(id))) play("stream"); else if (live && [...live].some(id => !on.has(id) && now.has(id))) play("streamEnd");
+  live = on; present = now;
 });
 let shownMic = "", talk = 0, warned = false;
-on("voice:me", () => { if (!V.channelId) { present = null; stopRinging(); } if (!V.muted) warned = false; });
+on("voice:me", () => { if (!V.channelId) { present = live = null; stopRinging(); } if (!V.muted) warned = false; });
 on("voice_kicked", d => {
   const ch = channel(d.channel_id), called = rang === d.channel_id && d.reason === "removed";
   stopRinging();
@@ -127,6 +140,7 @@ on("voice_kicked", d => {
   else { play("end"); toast(ch && !ch.server_id ? "Arama sona erdi." : "Ses kanalından çıkarıldın."); }
 });
 on("voice:mic", state => { if (state !== shownMic && MIC_TEXT[state]) toast(MIC_TEXT[state], { kind: "error", ms: 8000 }); if (state !== "pending") shownMic = state; });
+on("voice_stop", d => toast(d.what === "screen" ? `Yayının ${d.by.name} tarafından durduruldu.` : `Kameran ${d.by.name} tarafından kapatıldı.`));
 on("sound", d => { if (d.channel_id === V.channelId && !V.deaf) playSound(d.sound); });
 // Kapalı mikrofona konuşan kişiye bir kez haber ver
 on("voice:mic-voice", voice => {
@@ -173,15 +187,18 @@ function statsPop(anchor) {
   const box = h("div.stats-pop");
   const draw = () => {
     const s = V.stats, list = Object.entries(s.peers || {});
-    fill(box, h("header", null, h("h3", null, "Bağlantı ayrıntıları"), h("strong", { class: grade(s) }, s.rtt === null || s.rtt === undefined ? `${S.ping ?? "?"} ms` : `${s.rtt} ms`)),
+    fill(box, h("header", null, h("h3", null, "Bağlantı ayrıntıları"), s.rtt === null || s.rtt === undefined ? null : h("strong", { class: grade(s) }, `${s.rtt} ms`)),
       history.length > 1 && pingLine(),
-      list.length ? h("table", null, h("thead", null, h("tr", null, ["Kişi", "Ping", "Titreme", "Kayıp", "Tampon", "Gelen"].map(t => h("th", { scope: "col" }, t)))),
-        h("tbody", null, list.map(([id, p]) => h("tr", null, h("th", { scope: "row" }, h("span", null, avatar(user(+id), 22), h("b.ellipsis", null, user(+id).name))), h("td", { class: grade(p) }, `${p.rtt} ms`), h("td", null, `${p.jitter} ms`), h("td", null, `%${(p.loss * 100).toFixed(p.loss && p.loss < .1 ? 1 : 0)}`), h("td", null, `${p.buffer} ms`), h("td", null, `${p.bitrate} kbps`)))))
-        : h("p.muted", null, "Kanalda senden başkası yok. Görünen değer sunucuya olan pingin."),
+      h("ul.ping-list", null, list.map(([id, p]) => h("li", null, icon(p.relay ? "route" : "arrow-right-left", 16), h("span", null, `${user(+id).name}: `, h("b", { class: grade(p) }, `${p.rtt} ms`), `, ${p.relay ? "aktarmalı (TURN)" : "doğrudan (P2P)"}`))),
+        !list.length && h("li", null, icon("user-round", 16), "Tek başınasın. Biri gelince aranızdaki gecikme burada yazar."),
+        h("li", null, icon("message-circle", 16), S.ping === null ? "Sunucu: bağlı değil" : `Sunucu: ${S.ping} ms (mesajlar için)`)),
+      list.length ? h("table", null, h("thead", null, h("tr", null, ["Kişi", "Titreme", "Kayıp", "Tampon", "Gelen"].map(t => h("th", { scope: "col" }, t)))),
+        h("tbody", null, list.map(([id, p]) => h("tr", null, h("th", { scope: "row" }, h("span", null, avatar(user(+id), 22), h("b.ellipsis", null, user(+id).name))), h("td", null, `${p.jitter} ms`), h("td", null, `%${(p.loss * 100).toFixed(p.loss && p.loss < .1 ? 1 : 0)}`), h("td", null, `${p.buffer} ms`), h("td", null, `${p.bitrate} kbps`)))))
+        : h("p.muted", null, "Ses kişiden kişiye gider, sunucuya olan pingin sesini etkilemez."),
       list.length ? h("p.muted", null, [`Gönderilen ses kişi başı en çok ${Math.max(...list.map(([, p]) => p.target))} kbps`, list.some(([, p]) => p.red) && "kayıp onarımı açık"].filter(Boolean).join(", ") + ".") : null, list.length ? routeNote(list) : null);
   };
   draw();
-  const off = on("voice:stats", draw);
+  const off = on("voice:stats pong", draw);
   above(popover(anchor, box, { side: "top", onclose: off }).el, anchor);
 }
 
@@ -192,17 +209,16 @@ export function voiceDock() {
   const cam = iconButton("video", "", busy(toggleCamera)), screen = iconButton("monitor-up", "", busy(toggleScreen));
   const el = h("section.voice-dock", { hidden: true, "aria-label": "Ses bağlantısı" },
     h("div.vd-top", null, h("div.vd-main", null, status, room), iconButton("phone-off", "Ayrıl", leaveVoice, { class: "vd-leave" })),
-    h("div.vd-acts", null, cam, screen, iconButton("music", "Ses efektleri", e => soundboard(e.currentTarget))));
+    h("div.vd-acts", null, cam, screen, iconButton("music", "Ses efektleri", e => soundboard(e.currentTarget)), iconButton("disc-3", "Müzik botu", () => openMusic())));
   const set = (b, on, ic, label) => { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", label); b.dataset.tip = label; b.replaceChildren(icon(ic)); };
   const stats = () => {
-    const ms = V.stats.rtt ?? S.ping, g = V.status === "connected" ? grade(V.stats) : "bekliyor";
-    status.dataset.grade = g; ping.textContent = V.status === "connected" && ms !== null ? `${ms} ms` : "";
+    const ms = V.stats.rtt ?? null, on = V.status === "connected", alone = on && (S.voice.get(V.channelId)?.length || 0) < 2 && !ringing();
+    status.dataset.grade = on ? grade(V.stats) : "bekliyor"; line.textContent = alone ? "Tek başınasın" : ringing() ? "Aranıyor…" : STATUS[V.status] || ""; ping.textContent = on && ms !== null ? `${ms} ms` : "";
   };
   const draw = () => {
     const ch = channel(V.channelId);
     el.hidden = !ch;
     if (!ch) return;
-    line.textContent = ringing() ? "Aranıyor…" : STATUS[V.status] || "";
     room.textContent = [channelName(ch), serverOf(ch)?.name].filter(Boolean).join(" / ");
     const allowed = can(ch.server_id, PERM.STREAM);
     cam.hidden = !allowed; screen.hidden = !allowed || !navigator.mediaDevices?.getDisplayMedia;
@@ -211,7 +227,7 @@ export function voiceDock() {
     stats();
   };
   on("voice:me voice:ringing channel_update server_update ready", draw);
-  on("voice:stats pong", () => V.channelId && stats());
+  on("voice:stats voice", () => V.channelId && stats());
   draw();
   return el;
 }

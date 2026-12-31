@@ -1,0 +1,148 @@
+// Yayın ve kamera seçenekleri: başlatma pencereleri, yayındayken açılan kutu, gerçek değerler ve kendi görüntünün küçük penceresi.
+import { S, channel, on, pref, setPref, user } from "../store.js";
+import { goChannel } from "../router.js";
+import { avatar, button, busy, field, fill, h, icon, iconButton, modal, popover, range, segmented, select, setIcon, toggle } from "../ui.js";
+import { V, captureShape, screenHasSound, smoothScreen, stopCamera, stopScreen } from "./engine.js";
+import { CAM_FPS, MAX_KBPS, SCREEN_FPS, SIZES, videoBitrate } from "./tune.js";
+
+const SIZE_NAME = { "4k": "4K", kaynak: "Kaynak" }, sizeName = id => SIZE_NAME[id] || id;
+const mbps = kbps => (kbps / 1000).toLocaleString("tr", { maximumFractionDigits: kbps < 10_000 ? 1 : 0 });
+const others = () => (S.voice.get(V.channelId) || []).filter(s => s.user.id !== S.me.id).length;
+
+/** Ekranın yenileme hızı, art arda karelerin arasından ölçülür. Tarayıcı bunu başka yoldan söylemez. */
+let hz = 0;
+async function measureHz() {
+  const at = []; for (let i = 0; i < 24; i++) at.push(await new Promise(requestAnimationFrame));
+  const gaps = at.slice(1).map((t, i) => t - at[i]).sort((a, b) => a - b);
+  return hz = Math.round(1000 / gaps[11]);
+}
+/** Etiketli bölmeli seçim; dar ekranda alt satıra taşar. */
+const row = (label, options, value, onchange) => h("div.share-row", null, h("span.field-label", null, label), segmented(options, value, onchange, label));
+/** İçerik ekranda kaldığı sürece tercih değişince yeniler. */
+const follow = (el, fn) => { fn(); const off = on("prefs", key => el.isConnected ? fn(key) : off()); return el; };
+const autoRate = () => { const [w, h] = SIZES[pref("screenSize")] || [screen.width * devicePixelRatio, screen.height * devicePixelRatio]; return Math.round(videoBitrate(w, h, pref("screenFps")) / 1000); };
+
+/** Yayının bütün seçenekleri. Değişiklik anında saklanır, süren yayına da anında uygulanır. */
+export function screenOptions() {
+  const mode = h("small"), rate = h("div.share-rate"), note = h("p.share-note"), sound = h("div");
+  let manual = null;
+  const drawRate = () => {
+    const kbps = pref("screenKbps"), auto = `Otomatik (${mbps(autoRate())} Mbps)`;
+    if (manual === !!kbps) { rate.querySelector("button").textContent = auto; return; } // sürgü sürüklenirken yerinde kalsın
+    manual = !!kbps;
+    fill(rate, row("Bit hızı", [["oto", auto], ["elle", "Elle ayarla"]], kbps ? "elle" : "oto", v => setPref("screenKbps", v === "elle" ? pref("screenKbps") || Math.max(500, Math.round(autoRate() / 500) * 500) : 0)),
+      kbps ? range("İzleyici başına en çok", kbps / 1000, { min: .5, max: MAX_KBPS / 1000, step: .5, unit: " Mbps", onchange: v => setPref("screenKbps", v * 1000) }) : null);
+  };
+  const drawNote = () => {
+    const n = others(), total = (pref("screenKbps") || autoRate()) * n;
+    fill(note, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcın ve monitörünün yenileme hızı${hz ? ` (bu ekranda yaklaşık ${hz} Hz)` : ""} sınırlar.`, n > 1 ? ` Yayın her izleyiciye ayrı gider: ${n} kişi izlerse ${mbps(pref("screenKbps") ? total : total / Math.max(1, n / 2))} Mbps'ye kadar yükleme hızı kullanır.` : ""));
+  };
+  const drawSound = () => {
+    const stuck = V.screen && !screenHasSound();
+    fill(sound, toggle("Sistem sesini de paylaş", pref("screenAudio"), v => setPref("screenAudio", v), stuck ? "Bu yayının kaynağı sesle seçilmedi. Açarsan bir sonraki yayında geçerli olur." : "Tarayıcının kaynak penceresinde de ses kutusu işaretli olmalı."));
+  };
+  const el = h("div.share-opts", null,
+    row("Görüntü kalitesi", Object.keys(SIZES).map(id => [id, sizeName(id)]), pref("screenSize"), v => setPref("screenSize", v)),
+    row("Kare hızı (FPS)", SCREEN_FPS.map(n => [n, n]), pref("screenFps"), v => setPref("screenFps", +v)),
+    h("div.share-row", null, row("Öncelik", [["oto", "Otomatik"], ["netlik", "Netlik"], ["akici", "Akıcılık"]], pref("screenMode"), v => setPref("screenMode", v)), mode),
+    rate, sound, note);
+  if (!hz) measureHz().then(() => el.isConnected && drawNote());
+  drawSound();
+  return follow(el, key => {
+    if (key && !key.startsWith("screen")) return;
+    mode.textContent = `${pref("screenMode") === "oto" ? `Şu an ${smoothScreen() ? "akıcılık" : "netlik"}. ` : ""}${smoothScreen() ? "Bağlantı yetmezse çözünürlük düşer, hareket akıcı kalır." : "Bağlantı yetmezse kare hızı düşer, yazılar keskin kalır."}`;
+    drawRate(); drawNote();
+  });
+}
+const quick = (key, what) => toggle("Hızlı başlat", pref(key), v => setPref(key, v), `Bu pencere açılmadan son seçimlerinle ${what}.`);
+const summary = () => `${sizeName(pref("screenSize"))}, ${pref("screenFps")} fps`;
+
+/** Yayın başlamadan sorar. start() başlayamazsa ya da vazgeçilirse false döndürür ve pencere açık kalır. */
+export function screenDialog(start) {
+  const m = modal({ title: "Ekranını paylaş", subtitle: "Hangi ekranı ya da pencereyi göstereceğini bir sonraki adımda tarayıcın sorar.", body: [screenOptions(), quick("screenQuick", "yayın başlar")], size: "share",
+    actions: [{ label: "Vazgeç" }, { label: "Paylaşımı başlat", kind: "primary", icon: "monitor-up", run: start }] });
+  m.el.querySelector("footer .primary").focus({ preventScroll: true });
+}
+/** Yayın düğmesinin yanındaki ok. */
+export function screenPop(anchor, start) {
+  const p = popover(anchor, h("div.share-pop", null, h("h3", null, V.screen ? "Yayın ayarları" : "Ekranını paylaş"), h("p.muted", null, V.screen ? "Değişiklikler süren yayına hemen uygulanır." : "Seçtiklerin bir sonraki yayında geçerli olur."),
+    screenOptions(), quick("screenQuick", "yayın başlar"),
+    V.screen ? button("Yayını durdur", () => { p.close(); stopScreen(); }, { icon: "monitor-off", kind: "danger wide" }) : button(`Hemen başlat (${summary()})`, busy(async () => { if (await start() !== false) p.close(); }), { icon: "zap", kind: "primary wide" })), { side: "top" });
+  if (!V.screen) { const label = p.el.querySelector(".btn.primary span"); follow(p.el, () => { label.textContent = `Hemen başlat (${summary()})`; }); }
+}
+
+const camRow = () => [row("Görüntü kalitesi", Object.keys(SIZES).filter(id => !["1440p", "kaynak"].includes(id)).map(id => [id, sizeName(id)]), pref("camSize"), v => setPref("camSize", v)),
+  row("Kare hızı (FPS)", CAM_FPS.map(n => [n, n]), pref("camFps"), v => setPref("camFps", +v))];
+export const cameraOptions = () => h("div.share-opts", null, camRow());
+
+/** Kamera açılmadan önce: önizleme, aygıt, kalite. Önizleme kimseye gitmez. */
+export function cameraDialog(start) {
+  let stream = null, turn = 0;
+  const video = h("video", { muted: true, playsInline: true, autoplay: true }), off = h("div.cam-off", null, icon("video-off", 26), h("span", null, "Kamera açılıyor…")), real = h("small.cam-real"), device = h("div");
+  const stop = () => { turn++; stream?.getTracks().forEach(t => t.stop()); stream = null; };
+  const view = h("div.cam", null, video, off, real);
+  const open = async () => {
+    stop(); const mine = turn;
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: captureShape("cam", pref("cameraId")) });
+      if (mine !== turn) return s.getTracks().forEach(t => t.stop());
+      stream = s; video.srcObject = s; view.classList.add("on");
+      const { width, height, frameRate } = s.getVideoTracks()[0].getSettings();
+      real.textContent = `Kameranın verdiği: ${width}×${height}, ${Math.round(frameRate)} fps`;
+      const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && d.deviceId);
+      if (list.length > 1) fill(device, field("Kamera", select([["", "Sistem varsayılanı"], ...list.map((d, i) => [d.deviceId, d.label || `Kamera ${i + 1}`])], pref("cameraId"), v => setPref("cameraId", v))));
+    } catch (e) { if (mine === turn) { view.classList.remove("on"); real.textContent = ""; off.lastChild.textContent = e.name === "NotAllowedError" ? "Kamera izni kapalı. Adres çubuğundan açabilirsin." : e.name === "NotFoundError" ? "Kamera bulunamadı." : "Kamera açılamadı. Başka bir uygulama kullanıyor olabilir."; } }
+  };
+  const unwatch = on("prefs", key => ["cameraId", "camSize", "camFps"].includes(key) && open());
+  const m = modal({ title: "Kamera", subtitle: "Kameran seçtiğini desteklemiyorsa en yakın değere iner.", body: [view, device, cameraOptions(), quick("camQuick", "kamera açılır")], size: "share",
+    onclose: () => { unwatch(); stop(); }, actions: [{ label: "Vazgeç" }, { label: "Kamerayı aç", kind: "primary", icon: "video", run: () => { stop(); return start(); } }] });
+  m.el.querySelector("footer .primary").focus({ preventScroll: true });
+  open();
+}
+/** Kamera düğmesinin yanındaki menünün kalite satırları. */
+export const cameraItems = () => [{ title: "Kamera kalitesi" }, ...Object.keys(SIZES).filter(id => !["1440p", "kaynak"].includes(id)).map(id => ({ label: sizeName(id), checked: pref("camSize") === id, run: () => setPref("camSize", id) })),
+  { title: "Kare hızı" }, ...CAM_FPS.map(n => ({ label: `${n} fps`, checked: pref("camFps") === n, run: () => setPref("camFps", n) }))];
+
+// ── Gerçek değerler ──
+const LIMIT = { cpu: "işlemci yetişmediği için kısılıyor", bandwidth: "bağlantı yettiği kadar" };
+const outs = role => Object.entries(V.stats.peers || {}).map(([id, p]) => [+id, p.video?.out[role]]).filter(([, v]) => v);
+/** Kutucuktaki ölçüm: başkasının görüntüsünde bize gelen, kendimizinkinde giden (izleyen yoksa yakalanan). */
+export function measured(id, role) {
+  if (id !== S.me.id) return V.stats.peers?.[id]?.video?.in[role] || null;
+  const best = outs(role).filter(([, v]) => v.kbps > 0).sort((a, b) => b[1].kbps - a[1].kbps)[0];
+  return best ? best[1] : V.stats.capture?.[role] || null;
+}
+export const metaParts = v => v && v.w ? [`${v.w}×${v.h}`, v.fps !== null && `${v.fps} fps`, v.kbps && `${mbps(v.kbps)} Mbps`, v.codec].filter(Boolean) : [];
+export function streamInfo(anchor, id, role) {
+  const box = h("div.share-info"), me = id === S.me.id, line = (label, text) => h("div", null, h("dt", null, label), h("dd", null, text));
+  const draw = () => {
+    const got = measured(id, role), cap = V.stats.capture?.[role], list = me ? outs(role) : [], kbps = role === "screen" && pref("screenKbps");
+    fill(box, h("h3", null, me ? role === "screen" ? "Yayının" : "Kameran" : role === "screen" ? `${user(id).name} yayında` : user(id).name),
+      h("dl", null, me ? [line("Seçtiğin", `${sizeName(pref(`${role}Size`))}, ${pref(`${role}Fps`)} fps${kbps ? `, en çok ${mbps(kbps)} Mbps` : ""}`), cap && line("Yakalanan", metaParts(cap).join(", ")),
+        list.map(([uid, v]) => h("div", null, h("dt", null, avatar(user(uid), 20), h("span.ellipsis", null, user(uid).name)), h("dd", null, v.kbps ? metaParts(v).join(", ") : "şu an izlemiyor", v.kbps > 0 && LIMIT[v.limit] ? h("small", null, LIMIT[v.limit]) : null))), !list.length && line("Giden", "henüz izleyen yok")]
+        : line("Sana gelen", got ? metaParts(got).join(", ") || "ilk kare bekleniyor" : "ölçülüyor")),
+      h("p.share-note", null, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcı ve ${me ? "monitörünün" : "yayıncının monitörünün"} yenileme hızı sınırlar. ${role === "screen" ? "Ekran hareketsizken yeni kare üretilmez, sayı düşer." : ""}`)));
+  };
+  draw();
+  const off = on("voice:stats", draw);
+  popover(anchor, box, { onclose: off });
+}
+
+// ── Kendi görüntün ── başka bir kanala geçince de yayında olduğun gözünün önünde kalır
+let closed = false;
+const video = h("video", { muted: true, autoplay: true, playsInline: true }), label = h("span.ellipsis"), stopBtn = iconButton("monitor-off", "Durdur", e => { e.stopPropagation(); V.screen ? stopScreen() : stopCamera(); }, { class: "small" });
+const self = h("section.self-view", { hidden: true, "aria-label": "Kendi görüntün" }, h("button.self-open", { type: "button", "aria-label": "Yayına dön", onclick: () => goChannel(V.channelId) }, video),
+  h("div.self-bar", null, label, stopBtn, iconButton("x", "Küçük pencereyi gizle", () => { closed = true; drawSelf(); }, { class: "small" })));
+document.body.append(self);
+function drawSelf() {
+  const stream = V.local.screen || V.local.cam;
+  if (!stream) closed = false;
+  self.hidden = !stream || closed || !pref("selfPreview") || S.route.channelId === V.channelId || !channel(V.channelId);
+  const show = self.hidden ? null : stream;
+  if (video.srcObject !== show) { video.srcObject = show; if (show) video.play().catch(() => {}); }
+  self.classList.toggle("mirror", !V.local.screen);
+  label.textContent = V.local.screen ? "Yayındasın" : "Kameran açık";
+  const stop = V.local.screen ? "Yayını durdur" : "Kamerayı kapat"; stopBtn.setAttribute("aria-label", stop); stopBtn.dataset.tip = stop; setIcon(stopBtn, V.local.screen ? "monitor-off" : "video-off");
+}
+on("voice:me voice:media route ready", drawSelf);
+on("prefs", key => key === "selfPreview" && drawSelf());

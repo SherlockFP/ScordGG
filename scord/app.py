@@ -9,7 +9,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import (assets, auth, automod, cloud, community, daily, db, dms, gallery, games, legacy, media, messages, p2p, party, progress, role_panels, saved, scheduled, servers, social, storage, voice, ws)
+from . import (assets, auth, automod, cloud, community, daily, db, dms, gallery, games, legacy, looks, media, messages, moderation, music, p2p, party, progress, role_panels, saved, scheduled, server_backup, servers, social, storage, voice, ws)
+from . import admin  # servers, automod yüklendikten sonra içe aktarılabilir (döngü)
 from .core import same_origin
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -58,8 +59,9 @@ class BodyLimit:
 app.add_middleware(BodyLimit)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
+# img-src https: mesajdaki görsel bağlantıları için (tıklayınca ya da tercih açıksa yüklenir); translate: çeviriyi tarayıcı doğrudan ister
 CSP = ("default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self' data: blob: https://*.giphy.com https://i.ytimg.com; media-src 'self' blob:; connect-src 'self'; frame-src https://www.youtube.com "
+       "img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://translate.googleapis.com; frame-src https://www.youtube.com "
        "https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 
 
@@ -102,7 +104,7 @@ async def not_text(_, exc):  # tek kalmış UTF-16 yarısı (\ud800) ne kaydedil
     return JSONResponse({"detail": "Metinde geçersiz bir karakter var."}, 422)
 
 
-for module in (auth, servers, messages, dms, social, community, automod, progress, role_panels, games, party, daily, media, voice, ws, saved, scheduled, gallery, storage):
+for module in (auth, servers, messages, moderation, admin, server_backup, dms, social, community, automod, progress, role_panels, games, party, daily, media, music, voice, ws, saved, scheduled, gallery, storage, looks):
     app.include_router(module.api)
 
 

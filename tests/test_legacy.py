@@ -22,6 +22,7 @@ ROOMS = {
            "channel_permissions": {"ch-duyuru": {"member": {"deny": ["send_messages"]}, "admin": {"allow": ["send_messages"]}}},
            "peer_roles": {OWNER: "admin", MEMBER: "vip"},
            "pinned_messages": [{"id": "m1"}],
+           "channel_backgrounds": {"ch-genel": PNG, "ch-duyuru": "https://ornek.com/a.png", "silinmis": PNG, "ch-ses": 5},
            "messages": {"ch-genel": [msg("m1", OWNER, "Kağan", "İlk mesaj", "23:50"), msg("m2", MEMBER, "Ece", "selam", "00:10", replyTo={"messageId": "m1"}),
                                      msg("m3", "id_baskasi", "Misafir", "Bir dosya paylaşıldı.", "09:00", attachment=PNG), "bozuk", {"id": ["x"]},
                                      msg("m4", "id_baskasi", "Misafir", None, None)],
@@ -54,6 +55,8 @@ class LegacyTest(ApiTest):
         self.assertTrue(s["icon"].startswith("/uploads/"))
         chans = {c["name"]: c for c in s["channels"]}
         self.assertEqual(set(chans), {"genel", "duyurular", "sesli", "eski-kanal"})
+        self.assertTrue(chans["genel"]["background"]["url"].startswith("/uploads/"))
+        self.assertIsNone(chans["duyurular"]["background"])
         guest.post(f"/channels/{chans['duyurular']['id']}/messages", {"content": "x"}, code=403)
         page = guest.get(f"/channels/{chans['genel']['id']}/messages")["messages"]
         by = {m["content"] or "dosya": m for m in page}

@@ -1,10 +1,12 @@
 // Başlangıç: oturumu kontrol eder, giriş ekranını ya da uygulamayı açar.
 import * as api from "./api.js";
-import { S, emit, on, pref, putUser } from "./store.js";
+import { S, emit, on, putUser } from "./store.js";
 import { connect, disconnect } from "./socket.js";
 import { $, button, field, fill, h, iconButton, setIcon, toast } from "./ui.js";
 import { parse } from "./router.js";
 import { mountShell } from "./shell.js";
+import { applyPrefs } from "./look.js";
+import { importOld } from "./legacy-prefs.js";
 import "./notify.js";
 import "./switcher.js";
 import "./views/chat.js";
@@ -20,25 +22,6 @@ import "./views/word.js";
 
 const app = $("#app");
 let shell = null;
-
-export function applyPrefs() {
-  const root = document.documentElement, st = S.me?.settings || JSON.parse(localStorage.getItem("scord_look") || "{}");
-  const get = k => S.me ? pref(k) : st[k];
-  root.dataset.theme = get("theme") || "klasik";
-  root.dataset.motion = get("motion") || "tam";
-  root.dataset.density = get("density") || "rahat";
-  document.body.dataset.bg = get("background") || "yok";
-  root.style.setProperty("--msg-size", `${get("fontSize") || 15}px`);
-  const accent = get("accent");
-  if (accent) {
-    root.style.setProperty("--accent", accent);
-    const [r, g, b] = [1, 3, 5].map(i => parseInt(accent.slice(i, i + 2), 16) / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
-    root.style.setProperty("--on-accent", .2126 * r + .7152 * g + .0722 * b > .18 ? "#15120b" : "#fff");
-    root.style.setProperty("--accent-grad", "none");
-  } else { root.style.removeProperty("--accent-grad"); root.style.removeProperty("--accent"); root.style.removeProperty("--on-accent"); }
-  if (S.me) localStorage.setItem("scord_look", JSON.stringify(Object.fromEntries(["theme", "motion", "density", "background", "fontSize", "accent"].map(k => [k, pref(k)]))));
-}
-on("prefs me_update ready", applyPrefs);
 
 function authScreen(mode = "login") {
   shell?.(); shell = null;
@@ -72,13 +55,15 @@ function authScreen(mode = "login") {
 }
 
 function start() {
-  fill(app, h("div.splash", null, h("img.logo", { src: "/static/logo.svg", width: 72, height: 72, alt: "" }), h("span.muted", { role: "status" }, "Bağlanıyor…")));
+  const note = h("span.muted", { role: "status" }, "Bağlanıyor…");
+  setTimeout(() => { if (note.isConnected) note.textContent = navigator.onLine ? "Sunucuya ulaşılamıyor, yeniden deneniyor. Sunucu uykudan uyanıyorsa bir dakika sürebilir." : "İnternet bağlantın yok. Bağlanınca kendiliğinden açılır."; }, 8000);
+  fill(app, h("div.splash", null, h("img.logo", { src: "/static/logo.svg", width: 72, height: 72, alt: "" }), note));
   connect();
 }
 
 on("ready", () => {
   S.route = parse();
-  putUser(S.me);
+  putUser(S.me); importOld();
   if (!shell) shell = mountShell(app);
   else if (!["friends", "home"].includes(S.route.name)) emit("route", S.route); // yeniden bağlanınca açık görünüm eksik olanı baştan alır; bu ikisi "ready" ile kendini tazeler, yazılan yazı silinmesin
 });

@@ -22,6 +22,8 @@ export function connect() {
     reconnectTimer = setTimeout(connect, Math.min(15000, 500 * 2 ** retry++) * (0.7 + Math.random() * 0.6));
   };
 }
+/** Kullanıcı isteyince: açık bağlantıyı bırakıp hemen yenisini kurar. */
+export function reconnect() { if (stopped) return; clearTimeout(reconnectTimer); retry = 0; if (ws?.readyState < 2) drop(); clearTimeout(reconnectTimer); connect(); }
 export function disconnect() { stopped = true; clearTimeout(reconnectTimer); clearTimeout(readyTimer); ws?.close(); }
 addEventListener("online", () => { if (!stopped && !S.online && ws?.readyState === 3) { retry = 0; connect(); } });
 

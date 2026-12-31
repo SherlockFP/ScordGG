@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 
 from . import db, hub, legacy, views
-from .core import COOKIE, SESSION_MS, Me, fail, hash_token, limit, new_id, open_session, text
+from .core import COOKIE, SESSION_MS, Me, fail, hash_token, limit, new_id, open_session, site_admins, text
 
 api = APIRouter(prefix="/api/auth")
 
@@ -76,6 +76,8 @@ async def register(body: Credentials, request: Request, response: Response):
     username = body.username.strip().lower()
     if not re.fullmatch(r"[a-z0-9_.]{3,24}", username):
         fail(422, "Kullanıcı adı 3–24 karakter olmalı; harf (a-z), rakam, nokta ve alt çizgi kullanabilirsin.")
+    if username in site_admins():
+        fail(409, "Bu kullanıcı adı ayrılmış. Başka bir ad seç.")
     name = text(body.name or body.username, 32, "Görünen ad")
     if len(body.password) > 200 or (len(body.password) < 8 and not legacy.found(name, body.password)):  # eski sürümde alt sınır yoktu
         fail(422, "Parola 8–200 karakter olmalı.")

@@ -39,6 +39,7 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
   });
   await step("kayıt", async () => { await register(ayse, "ayse", "Ayşe Yılmaz"); });
   await step("arkadaş bağlantısıyla kayıt olup istek gönderme", async () => {
+    await berk.goto(URL); await berk.evaluate(() => { localStorage.setItem("scord_screen_fps", "240"); localStorage.setItem("scord_screen_quality", "4k"); }); // eski sürümden kalan yayın ayarı
     await register(berk, "berk", "Berk Aksoy", "/u/ayse");
     await berk.waitForSelector(".add-card h2"); await berk.shot("arkadas-baglantisi");
     await berk.locator(".add-card button", { hasText: /ekle/i }).click();
@@ -106,6 +107,40 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     await ayse.locator(".bd-bar").getByLabel("Diğer").click(); await ayse.locator(".menu button", { hasText: "Tahtayı temizle" }).click(); await ayse.locator("dialog button", { hasText: "Temizle" }).click(); await berk.locator(".toast", { hasText: "tahtayı temizledi" }).waitFor();
     await berk.mouse.up(); await ayse.waitForTimeout(300); assert.equal(await ink(ayse), false);
     for (const p of [ayse, berk]) await p.evaluate(async () => (await import(document.querySelector("script[type=module]").src.replace("main.js", "") + "views/voice.js")).leaveVoice());
+  });
+  await step("müzik botu: dosya herkeste çalar, sohbet komutu durdurur", async () => {
+    const n = 8000 * 20, wav = Buffer.alloc(44 + n, 128); wav.write("RIFF", 0); wav.writeUInt32LE(36 + n, 4); wav.write("WAVEfmt ", 8); [[16, 16, 4], [1, 20, 2], [1, 22, 2], [8000, 24, 4], [8000, 28, 4], [1, 32, 2], [8, 34, 2]].forEach(([v, at, size]) => wav.writeUIntLE(v, at, size)); wav.write("data", 36); wav.writeUInt32LE(n, 40);
+    const at = (p, file, body) => p.evaluate(`import(document.querySelector("script[type=module]").src.replace("main.js", "") + "${file}").then(m => ${body})`);
+    const room = await at(ayse, "store.js", `m.S.servers.get(${sid}).channels.find(c => c.kind === "voice").id`);
+    for (const p of [ayse, berk]) { await p.goto(`${URL}/#/k/${text}`); await p.waitForSelector(".composer textarea"); await at(p, "views/voice.js", `m.joinVoice(${room})`); }
+    await at(ayse, "views/music.js", 'm.openMusic("ekle")'); const [pick] = await Promise.all([ayse.waitForEvent("filechooser"), ayse.locator(".mp-add .icon-btn").click()]); await pick.setFiles({ name: "Gece_Sarkisi.wav", mimeType: "audio/wav", buffer: wav });
+    await berk.locator(".mp:visible", { hasText: "Gece Sarkisi" }).waitFor(); await berk.locator(".mb-row").waitFor(); await ayse.shot("muzik");
+    await ayse.waitForFunction(() => document.querySelector(".mp-seek time:last-child").textContent === "0:20"); // süreyi gerçek ses öğesi bildirir
+    await say(ayse, "!stop"); await berk.locator(".mp").waitFor({ state: "hidden" }); assert.equal(await ayse.locator(".msg", { hasText: "!stop" }).count(), 0);
+    for (const p of [ayse, berk]) await at(p, "views/voice.js", "m.leaveVoice()");
+  });
+  await step("yayın: seçim penceresi, canlı ayar, gerçek değerler, yöneticinin durdurması", async () => {
+    const voice = (p, run) => p.evaluate(`(async () => { const m = await import(document.querySelector("script[type=module]").src.replace("main.js", "") + "views/voice.js"); return (${run})(m); })()`);
+    const room = await voice(ayse, `async () => (await import(document.querySelector("script[type=module]").src.replace("main.js", "") + "store.js")).S.servers.get(${sid}).channels.find(c => c.kind === "voice").id`);
+    for (const p of [ayse, berk]) { await p.goto(`${URL}/#/k/${room}`); await voice(p, `m => m.joinVoice(${room})`); }
+    const until = async ok => { let v; for (let i = 0; i < 40; i++) { v = await voice(ayse, "m => Object.values(m.V.stats.peers)[0]?.video?.in.screen"); if (v && v.fps && ok(v)) return v; await ayse.waitForTimeout(300); } assert.fail(`görüntü beklenen gibi değil: ${JSON.stringify(v)}`); };
+    await berk.bringToFront(); await berk.locator('.vc[aria-label="Ekranını paylaş"]').click();
+    const dlg = berk.locator(".modal.share");
+    for (const v of ["4k", "240"]) await dlg.locator(`[data-value="${v}"][aria-checked="true"]`).waitFor(); // eski ayar taşındı
+    await dlg.locator('[data-value="720p"]').click(); await dlg.locator('[data-value="300"]').click(); await berk.shot("yayin-penceresi");
+    await dlg.locator("footer .primary").click(); await ayse.bringToFront();
+    console.log("  ", JSON.stringify(await until(v => v.h === 720)));
+    assert.ok(await voice(ayse, "m => Object.values(m.V.stats.peers)[0].bitrate > 5"), "yayın sürerken ses kesilmemeli");
+    await ayse.locator(".tile.t-screen .tile-meta", { hasText: "1280×720" }).waitFor(); await ayse.shot("yayin");
+    await berk.bringToFront(); await berk.locator('.vc-more[aria-label="Yayın ayarları"]').click(); await berk.locator('.share-pop [data-value="360p"]').click(); await berk.keyboard.press("Escape");
+    await ayse.bringToFront(); await until(v => v.w === 640); // yayın kesilmeden küçüldü (sahte ekran 640×480 verebilir)
+    await berk.bringToFront(); await berk.goto(`${URL}/#/k/${text}`); await berk.locator(".self-view:visible").waitFor(); await berk.locator(".self-open").click(); await berk.locator(".self-view").waitFor({ state: "hidden" });
+    await ayse.bringToFront(); await ayse.locator(".tile.t-screen").click({ button: "right" }); await ayse.locator(".menu button", { hasText: "Yayınını durdur" }).click();
+    await berk.locator(".toast", { hasText: "tarafından durduruldu" }).waitFor(); await ayse.locator(".tile.t-screen").waitFor({ state: "detached" });
+    await voice(berk, "m => m.leaveVoice()");
+    await ayse.locator(".vs-info", { hasText: "Tek başınasın" }).waitFor(); assert.doesNotMatch(await ayse.locator(".vs-info").textContent() + await ayse.locator(".vd-status").textContent(), / ms/);
+    await ayse.locator(".vd-status").click(); await ayse.locator(".ping-list", { hasText: "ms (mesajlar için)" }).waitFor(); await ayse.keyboard.press("Escape");
+    await voice(ayse, "m => m.leaveVoice()");
   });
   await step("Çiz Bakalım: çizgi karşıda belirir, doğru tahmin turu bitirir", async () => {
     const pixels = p => p.evaluate(() => { const c = document.querySelector(".paint"); return c.getContext("2d").getImageData(0, 0, c.width, c.height).data.reduce((s, v) => (s * 31 + v) | 0, 7); });

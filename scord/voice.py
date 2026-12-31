@@ -77,6 +77,7 @@ def _room_send(cid: int, t: str, d: dict):
 
 def _leave(uid: int, to: int | None = None):
     """Odadan çıkarır. `to`: hemen ardından gireceği kanal (kart iki kez yayınlanmasın, aynı oda kapanmasın)."""
+    from . import music  # music → voice döngüsü
     cid = where.pop(uid, None)
     if cid is None:
         return None
@@ -87,6 +88,8 @@ def _leave(uid: int, to: int | None = None):
             watches.pop(cid, None)
             _end_call(cid)
     _broadcast(cid)
+    if cid != to:
+        music.left(cid, uid)
     if to is None:
         ws.announce(uid)
     return s
@@ -109,6 +112,7 @@ def _closed(c):
 
 @on("voice_join")
 def join(c, d):
+    from . import music  # music → voice döngüsü
     limit(f"vjoin:{c.uid}", 15, 10)
     cid = _id(d["channel_id"])
     ch, p = channel(cid, c.uid, CONNECT)
@@ -132,6 +136,7 @@ def join(c, d):
     if old_cid != cid:
         ws.announce(c.uid)
     c.send("watch", {"channel_id": cid, "state": watches.get(cid), "now": now()})  # boşsa da: yeniden bağlananda bitmiş izleme kalmasın
+    music.joined(c, cid)
     if ch["server_id"] is None:
         if first:
             _start_call(ch, c.uid)
@@ -162,18 +167,25 @@ def voice_state(c, d):
 @on("voice_mod")
 def voice_mod(c, d):
     uid, action = _id(d["user_id"]), d["action"]
-    if action not in ("mute", "unmute", "kick", "move"):
+    if action not in ("mute", "unmute", "kick", "move", "stop_screen", "stop_cam"):
         raise ValueError
     cid = where.get(uid)
     ch = cid and db.one("SELECT * FROM channels WHERE id=?", cid)
     if not ch or not ch["server_id"] or not can_view(ch, c.uid):
         fail(404, "Bu kişi bir ses kanalında değil.")
     sid, s = ch["server_id"], rooms[cid][uid]
-    need(sid, c.uid, TIMEOUT if action.endswith("mute") else MOVE)
+    need(sid, c.uid, MOVE if action in ("kick", "move") else TIMEOUT)
     outrank(sid, c.uid, uid)
     if action.endswith("mute"):
         (silenced.add if action == "mute" else silenced.discard)((sid, uid))
         s["force_muted"] = action == "mute" or not perms(sid, uid) & SPEAK
+        _broadcast(cid)
+    elif action.startswith("stop"):
+        what = "screen" if action == "stop_screen" else "video"
+        if not s[what]:
+            return
+        s[what] = False  # kart hemen güncellenir: istemcisi kapatmasa da izleyenlerde kutucuk kalkar
+        s["conn"].send("voice_stop", {"channel_id": cid, "what": what, "by": views.user(c.uid)})
         _broadcast(cid)
     elif action == "kick":
         drop_user(uid)
@@ -187,7 +199,7 @@ def voice_mod(c, d):
             return
         _leave(uid)
         s["conn"].send("voice_kicked", {"reason": "moved", "channel_id": dest["id"]})  # istemci bu kanala kendisi katılır
-    audit(sid, c.uid, {"mute": "Mikrofonu kapattı", "unmute": "Mikrofonu açtı", "kick": "Sesten çıkardı", "move": "Ses kanalını değiştirdi"}[action],
+    audit(sid, c.uid, {"mute": "Mikrofonu kapattı", "unmute": "Mikrofonu açtı", "kick": "Sesten çıkardı", "move": "Ses kanalını değiştirdi", "stop_screen": "Yayınını durdurdu", "stop_cam": "Kamerasını kapattı"}[action],
           views.user(uid)["name"])
 
 
@@ -221,6 +233,9 @@ def _start_call(ch, uid: int):
     messages._mark_read(cid, uid, msg["id"])
     calls[cid] = {"message": msg["id"], "at": now(), "name": caller["name"], "answered": False, "from": uid, "done": {uid}}
     hub.push(_members(cid), "call", {"channel_id": cid, "from": caller}, skip=uid)
+    for other in _members(cid):  # telefonu yine çalar; arayan yalnızca neden yanıt gelmediğini bilsin
+        if ch["kind"] == "dm" and other != uid and other in where and views.user(other)["status"] != "offline":
+            hub.push([uid], "call_busy", {"channel_id": cid, "user": views.user(other)})
 
 
 def ringing(uid: int) -> list[dict]:
@@ -348,4 +363,7 @@ def watch(c, d):
         watches.pop(cid)
     else:
         raise ValueError
+    if watches.get(cid, {}).get("playing"):
+        from . import music  # music → voice döngüsü
+        music.watch_started(cid)
     _room_send(cid, "watch", {"channel_id": cid, "state": watches.get(cid), "now": now()})

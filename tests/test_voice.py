@@ -130,6 +130,25 @@ class VoiceTest(ApiTest):
             self.assertEqual((voice_before, len(voice.rooms[vc])), (2, 1))
             self.assertEqual(wc.wait("voice_kicked")["reason"], "removed")
 
+    def test_stop_stream(self):
+        a, b, c = User(self), User(self), User(self)
+        sid, vc, _ = self.server(a, b, c)
+        with a.ws() as wa, b.ws() as wb, c.ws() as wc:
+            self.join(wb, vc)
+            wb.send("voice_state", {"screen": True, "video": True})
+            wb.drain()
+            for w, target in ((wc, b.id), (wb, a.id)):  # yetkisiz üye durduramaz
+                w.send("voice_mod", {"user_id": target, "action": "stop_screen"})
+                self.assertEqual(w.wait("error")["for"], "voice_mod")
+            self.assertTrue(voice.states(vc)[0]["screen"])
+            wa.send("voice_mod", {"user_id": b.id, "action": "stop_screen"})
+            stop = wb.wait("voice_stop")
+            self.assertEqual((stop["what"], stop["by"]["id"], stop["channel_id"]), ("screen", a.id, vc))
+            self.assertEqual([(s["screen"], s["video"]) for s in wb.wait("voice")["states"]], [(False, True)])
+            wa.send("voice_mod", {"user_id": b.id, "action": "stop_cam"})
+            self.assertEqual(wb.wait("voice_stop")["what"], "video")
+            self.assertEqual([e["action"] for e in a.get(f"/servers/{sid}/audit")][:2], ["Kamerasını kapattı", "Yayınını durdurdu"])
+
     def test_activity_privacy(self):
         a, b = User(self), User(self)
         sid, vc, _ = self.server(a, b)

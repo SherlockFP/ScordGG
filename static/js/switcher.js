@@ -5,19 +5,22 @@ import { add, avatar, fill, h, icon, modal, oops, serverIcon, statusName, toast 
 import { fold } from "./emoji.js";
 import { go, goChannel } from "./router.js";
 import { openServer, toggleMuted } from "./shell.js";
-import { SECTIONS, THEMES, openSettings, setTheme, statusModal } from "./views/settings.js";
+import { SECTIONS, openSettings, setTheme, statusModal } from "./views/settings.js";
 import { createChannelModal, createServerFlow, inviteModal } from "./views/server-settings.js";
 import { newDmModal, startDM } from "./views/friends.js";
+import { activeTheme, allThemes, focusMode, setFocusMode } from "./look.js";
 import { openProfile } from "./views/profile.js";
-import { V, leaveVoice, toggleDeaf, toggleMute } from "./views/voice.js";
+import { goMessage } from "./views/chat.js";
+import { summary } from "./views/message.js";
+import { V, joinVoice, leaveVoice, toggleDeaf, toggleMute } from "./views/voice.js";
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform), CTRL = mac ? "⌘" : "Ctrl", ALT = mac ? "⌥" : "Alt";
 /** Ayarlardaki kısayol listesi: [[başlık, [[tuşlar, açıklama]]]]. "PTT" yerine seçili bas konuş tuşu yazılır. */
 export const SHORTCUTS = [
   ["Gezinme", [[[CTRL, "K"], "Ara ve geç"], [[ALT, "↑"], "Önceki kanal"], [[ALT, "↓"], "Sonraki kanal"], [[ALT, "Shift", "↑"], "Önceki okunmamış"], [[ALT, "Shift", "↓"], "Sonraki okunmamış"], [["Esc"], "Pencereyi kapat"]]],
   ["Sohbet", [[[CTRL, "F"], "Kanalda ara"], [["Shift", "Enter"], "Alt satıra geç"], [["↑"], "Kutu boşken son mesajını düzenle"], [[CTRL, "B"], "Kalın"], [[CTRL, "I"], "İtalik"], [[CTRL, "U"], "Altı çizili"], [["Esc"], "Kanalı okundu say"], [["R"], "Seçili mesajı yanıtla"], [["E"], "Seçili mesajını düzenle"], [["Delete"], "Seçili mesajı sil"]]],
-  ["Ses", [[[CTRL, "Shift", "M"], "Mikrofonu aç ya da kapat"], [[CTRL, "Shift", "D"], "Sağırlaştır ya da sesi aç"], [["PTT"], "Bas konuş (açıksa)"]]],
-  ["Uygulama", [[[CTRL, ","], "Ayarlar"], [[CTRL, "/"], "Bu liste"]]],
+  ["Ses", [[[CTRL, "Shift", "M"], "Mikrofonu aç ya da kapat"], [[CTRL, "Shift", "D"], "Sağırlaştır ya da sesi aç"], [[ALT, "V"], "Sese katıl ya da ayrıl"], [["PTT"], "Bas konuş (açıksa)"], [["M"], "Mikrofon (tek tuş açıksa)"], [["V"], "Sese katıl ya da ayrıl (tek tuş açıksa)"]]],
+  ["Uygulama", [[[CTRL, "Shift", "F"], "Odak modu"], [[CTRL, ","], "Ayarlar"], [[CTRL, "/"], "Bu liste"]]],
 ];
 
 // ── Bulanık eşleşme ──
@@ -75,8 +78,9 @@ function actions() {
     s && can(s.id, PERM.MANAGE_CHANNELS) && a("channel", `${s.name}: kanal oluştur`, "hash", () => createChannelModal(s.id)),
     ...[["", "Ana sayfa", "home"], ["arkadaslar", "Arkadaşlar", "users"], ["akis", "Akış", "newspaper"], ["kesfet", "Keşfet", "compass"], ["bildirimler", "Bildirimler", "bell"], ["kelime", "Günün kelimesi", "spell-check"], ["kaydedilenler", "Kaydedilenler", "bookmark"]].map(([p, l, ic]) => a(`go${p}`, l, ic, () => go(p), "git sayfa")),
     ...["online", "idle", "dnd", "invisible"].map(v => a(`st${v}`, `Durum: ${statusName(v)}`, "circle-dot", () => api.patch("/me", { status: v }).catch(oops))),
-    ...THEMES.filter(([id]) => id !== pref("theme")).map(([id, n]) => a(`th${id}`, `Tema: ${n}`, "palette", () => setTheme(id), "tema değiştir görünüm")),
-    ...SECTIONS.map(([id, n, ic]) => a(`set${id}`, `Ayarlar: ${n}`, ic, () => openSettings(id))),
+    a("focus", focusMode() ? "Odak modundan çık" : "Odak modu", focusMode() ? "minimize" : "focus", () => setFocusMode(!focusMode()), "üyeleri kenar çubuğunu gizle sade"),
+    ...allThemes().filter(([id]) => id !== activeTheme()).map(([id, n]) => a(`th${id}`, `Tema: ${n}`, "palette", () => setTheme(id), "tema değiştir görünüm")),
+    ...SECTIONS.filter(([id]) => id !== "site" || S.me.site_admin).map(([id, n, ic]) => a(`set${id}`, `Ayarlar: ${n}`, ic, () => openSettings(id))),
     a("logout", "Çıkış yap", "log-out", async () => (await import("./main.js")).logout().catch(oops), "oturum kapat"),
   ].filter(Boolean);
 }
@@ -86,18 +90,25 @@ on("route", r => { if (r?.name === "channel" && channel(r.channelId)) remember(`
 
 // ── Palet ──
 let pal = null;
-const FILTERS = [["", "Hepsi"], ["#", "Kanallar"], ["@", "Kişiler"], [">", "Eylemler"]];
+const FILTERS = [["", "Hepsi"], ["#", "Kanallar"], ["@", "Kişiler"], ["?", "Mesajlar"], [">", "Eylemler"]];
+/** Görebildiğim bütün sohbetlerde arar; en yeniler önce. */
+async function findMessages(q) {
+  const { messages } = await api.get("/search", { q });
+  return messages.map(m => { const c = channel(m.channel_id), where = !c ? "Sohbet" : c.server_id ? `${serverOf(c).name} / #${c.name}` : channelName(c), text = summary(m);
+    const i = fold(text).indexOf(fold(q)), from = i > 40 ? i - 30 : 0, label = (from ? "…" : "") + text.slice(from, from + 90);
+    return { key: `?${m.id}`, type: "?", label, at: null, sub: `${where}, ${m.author.name}`, art: () => m.author.id ? avatar(user(m.author.id).username === "?" ? m.author : user(m.author.id), 32) : tile("message-circle"), run: () => goMessage(m.channel_id, m.id, m.thread_id) }; });
+}
 export function openSwitcher(start = "") {
   if (pal) return pal.close();
-  let rows = [], active = 0;
+  let rows = [], active = 0, found = { q: "", list: [], busy: false, error: "" }, timer;
   const all = [...places(), ...actions()], byKey = new Map(all.map(i => [i.key, i]));
   const list = h("div.sw-list", { role: "listbox", id: "sw-list", "aria-label": "Sonuçlar" });
-  const input = h("input", { placeholder: "Kanal, kişi, sunucu ya da eylem ara", "aria-label": "Ara ve geç", role: "combobox", "aria-expanded": "true", "aria-controls": "sw-list", autocomplete: "off", spellcheck: false, maxLength: 80, value: start });
+  const input = h("input", { placeholder: "Kanal, kişi, mesaj ya da eylem ara", "aria-label": "Ara ve geç", role: "combobox", "aria-expanded": "true", "aria-controls": "sw-list", autocomplete: "off", spellcheck: false, maxLength: 80, value: start });
   const chips = h("div.sw-chips", null, FILTERS.map(([p, l]) => h("button.chip", { type: "button", dataset: { p }, tabIndex: -1, onclick: () => setPrefix(p) }, p && h("kbd", null, p), l)));
   const prefix = () => FILTERS.some(([p]) => p && p === input.value[0]) ? input.value[0] : "";
   const setPrefix = p => { input.value = p + input.value.slice(prefix().length).trimStart(); input.focus(); draw(); };
   const mark = (text, at) => { if (!at?.length) return text; const set = new Set(at); return [...text].map((c, i) => set.has(i) ? h("mark", null, c) : c); };
-  const run = i => { const item = rows[i]; if (!item) return; if (!item.key.startsWith(">")) remember(item.key); m.close(); Promise.resolve(item.run()).catch(oops); };
+  const run = i => { const item = rows[i]; if (!item) return; if (!/^[>?]/.test(item.key)) remember(item.key); m.close(); Promise.resolve(item.run()).catch(oops); };
   const select = (i, scroll = true) => {
     if (!rows.length) return input.removeAttribute("aria-activedescendant");
     active = (i + rows.length) % rows.length;
@@ -112,7 +123,13 @@ export function openSwitcher(start = "") {
     const p = prefix(), words = input.value.slice(p.length).trim().split(/\s+/).filter(Boolean), pool = p ? all.filter(i => i.type === p) : all, here = `k${S.route.channelId}`;
     chips.childNodes.forEach(c => c.setAttribute("aria-pressed", String(c.dataset.p === p)));
     let groups;
-    if (words.length) groups = [["", pool.map(i => rank(i, words)).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 40)]];
+    const text = input.value.slice(p.length).trim(), wants = (!p || p === "?") && text.length >= (p ? 2 : 3);
+    if (wants && found.q !== text) {
+      found = { q: text, list: [], busy: true, error: "" }; clearTimeout(timer);
+      const mine = found; timer = setTimeout(() => findMessages(text).then(l => { mine.list = l; }, e => { mine.error = e.message; }).then(() => { mine.busy = false; if (pal && found === mine) { const at = active; draw(); if (at < rows.length) select(at); } }), 300);
+    }
+    if (p === "?") groups = [["", wants ? found.list : []]];
+    else if (words.length) groups = [["", pool.map(i => rank(i, words)).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 40)], ["Mesajlar", wants ? found.list.slice(0, 6) : []]];
     else if (p) groups = [["", pool.sort((a, b) => !!b.unread - !!a.unread || (b.boost || 0) - (a.boost || 0)).slice(0, 80)]];
     else {
       const unread = all.filter(i => i.unread && i.key !== here).sort((a, b) => (b.mentions || 0) - (a.mentions || 0)).slice(0, 6), taken = new Set([here, ...unread.map(i => i.key)]);
@@ -121,7 +138,7 @@ export function openSwitcher(start = "") {
     rows = groups.flatMap(g => g[1]);
     let i = 0;
     fill(list, rows.length ? groups.map(([title, items]) => items.length ? [title && h("div.sw-title", { role: "presentation" }, title), items.map(item => row(item, i++))] : null)
-      : h("div.sw-empty", null, icon("search", 26), h("b", null, "Sonuç yok"), h("span", null, p ? "Filtreyi kaldırıp yeniden dene." : "Yazımı kontrol et ya da daha kısa yaz.")));
+      : h("div.sw-empty", null, icon("search", 26), h("b", null, wants && found.busy ? "Mesajlarda aranıyor…" : wants && found.error ? "Mesajlarda aranamadı" : p === "?" && !wants ? "Bütün mesajlarında ara" : "Sonuç yok"), h("span", null, wants && found.busy ? "" : wants && found.error ? found.error : p === "?" ? "En az iki harf yaz. Görebildiğin bütün kanallar ve özel sohbetler taranır." : p ? "Filtreyi kaldırıp yeniden dene." : "Yazımı kontrol et ya da daha kısa yaz.")));
     select(0);
   }
   input.oninput = draw;
@@ -153,11 +170,22 @@ function step(dir, unreadOnly) {
   }
   if (unreadOnly) toast("Hepsini okudun.", { kind: "ok", ms: 1800 });
 }
+/** Sesteyse ayrılır; değilse açık ses kanalına, yoksa sunucunun önce dolu, sonra ilk ses kanalına girer. */
+function switchVoice() {
+  if (V.channelId) return leaveVoice();
+  const here = channel(S.route.channelId), s = serverOf(here) || S.servers.get(S.route.serverId), rooms = s ? ordered(s).filter(c => c.kind === "voice") : [];
+  const room = here?.kind === "voice" ? here : rooms.find(c => S.voice.has(c.id)) || rooms[0];
+  if (room) joinVoice(room.id); else toast(s ? "Bu sunucuda ses kanalı yok." : "Önce bir sunucu aç.");
+}
 document.addEventListener("keydown", e => {
+  const bare = S.me && pref("voiceKeys") && S.route.name !== "word" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && !e.target.closest?.("input, textarea, select, [contenteditable], .msg") && !document.querySelector("dialog[open], .popover");
+  if (bare && (e.code === "KeyM" || e.code === "KeyV") && e.code !== pref("pttKey")) { e.preventDefault(); return e.code === "KeyM" ? toggleMute() : switchVoice(); }
   if (!S.me || e.isComposing || e.repeat && !e.altKey) return;
   const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey, key = e.key.toLowerCase();
   const run = ctrl && !e.shiftKey && key === "k" ? () => openSwitcher()
     : ctrl && e.shiftKey && key === "m" ? toggleMute : ctrl && e.shiftKey && key === "d" ? toggleDeaf
+    : ctrl && e.shiftKey && key === "f" ? () => setFocusMode(!focusMode())
+    : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyV" && !document.querySelector("dialog[open]") ? switchVoice
     : ctrl && key === "," ? () => openSettings() : ctrl && key === "/" ? () => openSettings("kisayol")
     : e.altKey && !e.ctrlKey && !e.metaKey && (key === "arrowup" || key === "arrowdown") && !document.querySelector("dialog[open]") ? () => step(key === "arrowup" ? -1 : 1, e.shiftKey) : null;
   if (!run) return;

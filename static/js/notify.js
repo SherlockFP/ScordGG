@@ -5,6 +5,7 @@ import { plain } from "./format.js";
 import { goChannel } from "./router.js";
 import { play } from "./sfx.js";
 import { batch } from "./keyed.js";
+import { streaming } from "./look.js";
 import { describe, openNotification } from "./views/inbox.js";
 import { pinged } from "./views/message.js";
 import { accept, wave } from "./views/profile.js";
@@ -18,7 +19,7 @@ function show({ title, body, who, tag, run, action, sound = "message" }) {
   if (sound && pref("sounds")) play(sound);
   if (away() && pref("desktop") && "Notification" in window && Notification.permission === "granted") {
     try {
-      const n = new Notification(title, { body, tag, icon: who?.avatar || "/static/logo.svg", silent: true });
+      const n = new Notification(streaming() ? "SCORD" : title, { body: streaming() ? "Yeni bir bildirimin var" : body, tag, icon: who?.avatar || "/static/logo.svg", silent: true });
       n.onclick = () => { window.focus(); run(); n.close(); };
       return;
     } catch { /* bazı mobil tarayıcılar yapıcıyı desteklemez; balona düşer */ }
@@ -36,7 +37,7 @@ on("message", ({ message: m, server_id }) => {
   if (!ch || level === "none" || m.author.id === S.me.id || m.kind === "system" || quiet() || viewing(ch.id) || relation(m.author.id) === "blocked") return;
   // Sunuculardaki bahsetmeler "notification" olayıyla gelir; burada özel sohbetler ve "hepsi" seçilmiş kanallar var.
   if (server_id ? level !== "all" || pinged(m) : !dmLoud(ch) || level === "mentions" && !pinged(m)) return;
-  show({ title: ch.kind === "dm" ? m.author.name : `${m.author.name}, ${server_id ? "#" : ""}${channelName(ch)}`, body: summary(m), who: m.author, tag: `c${ch.id}`, run: () => goChannel(ch.id, m.id) });
+  show({ title: ch.kind === "dm" ? m.author.name : `${m.author.name}, ${server_id ? "#" : ""}${channelName(ch)}`, body: summary(m), who: m.author, tag: `c${ch.id}`, sound: server_id ? "message" : "dm", run: () => goChannel(ch.id, m.id) });
 });
 
 const fromPeer = t => ({ title: user(t.peer).name, who: user(t.peer), tag: `d${t.id}`, run: () => S.dms.has(t.channelId) && goChannel(t.channelId) });
@@ -45,14 +46,14 @@ on("direct:done", t => { if (!quiet() && !viewing(t.channelId)) show({ ...fromPe
 
 on("notification", n => {
   const mention = n.kind === "mention" || n.kind === "reply", d = n.data, ch = channel(d.channel_id);
-  const own = n.kind === "reminder" || n.kind === "schedule_failed"; // kendi istediği haber, sessize alınmış sohbette de gelir
+  const own = ["reminder", "schedule_failed", "warning"].includes(n.kind); // kendi istediği haber, sessize alınmış sohbette de gelir
   if (quiet() || !own && (ch ? levelOf(ch) === "none" : isMuted(d.channel_id) || isMuted(d.server_id)) || !own && viewing(d.channel_id) && (!d.thread_id || document.querySelector(".thread-panel")) || (!away() && S.route.name === "inbox")) return;
   if (mention ? !pref("notifyMention") && !(ch?.server_id && levelOf(ch) === "all") || (ch && !ch.server_id && dmLoud(ch)) : ["friend_request", "friend_accept", "wave"].includes(n.kind) && !pref("notifyFriends")) return;
   if (n.kind === "post_like") return; // beğeniler yalnızca kutuda birikir
   if (n.kind === "game" && ch && !ch.server_id) return; // oyun mesajı zaten haber verdi
   const t = describe(n);
   const action = n.kind === "friend_request" ? { label: "Kabul et", run: () => accept(n.actor.id).catch(oops) } : n.kind === "wave" ? { label: "Sen de salla", run: () => wave(n.actor.id).catch(oops) } : null;
-  const close = show({ title: t.actor?.name || { reminder: "Hatırlatıcı", schedule_failed: "Mesaj gönderilemedi" }[n.kind] || "SCORD", body: n.kind === "schedule_failed" ? `${d.reason} ${t.quote}` : n.kind === "reminder" ? t.quote || `${t.text[0].toLocaleUpperCase("tr")}${t.text.slice(1)}` : t.quote ? `${t.text}: ${t.quote}` : n.kind === "story_reaction" ? `${t.text} ${/^:/.test(d.reaction) ? "" : d.reaction}` : t.text, who: t.actor, tag: `n${n.id}`, run: () => openNotification(n), action, sound: mention || own ? "mention" : ["level", "badge"].includes(n.kind) ? "success" : "message" });
+  const close = show({ title: t.actor?.name || { reminder: "Hatırlatıcı", schedule_failed: "Mesaj gönderilemedi", report: "Yeni rapor", report_done: "Raporun incelendi", warning: "Uyarı aldın" }[n.kind] || "SCORD", body: n.kind === "schedule_failed" ? `${d.reason} ${t.quote}` : n.kind === "reminder" ? t.quote || `${t.text[0].toLocaleUpperCase("tr")}${t.text.slice(1)}` : t.quote ? `${t.text}: ${t.quote}` : n.kind === "story_reaction" ? `${t.text} ${/^:/.test(d.reaction) ? "" : d.reaction}` : t.text, who: t.actor, tag: `n${n.id}`, run: () => openNotification(n), action, sound: mention || own ? "mention" : ["level", "badge"].includes(n.kind) ? "success" : { friend_request: "friend", friend_accept: "friendYes" }[n.kind] || "message" });
   if (n.kind === "friend_request" && close) requests.set(n.actor.id, close);
 });
 
@@ -61,6 +62,8 @@ on("server_remove", d => {
   const text = { kicked: "sunucusundan atıldın.", banned: "sunucusundan yasaklandın.", deleted: "sunucusu silindi." }[d.reason];
   if (text && d.name && !d.mine) toast(`${d.name} ${text}`, { ms: 9000 });
 });
+
+on("call_busy", d => toast(`${d.user.name} şu an başka bir ses kanalında ya da aramada. Çağrın yine de çalıyor.`, { avatar: user(d.user.id), ms: 7000 }));
 
 // Yanıtlanan isteğin balonu ekranda kalmaz
 const requests = new Map();

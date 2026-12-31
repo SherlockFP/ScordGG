@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from . import community, db, hub, messages, progress, views, voice
 from .core import (ADMIN, ALL_PERMS, BAN, DEFAULT_PERMS, INVITE, KICK, MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_SERVER, MOD_PERMS, TIMEOUT,
-                   Me, asset, audit, can_view, color, fail, id_at, id_time, limit, member, need, new_id, now, outrank, perms, rank, text)
+                   Me, asset, audit, can_view, color, fail, id_at, id_time, limit, member, is_site_admin, need, new_id, now, outrank, perms, rank, text)
 from .core import channel as open_channel
 from .social import Before as Num, Id
 
@@ -53,9 +53,12 @@ def need_member(server_id: int, user_id: int):
 
 
 def need_owner(server_id: int, user_id: int):
-    need_member(server_id, user_id)
+    """Sahip ya da (üye olmasa da) site yöneticisi."""
+    admin = is_site_admin(user_id)
+    if not admin:
+        need_member(server_id, user_id)
     s = get_server(server_id)
-    if s["owner_id"] != user_id:
+    if s["owner_id"] != user_id and not admin:
         fail(403, "Bunu yalnızca sunucunun sahibi yapabilir.")
     return s
 
@@ -63,7 +66,7 @@ def need_owner(server_id: int, user_id: int):
 def new_invite() -> str:
     while True:
         code = "".join(secrets.choice(CODE_CHARS) for _ in range(8))
-        if not db.one("SELECT 1 FROM servers WHERE invite=?", code):
+        if not db.one("SELECT 1 FROM servers WHERE invite=?1 UNION ALL SELECT 1 FROM invites WHERE code=?1", code):
             return code
 
 
@@ -128,7 +131,7 @@ def join(s, me):
     sid, uid = s["id"], me["id"]
     if member(sid, uid):
         return views.server(s, uid)
-    if db.one("SELECT 1 FROM bans WHERE server_id=? AND user_id=?", sid, uid):
+    if db.one("SELECT 1 FROM bans WHERE server_id=? AND user_id=?", sid, uid) and not is_site_admin(uid):
         fail(403, "Bu sunucudan yasaklandın.")
     limit(f"join:{uid}", 20, 600)
     _add_member(sid, uid)
@@ -244,6 +247,7 @@ async def edit_server(server_id: Id, body: ServerPatch, me: Me):
 @api.delete("/servers/{server_id}")
 async def remove_server(server_id: Id, me: Me):
     need_owner(server_id, me["id"])
+    audit(server_id, me["id"], "Sunucuyu sildi")
     delete_server(server_id)
     return {"ok": True}
 
@@ -254,13 +258,13 @@ class UserRef(BaseModel):
 
 @api.post("/servers/{server_id}/owner")
 async def transfer(server_id: Id, body: UserRef, me: Me):
-    need_owner(server_id, me["id"])
-    if body.user_id == me["id"] or not member(server_id, body.user_id):
+    s = need_owner(server_id, me["id"])
+    if body.user_id == s["owner_id"] or not member(server_id, body.user_id):
         fail(422, "Sahipliği sunucudaki başka bir üyeye devredebilirsin.")
     db.update("servers", server_id, owner_id=body.user_id)
     audit(server_id, me["id"], "Sahipliği devretti", user_name(body.user_id))
     hub.push(hub.server_users(server_id), "server_update", {"id": server_id, "owner_id": body.user_id})
-    refresh(server_id, [me["id"], body.user_id])
+    refresh(server_id, [s["owner_id"], body.user_id])
     return {"ok": True}
 
 
@@ -299,18 +303,67 @@ async def renew_invite(server_id: Id, me: Me):
 
 def _invited(code: str, uid: int):
     limit(f"code:{uid}", 40, 60)  # kod denemeye karşı
-    return db.one("SELECT * FROM servers WHERE invite=?", code) or fail(404, "Bu davet geçersiz ya da yenilenmiş.")
+    return db.one("""SELECT * FROM servers WHERE invite=?1 OR id=(SELECT server_id FROM invites WHERE code=?1
+                     AND (expires_at IS NULL OR expires_at>?2) AND (max_uses=0 OR uses<max_uses))""", code, now()) \
+        or fail(404, "Bu davet geçersiz, süresi dolmuş ya da yenilenmiş.")
 
 
 @api.get("/invites/{code}")
 async def invite_info(code: str, me: Me):
     s = _invited(code, me["id"])
-    return {"server": _preview(s, online_counts([s["id"]])[s["id"]]), "joined": bool(member(s["id"], me["id"]))}
+    return {"server": _preview(s, online_counts([s["id"]])[s["id"]]), "joined": bool(member(s["id"], me["id"])),
+            "expires_at": db.val("SELECT expires_at FROM invites WHERE code=?", code)}
 
 
 @api.post("/invites/{code}")
 async def accept_invite(code: str, me: Me):
-    return join(_invited(code, me["id"]), me)
+    s = _invited(code, me["id"])
+    joined, out = member(s["id"], me["id"]), join(s, me)
+    if not joined:
+        db.run("UPDATE invites SET uses=uses+1 WHERE code=?", code)
+    return out
+
+
+class NewInvite(BaseModel):
+    minutes: int | None = Field(None, ge=5, le=365 * 1440)
+    max_uses: int = Field(0, ge=0, le=1000)
+
+
+def _invite(i) -> dict:
+    return {"code": i["code"], "by": views.user(i["by_id"]), "uses": i["uses"], "max_uses": i["max_uses"], "expires_at": i["expires_at"], "created_at": i["created_at"]}
+
+
+@api.get("/servers/{server_id}/invites")
+async def invites(server_id: Id, me: Me):
+    """Süreli ve sınırlı davetler: yönetici hepsini, diğerleri kendininkini görür."""
+    p = need(server_id, me["id"], INVITE)
+    db.run("DELETE FROM invites WHERE server_id=? AND (expires_at<=? OR (max_uses>0 AND uses>=max_uses))", server_id, now())
+    return [_invite(i) for i in db.rows("SELECT * FROM invites WHERE server_id=?1 AND (?2 OR by_id=?3) ORDER BY created_at DESC",
+                                        server_id, bool(p & MANAGE_SERVER), me["id"])]
+
+
+@api.post("/servers/{server_id}/invites")
+async def create_invite(server_id: Id, body: NewInvite, me: Me):
+    need(server_id, me["id"], INVITE)
+    limit(f"invite:{me['id']}", 10, 60)
+    if db.val("SELECT count(*) FROM invites WHERE server_id=? AND (expires_at IS NULL OR expires_at>?)", server_id, now()) >= 50:
+        fail(409, "Bir sunucuda en fazla 50 süreli davet olabilir. Kullanılmayanları kaldır.")
+    code, t = new_invite(), now()
+    db.insert("invites", code=code, server_id=server_id, by_id=me["id"], created_at=t, max_uses=body.max_uses,
+              expires_at=t + body.minutes * 60_000 if body.minutes else None)
+    audit(server_id, me["id"], "Süreli davet oluşturdu", code)
+    return _invite(db.one("SELECT * FROM invites WHERE code=?", code))
+
+
+@api.delete("/servers/{server_id}/invites/{code}")
+async def revoke_invite(server_id: Id, code: str, me: Me):
+    need_member(server_id, me["id"])
+    i = db.one("SELECT * FROM invites WHERE code=? AND server_id=?", code, server_id) or fail(404, "Davet bulunamadı.")
+    if i["by_id"] != me["id"]:
+        need(server_id, me["id"], MANAGE_SERVER)
+    db.run("DELETE FROM invites WHERE code=?", code)
+    audit(server_id, me["id"], "Süreli daveti kaldırdı", code)
+    return {"ok": True}
 
 
 def _fold(value: str) -> str:
@@ -321,12 +374,13 @@ def _fold(value: str) -> str:
 async def discover(me: Me, q: str = ""):
     # shortcut: arama bellekte (SQLite Türkçe büyük/küçük harf bilmez), on binlerce açık sunucuda FTS'e taşıyın
     q = _fold(q.strip()[:50])
-    found = [s for s in db.rows("""SELECT s.* FROM servers s WHERE public=1
-                                   ORDER BY (SELECT count(*) FROM members WHERE server_id=s.id) DESC, id""")
-             if q in _fold(s["name"]) or q in _fold(s["description"])][:60]
+    found = [s for s in db.rows("""SELECT s.*, u.name owner FROM servers s LEFT JOIN users u ON u.id=s.owner_id WHERE public=1
+                                   ORDER BY (SELECT count(*) FROM members WHERE server_id=s.id) DESC, s.id""")
+             if any(q in _fold(s[k] or "") for k in ("name", "description", "owner"))][:60]
     online = online_counts([s["id"] for s in found])
     mine = {r[0] for r in db.rows("SELECT server_id FROM members WHERE user_id=?", me["id"])}
-    return [_preview(s, online[s["id"]]) | {"joined": s["id"] in mine} for s in found]
+    return [_preview(s, online[s["id"]]) | {"joined": s["id"] in mine, "owner": s["owner"],
+            "channels": db.val("SELECT count(*) FROM channels WHERE server_id=? AND view_roles='[]'", s["id"])} for s in found]
 
 
 @api.post("/servers/{server_id}/join")
@@ -484,6 +538,7 @@ class ChannelPatch(BaseModel):
     bitrate: int = Field(96, ge=32, le=256)
     view_roles: list[int] = Field([], max_length=50)
     send_roles: list[int] = Field([], max_length=50)
+    expire: int = Field(0, ge=0, le=1440)  # dakika; ses kanalının sohbeti kendini siler
 
 
 @api.patch("/channels/{channel_id}")
@@ -503,12 +558,19 @@ async def edit_channel(channel_id: Id, body: ChannelPatch, me: Me):
     if new.get("view_roles", "[]") != "[]" and not p & ADMIN and not db.one(
             "SELECT 1 FROM member_roles WHERE server_id=? AND user_id=? AND role_id IN (SELECT value FROM json_each(?))", sid, me["id"], new["view_roles"]):
         fail(422, "Kanalı kendine kapatamazsın. Rollerinden en az birini ekle.")
+    expire = new.pop("expire", None)
+    if expire and ch["kind"] != "voice":
+        fail(422, "Kendini silen sohbet yalnızca ses kanallarında açılabilir.")
     new = {k: v for k, v in new.items() if v != ch[k]}
+    if expire is not None and expire != messages.expire_minutes(channel_id):
+        new["expire"] = expire
     if new:
         before = set(hub.channel_users(ch))
-        db.update("channels", channel_id, **new)
+        db.update("channels", channel_id, **{k: v for k, v in new.items() if k != "expire"})
+        if "expire" in new:
+            messages.set_expire(channel_id, new["expire"])
         labels = {"name": "ad", "topic": "konu", "category": "kategori", "slowmode": "yavaş mod", "bitrate": "ses kalitesi",
-                  "view_roles": "görüntüleme izni", "send_roles": "yazma izni"}
+                  "view_roles": "görüntüleme izni", "send_roles": "yazma izni", "expire": "mesajların silinme süresi"}
         audit(sid, me["id"], "Kanalı düzenledi", f"{new.get('name', ch['name'])}: {', '.join(labels[k] for k in new)}")
         ch = db.one("SELECT * FROM channels WHERE id=?", channel_id)
         after = set(hub.channel_users(ch))
@@ -749,7 +811,9 @@ async def stats(server_id: Id, me: Me):
 
     def best(counts):
         return sorted(counts.items(), key=lambda kv: -kv[1])[:5]
-    return {"members": db.val("SELECT count(*) FROM members WHERE server_id=?", server_id), "online": online_counts([server_id])[server_id],
+    return {"owner": views.user(db.val("SELECT owner_id FROM servers WHERE id=?", server_id)), "created_at": id_time(server_id), "channels": len(names),
+            "roles": db.val("SELECT count(*) FROM roles WHERE server_id=? AND is_default=0", server_id),
+            "members": db.val("SELECT count(*) FROM members WHERE server_id=?", server_id), "online": online_counts([server_id])[server_id],
             "messages": sum(chans.values()),
             "messages_7d": [{"day": str(date.fromordinal(EPOCH_DAY + d)), "count": days.get(d, 0)} for d in range(today - 6, today + 1)],
             "top_channels": [{"id": c, "name": names[c], "count": n} for c, n in best(chans)],

@@ -14,6 +14,8 @@ import { newDmModal, startDM } from "./friends.js";
 import { directDock } from "./direct.js";
 import { gallery } from "./gallery.js";
 import { flame } from "../streaks.js";
+import { focusMode, setFocusMode } from "../look.js";
+import { resizer } from "../resize.js";
 import { startCall, toggleCamera, voiceStage, V } from "./voice.js";
 
 const PAGE = 50, KEEP = 300, GROUP = 5 * 60_000;
@@ -318,7 +320,7 @@ let current = null, wantThread = null;
 const threadOf = new Map(); // bu oturumda gelen konu mesajları: bildirim bağlantısı yalnızca mesajın kimliğini taşır
 on("message", ({ message: m }) => { if (m.thread_id) { threadOf.set(m.id, m.thread_id); if (threadOf.size > 500) threadOf.delete(threadOf.keys().next().value); } });
 const findThread = async id => threadOf.get(id) ?? (await api.get("/notifications").catch(() => null))?.items.find(n => n.data.message_id === id)?.data.thread_id;
-const isWide = () => innerWidth > 1100;
+const isWide = () => innerWidth / (pref("zoom") / 100) > 1100;
 
 function chatView(id) {
   const ch = () => channel(id), c0 = ch(), isDm = !c0.server_id;
@@ -332,25 +334,27 @@ function chatView(id) {
     const c = ch(); if (!c) return null;
     const peer = c.kind === "dm" && user(dmPeer(c).id), art = bare ? scene("bos-kanal", 200) : peer ? avatar(peer, 72) : h("span.intro-icon", null, icon(c.kind === "voice" ? "volume-2" : c.kind === "group" ? "users" : c.view_roles?.length ? "lock" : c.send_roles?.length ? "megaphone" : "hash", 30));
     return h("div.chat-intro", { class: bare ? "chat-empty" : "" }, art, h("h2", null, peer ? peer.name : c.kind === "group" ? channelName(c) : `${c.kind === "voice" ? "" : "#"}${c.name}`),
-      h("p", null, peer ? `${peer.name} ile sohbetinin başlangıcı.` : c.kind === "group" ? "Grubun başlangıcı. İlk mesaj senden gelsin." : c.topic || "Kanalın başlangıcı. Söze ilk sen başla."));
+      h("p", null, peer ? `${peer.name} ile sohbetinin başlangıcı.` : c.kind === "group" ? "Grubun başlangıcı. İlk mesaj senden gelsin." : c.topic || (c.expire ? `Buraya yazılanlar ${c.expire % 60 ? `${c.expire} dakika` : `${c.expire / 60} saat`} sonra kendiliğinden silinir.` : "Kanalın başlangıcı. Söze ilk sen başla.")));
   }
 
   function paintHead() {
     const c = ch(); if (!c) return;
     const peer = c.kind === "dm" && user(dmPeer(c).id), s = serverOf(c), ic = c.kind === "voice" ? "volume-2" : c.view_roles?.length ? "lock" : c.send_roles?.length ? "megaphone" : "hash";
     const calling = S.voice.has(id);
-    const membersBtn = iconButton(peer ? "user-round" : "users", peer ? "Profil" : "Üyeler", () => toggleMembers(), { "aria-pressed": String(panel?.kind === "members") });
+    const membersBtn = iconButton(peer ? "user-round" : "users", peer ? "Profil" : "Üyeler", () => { const hidden = focusMode(); if (hidden) setFocusMode(false); if (!hidden || panel?.kind !== "members") toggleMembers(); }, { "aria-pressed": String(panel?.kind === "members" && !focusMode()) });
     const bar = topbar(isDm ? null : ic, channelName(c),
       isDm && V.channelId !== id && relation(peer?.id) !== "blocked" && [iconButton("phone", calling ? "Aramaya katıl" : "Sesli ara", () => startCall(id), { class: calling ? "ringing" : "" }), iconButton("video", "Görüntülü ara", async () => { await startCall(id); if (V.channelId === id && !V.video) toggleCamera(); })],
       isDm && iconButton("user-plus", c.kind === "dm" ? "Grup oluştur" : "Kişi ekle", addPeople, { class: "wide-only" }),
       iconButton("messages-square", "Konular", e => pinsPop(e.currentTarget, "threads"), { class: "wide-only" }), iconButton("images", "Medya", () => panel?.kind === "media" ? closePanel() : openGallery(), { class: "wide-only", "aria-pressed": String(panel?.kind === "media") }), iconButton("pin", "Sabitlenenler", e => pinsPop(e.currentTarget, "pins")),
-      membersBtn, iconButton("search", "Ara", () => panel?.kind === "search" ? closePanel() : openSearch(), { "aria-pressed": String(panel?.kind === "search") }));
+      membersBtn, iconButton(focusMode() ? "minimize" : "focus", focusMode() ? "Odak modundan çık" : "Odak modu", () => setFocusMode(!focusMode()), { class: "wide-only", "aria-pressed": String(focusMode()) }), iconButton("search", "Ara", () => panel?.kind === "search" ? closePanel() : openSearch(), { "aria-pressed": String(panel?.kind === "search") }));
     const title = bar.querySelector("h1");
     if (peer) { title.before(avatar(peer, 28, { status: true })); title.replaceWith(h("button.dm-title.ellipsis", { type: "button", "data-profile": peer.id }, h("h1.ellipsis", null, peer.name)), flame(peer.id, { label: true }) || ""); }
     else if (c.kind === "group") title.before(c.icon ? h("img.group-icon", { src: c.icon, alt: "" }) : icon("users"));
     if (c.topic) title.after(h("button.topic.ellipsis", { type: "button", onclick: () => modal({ title: `#${c.name}`, body: h("p.topic-full", null, format(c.topic, { channelId: id })) }) }, c.topic));
     fill(head, bar);
     root.classList.toggle("voice", c.kind === "voice");
+    col.classList.toggle("pictured", !!c.background);
+    col.style.setProperty("--ch-bg", c.background ? `url("${c.background.url}")` : "none"); col.style.setProperty("--ch-dim", `${c.background?.dim || 88}%`);
   }
 
   // ── Ses sahnesi ──
@@ -362,7 +366,10 @@ function chatView(id) {
 
   // ── Yan panel ── (üyeler, konu, arama; aynı anda biri)
   function closePanel(refocus) { if (!panel) return; panel.destroy(); panel.el.remove(); panel = null; root.classList.remove("has-panel"); paintHead(); if (refocus) box.focus(); }
-  function openPanel(p) { closePanel(); panel = p; p.el.classList.add("side-panel"); row.append(p.el); root.classList.add("has-panel"); paintHead(); }
+  function openPanel(p) { closePanel(); panel = p; p.el.classList.add("side-panel"); row.append(p.el); root.classList.add("has-panel"); paintHead();
+    const members = p.kind === "members", dm = members && c0.kind === "dm"; // profil kartı ile üye listesi ayrı genişlik ister
+    p.el.prepend(resizer({ key: members ? dm ? "scord_profile_panel_w" : "scord_members_panel_w" : "scord_side_panel_w", min: members ? 180 : 280, max: members ? 560 : 720, label: "Panel genişliği", from: "left", width: () => p.el.offsetWidth, apply: px => px ? p.el.style.setProperty("--panel-w", `${px}px`) : p.el.style.removeProperty("--panel-w") }));
+  }
   function toggleMembers(show = panel?.kind !== "members") {
     if (isWide() && c0.kind !== "dm") localStorage.setItem("scord_members", show ? "1" : "0");
     if (!show) return closePanel();
@@ -475,7 +482,7 @@ function chatView(id) {
     const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
     if (e.key === "Escape" && !typing) { if (panel && panel.kind !== "members") { closePanel(true); restoreMembers(); } else { list.clearDivider(); markRead(id).catch(oops); } }
     else if (e.key.toLowerCase() === "f" && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); openSearch(); }
-    else if (!typing && e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest?.("button, a, .msg, [role=slider]") && box.wantsText()) box.focus(); // yazmaya başlayınca kutu odaklanır
+    else if (!typing && e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest?.("button, a, .msg, [role=slider]") && !(pref("voiceKeys") && /^Key[MV]$/.test(e.code)) && box.wantsText()) box.focus(); // yazmaya başlayınca kutu odaklanır
   };
   document.addEventListener("keydown", onkey);
 
@@ -490,6 +497,7 @@ function chatView(id) {
     on("ready", () => { paintHead(); paintStage(); if (c0.server_id) loadMembers(c0.server_id).catch(() => {}); list.resync(); if (panel?.list) panel.list.resync(); }),
     on("channel_update server_refresh server_update channels_order", () => paintHead()),
     on("user_update relation", d => { if (c0.kind === "dm" && (d.id || d.user?.id) === dmPeer(ch() || c0)?.id) paintHead(); }),
+    on("focus-mode", () => paintHead()),
     on("streak", () => { if (c0.kind === "dm") paintHead(); }),
     on("voice", d => { if (d.channel_id === id) { paintStage(); if (isDm) paintHead(); } }), on("voice:me", () => { paintStage(); if (isDm) paintHead(); }),
   ];

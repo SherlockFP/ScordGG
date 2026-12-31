@@ -14,6 +14,7 @@ import { birthdayModal, openDM, startDM } from "./friends.js";
 import { postFeed } from "./feed.js";
 import { badgePage, badgeStrip } from "../badges.js";
 import { streakHint, streakOf } from "../streaks.js";
+import { warnModal } from "./moderation.js";
 
 const date = (ms, year = true) => new Date(ms).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: year ? "numeric" : undefined });
 export const birthdayText = md => date(new Date(`2000-${md}T12:00`), false);
@@ -79,11 +80,11 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
     ].filter(Boolean);
     fill(head,
       h("div.pf-name", null, h("h2", null, shown.name), badges.map(([ic, tip]) => h("span.pf-badge", { "data-tip": tip, role: "img", "aria-label": tip }, icon(ic, 15)))),
-      h("p.pf-user", null, "@", p.username, m?.nick && m.nick !== p.name && ` · ${p.name}`, p.pronouns && ` · ${p.pronouns}`),
+      h("p.pf-user", { class: self ? "secret" : "" }, "@", p.username, m?.nick && m.nick !== p.name && ` · ${p.name}`, p.pronouns && ` · ${p.pronouns}`),
       p.status && h("span.sr-only", null, statusName(p.status)));
     const a = p.activity, ch = a?.type === "voice" && channel(a.channel_id);
     fill(live, a && h("div.pf-activity", null, h("span.pf-act-icon", null, icon(activityMeta(a)[0], 20)),
-      h("div.grow", null, h("small", null, activityMeta(a)[1]), h("b.ellipsis", null, a.name), ch && ch.server_id && h("small.ellipsis", null, S.servers.get(ch.server_id)?.name)),
+      h("div.grow", null, h("small", null, activityMeta(a)[1]), h("b.ellipsis", null, a.name), a.details && h("small.ellipsis", null, a.details), a.since && Date.now() - a.since > 60_000 && h("small", null, `${ago(a.since)} önce başladı`), ch && ch.server_id && h("small.ellipsis", null, S.servers.get(ch.server_id)?.name)),
       ch && !self && V.channelId !== ch.id && button("Katıl", leave(() => { joinVoice(ch.id); goChannel(ch.id); }), { kind: "small" })));
   };
   const drawTools = () => {
@@ -205,7 +206,7 @@ export function fullProfile(id, tab = "hakkinda") {
 }
 
 // ── Kişi menüsü ──
-const rankOf = (s, uid, roles) => s.owner_id === uid ? Infinity : Math.max(0, ...s.roles.filter(r => roles.includes(r.id)).map(r => r.position));
+const rankOf = (s, uid, roles) => s.owner_id === uid || uid === S.me.id && S.me.site_admin ? Infinity : Math.max(0, ...s.roles.filter(r => roles.includes(r.id)).map(r => r.position));
 /** Üyeyi yönetebilir miyim? Son söz sunucunun; burası yalnızca boşuna düğme göstermez. */
 function outranks(sid, uid) {
   const s = S.servers.get(sid), m = memberOf(sid, uid);
@@ -247,8 +248,11 @@ export async function userMenu(event, id, serverId = null) {
     (self || may(PERM.MANAGE_SERVER)) && { label: "Takma adı değiştir", icon: "pencil", run: run(async () => { const nick = await promptBox({ title: "Takma ad", label: "Bu sunucuda görünen ad", value: m.nick, placeholder: u.name, max: 32 }); if (nick !== null) await patch({ nick }); }) },
     canRole(serverId, id) && { label: "Rolleri düzenle", icon: "shield", run: () => rolesMenu(at, serverId, id) },
     inServerVoice && may(PERM.TIMEOUT) && { label: vs.force_muted ? "Mikrofon engelini kaldır" : "Mikrofonunu kapat", icon: vs.force_muted ? "mic" : "mic-off", run: () => send("voice_mod", { user_id: id, action: vs.force_muted ? "unmute" : "mute" }) },
+    inServerVoice && vs.screen && may(PERM.TIMEOUT) && { label: "Yayınını durdur", icon: "monitor-off", danger: true, run: () => send("voice_mod", { user_id: id, action: "stop_screen" }) },
+    inServerVoice && vs.video && may(PERM.TIMEOUT) && { label: "Kamerasını kapat", icon: "video-off", danger: true, run: () => send("voice_mod", { user_id: id, action: "stop_cam" }) },
     moves.length && { label: "Başka kanala taşı", icon: "arrow-right", run: () => menu(at, [{ title: "Taşınacak kanal" }, ...moves.map(c => ({ label: c.name, icon: "volume-2", run: () => send("voice_mod", { user_id: id, action: "move", channel_id: c.id }) }))]) },
     inServerVoice && may(PERM.MOVE) && { label: "Sesten çıkar", icon: "phone-off", danger: true, run: () => send("voice_mod", { user_id: id, action: "kick" }) },
+    may(PERM.TIMEOUT) && { label: "Uyar", icon: "triangle-alert", run: () => warnModal(serverId, u) },
     may(PERM.TIMEOUT) && (m.timeout_until > Date.now() ? { label: "Susturmayı kaldır", icon: "timer", run: run(() => patch({ timeout_minutes: 0 })) }
       : { label: "Sustur", icon: "timer", danger: true, run: () => menu(at, [{ title: "Ne kadar süreyle?" }, ...TIMEOUTS.map(([n, label]) => ({ label, run: run(async () => { await patch({ timeout_minutes: n }); toast(`${u.name} ${label} yazamayacak ve konuşamayacak.`, { kind: "ok" }); }) }))]) }),
     may(PERM.KICK) && { label: "Sunucudan at", icon: "user-x", danger: true, run: run(async () => { const reason = await promptBox({ title: `${u.name} sunucudan atılsın mı?`, body: "Yeni bir davetle geri dönebilir.", label: "Sebep (isteğe bağlı)", max: 300, ok: "At" }); if (reason !== null) await api.del(`/servers/${serverId}/members/${id}?reason=${encodeURIComponent(reason)}`); }) },

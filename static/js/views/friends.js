@@ -215,7 +215,7 @@ registerView("friends", (el, route) => {
     const go = button("İstek gönder", submit, { kind: "primary" });
     fill(pane, h("section.fr-add", null, h("h2", null, "Arkadaşını ekle"), h("p.muted", null, "Kullanıcı adını yaz ya da kendi bağlantını gönder; açan kişi seni tek dokunuşla ekler."),
       h("form", { onsubmit: e => { e.preventDefault(); go.click(); } }, h("div.fr-at", null, icon("at-sign", 17), input), go), error, found),
-      h("div.fr-self", null, avatar(S.me, 36), h("span.grow", null, h("small", null, "Senin kullanıcı adın"), h("b.ellipsis", null, "@", S.me.username)), button("Bağlantını paylaş", shareMe, { kind: "small", icon: "link" })), more);
+      h("div.fr-self", null, avatar(S.me, 36), h("span.grow", null, h("small", null, "Senin kullanıcı adın"), h("b.ellipsis.secret", null, "@", S.me.username)), button("Bağlantını paylaş", shareMe, { kind: "small", icon: "link" })), more);
     input.focus({ preventScroll: true });
     suggestions(more).catch(e => fill(more, h("p.muted", null, e.message)));
     draw = () => {};

@@ -21,7 +21,7 @@ class SocialTest(ApiTest):
             self.assertEqual(wa.wait("me_update")["bio"], "selam")
             self.assertEqual(wb.wait("user_update")["name"], "Ada L.")
             a.patch("/me", {"activity": {"type": "game", "name": "Satranç"}})
-            self.assertEqual(wb.wait("user_update")["activity"], {"type": "game", "name": "Satranç"})
+            self.assertLessEqual({"type": "game", "name": "Satranç", "details": ""}.items(), wb.wait("user_update")["activity"].items())
             a.patch("/me", {"status": "invisible"})
             u = wb.wait("user_update")
             self.assertEqual((u["status"], u["activity"]), ("offline", None))

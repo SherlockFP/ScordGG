@@ -31,7 +31,7 @@ export function emit(event, data) {
 }
 
 export const PERM = Object.fromEntries(["ADMIN", "MANAGE_SERVER", "MANAGE_ROLES", "MANAGE_CHANNELS", "KICK", "BAN", "MANAGE_MESSAGES", "TIMEOUT",
-  "SEND", "ATTACH", "CONNECT", "SPEAK", "STREAM", "MENTION_ALL", "MANAGE_EVENTS", "INVITE", "MOVE"].map((n, i) => [n, 1 << i]));
+  "SEND", "ATTACH", "CONNECT", "SPEAK", "STREAM", "MENTION_ALL", "MANAGE_EVENTS", "INVITE", "MOVE", "MUSIC"].map((n, i) => [n, 1 << i]));
 
 export function channel(id) {
   if (S.dms.has(id)) return S.dms.get(id);
@@ -83,6 +83,13 @@ export const DEFAULTS = {
   sounds: true, soundVolume: 60, desktop: false, notifyDm: true, notifyMention: true, notifyFriends: true, muted: {}, notify: {},
   micId: "", speakerId: "", cameraId: "", inputVolume: 100, outputVolume: 100, noise: true, echo: true, gain: true,
   voiceMode: "ses", pttKey: "Backquote", sensitivity: 35, quality: "yuksek", latency: "dusuk", userVolumes: {}, screenFps: 30,
+  musicVolume: 50, musicDuck: false, musicEq: { bass: 0, mid: 0, treble: 0 },
+  emoticons: true, autoImages: false, translateOk: false, translateRead: "tr", translateTo: "en", voiceKeys: false, friendRequests: "everyone", // sonuncuyu sunucu da okur
+  screenSize: "1080p", screenMode: "oto", screenKbps: 0, screenAudio: true, screenQuick: false, camSize: "720p", camFps: 30, camQuick: false, // 0 kbps = otomatik; "Quick" pencereyi atlar
+  voiceFilter: "yok", selfPreview: true,
+  // Görünüm (bkz. look.js). theme: tema kimliği ya da "ozel-<id>"; themes: {id: {name, c: 42 hane}}; wall: {url, dim, blur, all} | null
+  themes: {}, themeAuto: "kapali", themeDay: "gun", themeNight: "klasik", dayFrom: "06:00", dayTo: "18:00", font: "onest", zoom: 100, contrast: false,
+  chatStyle: "duz", bubble: "yumusak", emojiSize: "orta", wall: null, channelWalls: true, streamer: "yayin", focusSide: true,
 };
 export const pref = key => S.me?.settings?.[key] ?? DEFAULTS[key];
 // Bildirim düzeyi: all | mentions | none. `muted` eski kayıttır (sessize alınmış = none), okunur ama artık yazılmaz.

@@ -68,8 +68,8 @@ function postCard(p, { opened = false, ondelete = () => {} } = {}) {
     paint();
   }
   const double = e => {
-    const r = el.getBoundingClientRect();
-    el.append(h("span.big-heart", { "aria-hidden": "true", style: { left: `${e.clientX - r.left}px`, top: `${e.clientY - r.top}px` }, onanimationend: ev => ev.currentTarget.remove() }, icon("heart", 92)));
+    const r = el.getBoundingClientRect(), zoom = el.currentCSSZoom || 1;
+    el.append(h("span.big-heart", { "aria-hidden": "true", style: { left: `${(e.clientX - r.left) / zoom}px`, top: `${(e.clientY - r.top) / zoom}px` }, onanimationend: ev => ev.currentTarget.remove() }, icon("heart", 92)));
     getSelection()?.removeAllRanges(); like(true);
   };
 

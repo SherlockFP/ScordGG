@@ -13,6 +13,8 @@ import { parseWhen } from "../when.js";
 import { remindText, scheduleMenu, whenText } from "./saved.js";
 import { rolePanelModal } from "./role-panel.js";
 import { sendDirect } from "./direct.js";
+import { MUSIC_COMMANDS, musicCommand } from "./music.js";
+import { langName, translate, translating, typingPop } from "./translate.js";
 
 const MAX = 4000, MAX_FILES = 10;
 const CODE = /(```[^]*?```|`[^`\n]*`)/;
@@ -44,6 +46,11 @@ function encode(text, tokens, ch) {
   });
 }
 
+const FACES = { ":D": "😄", ":)": "😊", ":(": "😢", ":P": "😛", ":p": "😛", ";)": "😉", ":/": "😕", ":|": "😐", ":O": "😮", ":*": "😘", "<3": "❤️", ":'(": "😢", XD: "😆", xD: "😆", xDD: "😂", "B)": "😎", ">:(": "😠", ":))": "😂", "^^": "😊", "-_-": "😑", O_o: "🤔" };
+const FACE = new RegExp(`(?<=^|\\s)(?:${Object.keys(FACES).sort((a, b) => b.length - a.length).map(escapeRe).join("|")})(?=$|\\s)`, "gm");
+/** Boşlukla ayrılmış ifadeleri emojiye çevirir; bağlantıya, koda ve satır başındaki "B)" maddesine dokunmaz. */
+export const emoticons = text => outside(text, part => part.replace(FACE, (f, at) => f === "B)" && (!at || part[at - 1] === "\n") ? f : FACES[f]));
+
 const SHRUG = "¯\\\\\\_(ツ)\\_/¯", TABLE = "(╯°□°)╯︵ ┻━┻";
 export const COMMANDS = [
   { name: "anket", args: "soru", text: "Anket aç", icon: "chart-column", top: true, run: (c, a) => pollModal(c.id, a) },
@@ -60,6 +67,7 @@ export const COMMANDS = [
   { name: "omuz", args: "mesaj", text: "Mesajın sonuna ¯\\_(ツ)_/¯ ekle", icon: "circle-help", say: a => `${a} ${SHRUG}`.trim() },
   { name: "tablo", args: "mesaj", text: `Mesajın sonuna ${TABLE} ekle`, icon: "flame", say: a => `${a} ${TABLE}`.trim() },
   { name: "spoiler", args: "mesaj", text: "Mesajı tıklanana kadar gizle", icon: "eye-off", say: a => a && `||${a}||` },
+  ...MUSIC_COMMANDS,
 ];
 
 /** Büyüyen metin kutusu + @ # : / tamamlama. value() protokol metnini verir. */
@@ -78,7 +86,7 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
     const c = ch(), before = input.value.slice(0, input.selectionStart), s = S.servers.get(c?.server_id);
     if (!c || input.selectionStart !== input.selectionEnd) return close();
     let m, found = [];
-    if ((m = /^\/([\p{L}]*)$/u.exec(before))) found = commands.filter(x => fold(x.name).startsWith(fold(m[1]))).map(x => ({ node: icon(x.icon, 18), title: `/${x.name}${x.args ? ` ${x.args}` : ""}`, hint: x.text, text: `/${x.name} ` }));
+    if ((m = /^(?:\/[\p{L}]*|![\p{L}]+)$/u.exec(before))) found = commands.filter(x => !x.hidden && (m[0][0] === "/" || x.bang) && [x.name, ...x.alias || []].some(n => fold(n).startsWith(fold(m[0].slice(1))))).map(x => ({ node: icon(x.icon, 18), title: `${m[0][0]}${x.name}${x.args ? ` ${x.args}` : ""}`, hint: x.text, text: `${m[0][0]}${x.name} ` }));
     else if ((m = /(?:^|[\s(])@([\p{L}\p{N}._]*(?: [\p{L}\p{N}._]*)?)$/u.exec(before))) {
       if (c.server_id && !S.members.has(c.server_id)) loadMembers(c.server_id).then(() => document.activeElement === input && suggest()).catch(() => {});
       const q = fold(m[1]), hit = t => fold(t || "").split(/[\s._]+/).some(w => w.startsWith(q)) || fold(t || "").startsWith(q);
@@ -90,7 +98,7 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
     } else if (s && (m = /(?:^|[\s(])#([\p{L}\p{N}_-]*)$/u.exec(before))) found = s.channels.filter(x => fold(x.name).includes(fold(m[1]))).slice(0, 8).map(x => ({ node: icon(x.kind === "voice" ? "volume-2" : "hash", 18), title: x.name, hint: x.category, raw: `<#${x.id}>`, label: `#${x.name}` }));
     else if ((m = /(?:^|[\s(]):([\p{L}\p{N}_+-]{2,})$/u.exec(before))) found = searchEmoji(m[1]).slice(0, 8).map(e => ({ node: e.url ? h("img.emoji", { src: e.url, alt: "" }) : h("span.ac-emoji", null, e.value), title: `:${e.name}:`, hint: e.url ? "" : e.label, emoji: e }));
     if (!found.length) return close();
-    items = found; sel = 0; from = m.index + m[0].search(/[@#:/]/);
+    items = found; sel = 0; from = m.index + m[0].search(/[@#:/!]/);
     fill(list, items.map((x, i) => h("button.ac-item", { type: "button", role: "option", id: `ac-${i}`, tabIndex: -1, onpointerdown: e => { e.preventDefault(); accept(i); }, onpointermove: () => mark(i) }, x.node, h("b.ellipsis", null, x.title), x.hint && h("span.ellipsis", null, x.hint))));
     if (!list.matches(":popover-open")) list.showPopover();
     const r = (el.closest(".composer-box") || el).getBoundingClientRect(), high = list.offsetHeight;
@@ -103,7 +111,7 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
     const text = x.text || (x.user ? personLabel(tokens, x.user, c?.server_id) : x.emoji ? emojiText(x.emoji.value) : label(tokens, x.raw, x.label)) + next;
     if (x.emoji) useEmoji(x.emoji.value);
     input.setSelectionRange(from, input.selectionStart); close(); type(text); close();
-    if (x.text?.startsWith("/")) suggest();
+    if (/^[/!]/.test(x.text || "")) suggest();
   }
   /** Seçicinin ":ad:id:" değerini kutuda ":ad:" olarak gösterir. */
   const emojiText = v => { const m = /^:([a-z0-9_]+):(\d+):$/.exec(v); return m ? label(tokens, `<:${m[1]}:${m[2]}>`, `:${m[1]}:`) : v; };
@@ -119,7 +127,7 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
     if (e.isComposing) return;
     if (items.length) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return mark((sel + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length); }
-      if (e.key === "Enter" && items[sel].text?.trim().split(" ")[0] === input.value.trim() && input.value.startsWith("/")) close(); // komut tam yazılmışsa Enter çalıştırır
+      if (e.key === "Enter" && /^[/!]/.test(input.value) && (items[sel].text?.trim() === input.value.trim() || musicCommand(input.value.trim()))) close(); // komut tam yazılmışsa Enter çalıştırır
       else if (e.key === "Tab" || e.key === "Enter" && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); return accept(sel); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return close(); }
     }
@@ -280,8 +288,11 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
     ch().kind === "dm" && { label: "Doğrudan gönder", icon: "route", run: async () => sendDirect(id, await pickFile("", true)) }, mayAttach() && !threadId && "-",
     ...commands.filter(c => c.top).map(c => ({ label: c.text, icon: c.icon, run: () => run(c, "") })), "-",
     { label: "Mesajı zamanla", icon: "calendar-clock", run: () => schedule(plus) },
+    { label: translating(id) ? "Yazarken çevir: açık" : "Yazarken çevir", icon: "languages", run: () => typingPop(plus, id, sync) },
   ], { side: "top" }), { class: "plus" });
   const openExpr = (e, tab) => expressions(e.currentTarget, tab, v => text.insert(v), v => deliver({ content: v }));
+  let busyLang = false, dead = false;
+  const langBtn = iconButton("languages", "Yazarken çevir", e => typingPop(e.currentTarget, id, sync), { class: "wide-only", "aria-pressed": "false" });
   const stickerBtn = iconButton("sticker", "Çıkartma", e => openExpr(e, "sticker"), { class: "wide-only" }), smile = iconButton("smile", "Emoji", e => openExpr(e, "emoji"));
   const mic = iconButton("mic", "Sesli mesaj kaydet", busy(async () => {
     recorder = await record((file, voice) => deliver({ files: [uploadItem(file)], voice }), () => { recorder = null; layout(); });
@@ -295,9 +306,9 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   function sync() {
     const some = !!text.input.value.trim() || files.length > 0, left = MAX - text.input.value.length;
     plus.hidden = !!threadId && !mayAttach(); sendBtn.hidden = !some; mic.hidden = some || !mayAttach();
-    sendBtn.disabled = slowUntil > Date.now();
+    sendBtn.disabled = slowUntil > Date.now() || busyLang; langBtn.setAttribute("aria-pressed", String(translating(id))); el.classList.toggle("translating", translating(id));
     note.className = `composer-note${left < 0 ? " over" : ""}`;
-    note.textContent = slowUntil > Date.now() ? `Yavaş mod: ${Math.ceil((slowUntil - Date.now()) / 1000)} sn` : left < 400 ? `${left} karakter kaldı` : ch().slowmode && !can(ch().server_id, PERM.MANAGE_MESSAGES) ? `Yavaş mod açık, ${ch().slowmode} saniyede bir mesaj` : "";
+    note.textContent = slowUntil > Date.now() ? `Yavaş mod: ${Math.ceil((slowUntil - Date.now()) / 1000)} sn` : busyLang ? "Çevriliyor…" : left < 400 ? `${left} karakter kaldı` : translating(id) ? `Google ile çevrilip gönderilecek: ${langName(pref("translateTo"))}` : ch().slowmode && !can(ch().server_id, PERM.MANAGE_MESSAGES) ? `Yavaş mod açık, ${ch().slowmode} saniyede bir mesaj` : ch().expire ? `Yazdıkların ${ch().expire % 60 ? `${ch().expire} dakika` : `${ch().expire / 60} saat`} sonra silinir` : "";
   }
   function why() {
     const c = ch();
@@ -315,7 +326,7 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
     if (mode === shown) return sync();
     shown = mode;
     if (reason) { recorder?.cancel(); fill(box, icon("lock", 17), h("span.grow", null, reason[0]), reason[1]); }
-    else fill(box, recorder ? recorder.el : [plus, text.el, stickerBtn, smile, h("span.send-slot", null, mic, sendBtn)]);
+    else fill(box, recorder ? recorder.el : [plus, text.el, langBtn, stickerBtn, smile, h("span.send-slot", null, mic, sendBtn)]);
     sync(); text.grow(); if (had) text.focus();
   }
 
@@ -387,9 +398,20 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   }
   async function submit() {
     let content = text.value().trim();
+    const song = musicCommand(content);
+    if (song) { const old = content; text.set(""); saveDraft(); if (await run(song, song.args) === false) text.set(old); return; }
     const c = /^\/(\p{L}+)(?:\s+([^]*))?$/u.exec(content), cmd = c && commands.find(x => x.name === fold(c[1]));
     if (cmd?.run) { const old = content; text.set(""); saveDraft(); if (await run(cmd, (c[2] || "").trim()) === false) text.set(old); return; }
     if (cmd) content = cmd.say((c[2] || "").trim());
+    else if (pref("emoticons")) content = emoticons(content);
+    if (translating(id) && content) {
+      if (busyLang) return;
+      const typed = text.input.value; busyLang = true; sync();
+      try { content = (await translate(content, pref("translateTo"))).text; }
+      catch (e) { return oops(new Error(`Mesajın gönderilmedi. ${e.message}`)); }
+      finally { busyLang = false; sync(); }
+      if (text.input.value !== typed || dead) return; // çeviri sürerken yazmaya devam etti ya da sohbetten çıktı
+    }
     if (!content && !files.length) return;
     if (content.length > MAX) return toast(`Mesaj en fazla ${MAX} karakter olabilir, şu an ${content.length}.`, { kind: "error" });
     if (!deliver({ content, files })) return;
@@ -431,6 +453,6 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   loadEmoji().catch(() => {}); // ":ad:" yazımı için
   return {
     el, focus: () => text.focus(), insert: v => text.insert(v), mention: uid => text.mention(uid), setReply, quote, addFiles, wantsText: () => !why() && !recorder,
-    destroy() { saveDraft(); offs.forEach(f => f()); clearInterval(slowTimer); clearTimeout(draftTimer); typing.forEach(clearTimeout); recorder?.cancel(); files.forEach(f => f.dispose()); text.destroy(); },
+    destroy() { dead = true; saveDraft(); offs.forEach(f => f()); clearInterval(slowTimer); clearTimeout(draftTimer); typing.forEach(clearTimeout); recorder?.cancel(); files.forEach(f => f.dispose()); text.destroy(); },
   };
 }

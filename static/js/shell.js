@@ -1,19 +1,25 @@
 // Ray, kenar çubuğu, kullanıcı çubuğu ve görünüm değiştirme.
 import * as api from "./api.js";
-import { PERM, S, can, channel, channelName, dmPeer, isMuted, isUnread, memberOf, on, setLevel, user } from "./store.js";
+import { PERM, S, can, channel, channelName, dmPeer, isMuted, isUnread, memberOf, on, relation, setLevel, user } from "./store.js";
 import { loadMembers } from "./socket.js";
 import { avatar, confirmBox, copy, fill, h, icon, iconButton, menu, oops, promptBox, serverIcon, statusName } from "./ui.js";
 import { emojiNode } from "./format.js";
 import { flame, streakOf, streakSig } from "./streaks.js";
 import { keyed, userSig } from "./keyed.js";
 import { getView, go, goChannel } from "./router.js";
-import { voiceDock, joinVoice, toggleDeaf, toggleMute, V } from "./views/voice.js";
+import { voiceDock, joinVoice, startCall, toggleDeaf, toggleMute, V } from "./views/voice.js";
+import { send } from "./socket.js";
+import { netChip } from "./views/connection.js";
 import { openSettings } from "./views/settings.js";
 import { channelSettings, createChannelModal, createServerFlow, inviteModal, openServerSettings } from "./views/server-settings.js";
 import { openProfile, userMenu } from "./views/profile.js";
 import { newDmModal } from "./views/friends.js";
 import { statusModal } from "./views/settings.js";
 import { levelMenu } from "./views/notify-level.js";
+import { botOf } from "./music.js";
+import { botRow, botSig } from "./views/music.js";
+import { focusMode, setFocusMode } from "./look.js";
+import { resizer } from "./resize.js";
 
 const closed = new Set(JSON.parse(localStorage.getItem("scord_closed") || "[]"));
 let offs = [];
@@ -46,14 +52,16 @@ export function mountShell(root) {
   offs.forEach(f => f()); offs = [];
   const rail = h("nav.rail", { "aria-label": "Sunucular" }), side = h("aside.sidebar"), main = h("main.main");
   const drawer = h("div.drawer", null, rail, side);
-  fill(root, drawer, h("div.scrim", { onclick: closeNav }), main);
+  fill(root, drawer, h("div.scrim", { onclick: closeNav }), main, resizer({ key: "scord_sidebar_w", min: 200, max: 420, label: "Kenar çubuğu genişliği", from: "right", width: () => side.offsetWidth, apply: px => px ? root.style.setProperty("--side-w", `${px}px`) : root.style.removeProperty("--side-w") }));
 
   syncRail = keyed(rail); headSig = null;
   const drawRail = frame(renderRail), drawSide = frame(() => renderSide(side));
   const listen = (ev, fn) => offs.push(on(ev, fn));
   listen("ready server_add server_remove server_update server_refresh channel_delete channel_update channel_create message message_delete read mention prefs dms voice relation notification seen", drawRail);
-  listen("ready server_add server_remove server_update server_refresh channel_create channel_update channel_delete channels_order message message_delete read mention prefs dms voice voice:me relation notification seen scheduled me_update user_update member_update members streak", drawSide);
+  listen("ready server_add server_remove server_update server_refresh channel_create channel_update channel_delete channels_order message message_delete read mention prefs dms voice voice:me voice:music relation notification seen scheduled me_update user_update member_update members streak", drawSide);
   listen("voice:level", ({ userId, speaking }) => side.querySelectorAll(`.voice-person[data-id="${userId}"]`).forEach(e => e.classList.toggle("speaking", speaking)));
+
+  listen("focus-mode", drawRail);
 
   let cleanup = null, shownKey = null, bar = null;
   const show = () => {
@@ -102,6 +110,7 @@ function renderRail() {
   const dms = [...S.dms.values()].filter(c => dmUnread(c) && c.id !== S.route.channelId).sort((a, b) => b.last_message_id - a.last_message_id).slice(0, 5);
   const requests = [...S.relations.values()].filter(r => r.kind === "in").length;
   paint(syncRail, [
+    focusMode() && innerWidth > 860 && item("focus", 0, () => railItem("Odak modundan çık", icon("minimize", 22), () => setFocusMode(false))),
     item("home", [home, requests, S.unseen], () => railItem("Ana sayfa", icon("home", 22), () => go(""), { active: home, badge: requests + S.unseen, cls: "home" })),
     dms.map(c => item(`k${c.id}`, [channelName(c), dmUnread(c), c.kind === "dm" && userSig(user(dmPeer(c).id))], () => railItem(channelName(c), c.kind === "dm" ? avatar(user(dmPeer(c).id), 48) : icon("users"), () => goChannel(c.id), { badge: dmUnread(c) }))),
     item("hr", 0, () => h("hr")),
@@ -132,9 +141,10 @@ export function serverMenu(e, s) {
     can(s.id, PERM.INVITE) && { label: "Davet et", icon: "user-plus", run: () => inviteModal(s.id) },
     { label: "Etkinlikler", icon: "calendar", run: () => go(`s/${s.id}/etkinlikler`) },
     { label: "Seviye sıralaması", icon: "trophy", run: () => go(`s/${s.id}/siralama`) },
+    { label: "Sunucu bilgileri", icon: "chart-column", run: () => openServerSettings(s.id, "istatistik") },
     can(s.id, PERM.MANAGE_CHANNELS) && { label: "Kanal oluştur", icon: "plus", run: () => createChannelModal(s.id) },
     { label: "Takma adımı değiştir", icon: "pencil", run: async () => { await loadMembers(s.id).catch(oops); const nick = await promptBox({ title: "Takma ad", label: "Bu sunucuda görünen adın", value: memberOf(s.id, S.me.id)?.nick || "", max: 32, placeholder: S.me.name }); if (nick !== null) api.patch(`/servers/${s.id}/members/${S.me.id}`, { nick }).catch(oops); } },
-    s.perms & (PERM.MANAGE_SERVER | PERM.MANAGE_ROLES | PERM.BAN | PERM.KICK) && { label: "Sunucu ayarları", icon: "settings", run: () => openServerSettings(s.id) }, "-",
+    s.perms & (PERM.MANAGE_SERVER | PERM.MANAGE_ROLES | PERM.MANAGE_CHANNELS | PERM.MANAGE_MESSAGES | PERM.BAN | PERM.KICK | PERM.TIMEOUT) && { label: "Sunucu ayarları", icon: "settings", run: () => openServerSettings(s.id) }, "-",
     s.owner_id === S.me.id ? { label: "Sunucuyu sil", icon: "trash-2", danger: true, run: () => openServerSettings(s.id, "tehlike") }
       : { label: "Sunucudan ayrıl", icon: "log-out", danger: true, run: async () => { if (await confirmBox({ title: "Sunucudan ayrıl", body: `${s.name} sunucusundan ayrılacaksın. Tekrar girmek için davet gerekebilir.`, label: "Ayrıl", danger: true })) api.post(`/servers/${s.id}/leave`).catch(oops); } },
   ]);
@@ -142,14 +152,14 @@ export function serverMenu(e, s) {
 export const toggleMuted = id => setLevel(id, isMuted(id) ? null : "none");
 
 // ── Kenar çubuğu ──
-let dock;
+let dock, chip;
 function renderSide(el) {
   const s = S.servers.get(activeServer()), sig = s ? JSON.stringify([ref(s), s.name, s.banner, can(s.id, PERM.INVITE)]) : "home";
   if (sig !== headSig) {
     const old = el.querySelector(".side-scroll"), scroll = el.dataset.for === String(s?.id || 0) ? old?.scrollTop : 0, list = h("div.side-scroll"), me = h("div");
     el.dataset.for = s?.id || 0; headSig = sig; syncSide = keyed(list); syncMe = keyed(me);
     dock ||= voiceDock();
-    fill(el, s ? serverHead(s) : homeHead(), list, h("div.me-bar", null, dock, me));
+    fill(el, s ? serverHead(s) : homeHead(), list, h("div.me-bar", null, dock, chip ||= netChip(), me));
     paint(syncSide, s ? serverItems(s) : homeItems()); list.scrollTop = scroll || 0;
   } else paint(syncSide, s ? serverItems(s) : homeItems());
   paint(syncMe, [item("me", [userSig(user(S.me.id)), S.me.name, S.me.status, V.muted, V.deaf], meRow)]);
@@ -174,22 +184,24 @@ function homeItems() {
   ];
 }
 function dmLink(c) {
-  const peer = c.kind === "dm" ? user(dmPeer(c).id) : null, n = dmUnread(c);
-  return item(c.id, [ref(c), peer && userSig(peer), peer && streakSig(peer.id), channelName(c), c.icon, c.members.length, S.route.channelId === c.id, n, isMuted(c.id), S.voice.has(c.id)], () => h("button.side-link.dm", { type: "button", class: [S.route.channelId === c.id && "active", n && "unread", isMuted(c.id) && "muted-ch"].filter(Boolean).join(" "), onclick: () => goChannel(c.id),
+  const peer = c.kind === "dm" ? user(dmPeer(c).id) : null, n = dmUnread(c), callable = V.channelId !== c.id && !(peer && relation(peer.id) === "blocked");
+  return item(c.id, [ref(c), peer && userSig(peer), peer && streakSig(peer.id), channelName(c), c.icon, c.members.length, S.route.channelId === c.id, n, isMuted(c.id), S.voice.has(c.id), peer && relation(peer.id), V.channelId === c.id], () => h("div.dm-row", null, h("button.side-link.dm", { type: "button", class: [S.route.channelId === c.id && "active", n && "unread", isMuted(c.id) && "muted-ch"].filter(Boolean).join(" "), onclick: () => goChannel(c.id),
     oncontextmenu: e => menu(e, [
       peer && { label: "Profili aç", icon: "user", run: () => openProfile(peer.id, el(c.id)) },
+      callable && { label: "Ara", icon: "phone", run: () => startCall(c.id) }, callable && { label: "Görüntülü ara", icon: "video", run: () => startCall(c.id, { video: true }) },
       { label: "Bildirimler", icon: isMuted(c.id) ? "bell-off" : "bell", run: () => levelMenu(e, c.id) },
       c.kind === "group" && { label: "Grubu adlandır", icon: "pencil", run: async () => { const name = await promptBox({ title: "Grup adı", value: c.name, max: 50 }); if (name !== null) api.patch(`/dms/${c.id}`, { name }).catch(oops); } }, "-",
       { label: c.kind === "group" ? "Gruptan ayrıl" : "Listeden kaldır", icon: c.kind === "group" ? "log-out" : "x", danger: c.kind === "group", run: async () => { if (c.kind === "dm" || await confirmBox({ title: "Gruptan ayrıl", body: "Tekrar katılmak için bir üyenin seni eklemesi gerekir.", label: "Ayrıl", danger: true })) api.del(`/dms/${c.id}`).catch(oops); } }]),
     "data-dm": c.id },
     peer ? avatar(peer, 34, { status: true }) : c.icon ? h("img", { src: c.icon, alt: "", width: 34, height: 34, style: { borderRadius: "50%", objectFit: "cover" } }) : h("span.avatar", { style: { "--size": "34px", "--accent-user": "#8fb7d9" } }, h("b", null, icon("users", 17))),
     h("span.name.ellipsis", null, channelName(c), peer && streakOf(peer.id)?.ending ? h("small.ellipsis.streak-warn", null, "Bugün bitiyor") : peer ? subline(peer) : h("small.ellipsis", null, `${c.members.length} kişi`)),
-    peer && flame(peer.id), S.voice.has(c.id) && icon("phone", 15), n ? h("span.badge", null, n) : null));
+    peer && flame(peer.id), S.voice.has(c.id) && icon("phone", 15), n ? h("span.badge", null, n) : null),
+    callable && iconButton("phone", `${channelName(c)}: sesli ara`, () => startCall(c.id), { class: "small dm-call" })));
 }
 const el = id => document.querySelector(`[data-dm="${id}"]`);
 /** Kişinin alt satırı: etkinlik > özel durum. */
 export function subline(u) {
-  if (u.activity) return h("small.ellipsis", null, { voice: "Seste: ", game: "Oynuyor: ", listen: "Dinliyor: ", watch: "İzliyor: " }[u.activity.type] || "", u.activity.name);
+  if (u.activity) return h("small.ellipsis", null, { voice: "Seste: ", game: "Oynuyor: ", listen: "Dinliyor: ", watch: "İzliyor: " }[u.activity.type] || "", u.activity.name, u.activity.details && `, ${u.activity.details}`);
   return u.custom?.text || u.custom?.emoji ? h("small.ellipsis", null, u.custom.emoji && emojiNode(u.custom.emoji), " ", u.custom.text) : null;
 }
 
@@ -203,6 +215,7 @@ function serverItems(s) {
   return [
     link("calendar", "Etkinlikler", `s/${s.id}/etkinlikler`, { active: S.route.name === "events" }),
     link("trophy", "Sıralama", `s/${s.id}/siralama`, { active: S.route.name === "leaderboard" }),
+    s.reports > 0 && item("reports", [s.reports], () => h("button.side-link", { type: "button", onclick: () => openServerSettings(s.id, "raporlar") }, icon("flag", 19), h("span.name", null, "Raporlar"), h("span.badge", null, s.reports))),
     [...groups].flatMap(([name, list]) => {
       const key = `${s.id}:${name}`, shut = closed.has(key);
       return [name && item(key, [shut, manage], () => h("div.side-group", { class: shut ? "closed" : "" }, h("button", { type: "button", "aria-expanded": String(!shut), onclick: () => { shut ? closed.delete(key) : closed.add(key); localStorage.setItem("scord_closed", JSON.stringify([...closed])); renderSide(document.querySelector(".sidebar")); } }, icon("chevron-down", 14), h("span.ellipsis", null, name)),
@@ -211,7 +224,7 @@ function serverItems(s) {
     }),
   ];
 }
-let dragChannel = null;
+let dragChannel = null, dragPerson = null; // dragPerson: {id, from}
 function channelLink(s, c, manage) {
   const unread = isUnread(c) && !isMuted(c.id), people = S.voice.get(c.id) || [], active = S.route.channelId === c.id;
   const ic = c.kind === "voice" ? "volume-2" : c.view_roles.length ? "lock" : c.send_roles.length ? "megaphone" : "hash";
@@ -226,9 +239,11 @@ function channelLink(s, c, manage) {
       manage && { label: "Kanalı sil", icon: "trash-2", danger: true, run: async () => { if (await confirmBox({ title: `#${c.name} silinsin mi?`, body: "Kanal ve içindeki bütün mesajlar kalıcı olarak silinir.", label: "Kanalı sil", danger: true })) api.del(`/channels/${c.id}`).catch(oops); } }]),
     draggable: manage,
     ondragstart: e => { e.stopPropagation(); dragChannel = c.id; }, ondragend: () => { dragChannel = null; },
-    ondragover: e => { if (dragChannel && dragChannel !== c.id) { e.preventDefault(); row.classList.add("drop-before"); } }, ondragleave: () => row.classList.remove("drop-before"),
+    ondragover: e => { if (dragPerson && c.kind === "voice" && dragPerson.from !== c.id) { e.preventDefault(); row.classList.add("drop-into"); } else if (dragChannel && dragChannel !== c.id) { e.preventDefault(); row.classList.add("drop-before"); } }, ondragleave: () => row.classList.remove("drop-before", "drop-into"),
     ondrop: e => {
-      e.preventDefault(); if (!dragChannel) return;
+      e.preventDefault(); row.classList.remove("drop-into");
+      if (dragPerson) { dragPerson.id === S.me.id ? joinVoice(c.id) : send("voice_mod", { user_id: dragPerson.id, action: "move", channel_id: c.id }); dragPerson = null; return; }
+      if (!dragChannel) return;
       const list = s.channels.filter(x => x.id !== dragChannel), moved = s.channels.find(x => x.id === dragChannel); if (!moved) return;
       list.splice(list.findIndex(x => x.id === c.id), 0, { ...moved, category: c.category });
       api.put(`/servers/${s.id}/channels/order`, { items: list.map(x => ({ id: x.id, category: x.category })) }).catch(oops);
@@ -237,7 +252,7 @@ function channelLink(s, c, manage) {
     c.mentions ? h("span.badge", null, c.mentions) : null,
     h("span.tools", null, manage && iconButton("settings", "Kanal ayarları", e => { e.stopPropagation(); channelSettings(c.id); }, { class: "small" })));
     return row; };
-  return [item(c.id, [ref(s), ref(c), c.name, ic, active, unread, isMuted(c.id), c.mentions, manage], make), people.length ? item(`v${c.id}`, people.map(v => [userSig(user(v.user.id)), v.screen, v.video, v.muted, v.deaf]), () => h("div.voice-people", null, people.map(v => h("button.voice-person", { type: "button", "data-id": v.user.id, onclick: e => openProfile(v.user.id, e.currentTarget), oncontextmenu: e => userMenu(e, v.user.id, s.id) },
+  return [item(c.id, [ref(s), ref(c), c.name, ic, active, unread, isMuted(c.id), c.mentions, manage], make), people.length ? item(`v${c.id}`, [can(s.id, PERM.MOVE), ...people].map(v => v.user && [userSig(user(v.user.id)), v.screen, v.video, v.muted, v.deaf]).concat(botSig(c.id)), () => h("div.voice-people", null, botOf(c.id) && botRow(c.id), people.map(v => h("button.voice-person", { type: "button", "data-id": v.user.id, draggable: v.user.id === S.me.id || can(s.id, PERM.MOVE), ondragstart: e => { e.stopPropagation(); e.dataTransfer.effectAllowed = "move"; dragPerson = { id: v.user.id, from: c.id }; }, ondragend: () => { dragPerson = null; }, onclick: e => openProfile(v.user.id, e.currentTarget), oncontextmenu: e => userMenu(e, v.user.id, s.id) },
     avatar(user(v.user.id), 22), h("span.grow.ellipsis", null, user(v.user.id).name), v.screen && h("span.live-tag", null, "YAYINDA"), v.video && icon("video", 14), v.muted && icon("mic-off", 14), v.deaf && icon("headphone-off", 14))))) : null];
 }
 

@@ -28,7 +28,7 @@ Kimlik doğrulama: `scord_session` HttpOnly çerezi. JSON gövdesi en çok 1 MB.
 - **Streak** (seri) `{user_id,count,best,day,my_day,their_day}`: arkadaşla ikinizin de yazdığı ardışık günler. Günler İstanbul'a göre 1970'ten beri sayılır (`floor((ms+3sa)/86400000)`), `day` ikinizin de yazdığı son gündür. Seri `day >= bugün-1` ise sürer; istemci buna kendisi bakar, sunucu bitti diye haber göndermez.
 - **VoiceState** `{user:User,muted,deaf,video,screen,force_muted}`
 
-Yetki bitleri (1<<n): 0 ADMIN, 1 MANAGE_SERVER, 2 MANAGE_ROLES, 3 MANAGE_CHANNELS, 4 KICK, 5 BAN, 6 MANAGE_MESSAGES, 7 TIMEOUT, 8 SEND, 9 ATTACH, 10 CONNECT, 11 SPEAK, 12 STREAM, 13 MENTION_ALL, 14 MANAGE_EVENTS, 15 INVITE, 16 MOVE.
+Yetki bitleri (1<<n): 0 ADMIN, 1 MANAGE_SERVER, 2 MANAGE_ROLES, 3 MANAGE_CHANNELS, 4 KICK, 5 BAN, 6 MANAGE_MESSAGES, 7 TIMEOUT, 8 SEND, 9 ATTACH, 10 CONNECT, 11 SPEAK, 12 STREAM, 13 MENTION_ALL, 14 MANAGE_EVENTS, 15 INVITE, 16 MOVE, 17 MUSIC (Müzik kontrolü; MOVE da aynı işi görür, eski moderatör rolleri değişmeden çalışsın diye).
 
 ## HTTP
 
@@ -42,10 +42,26 @@ Paylaşım bağlantıları: `/i/KOD` sunucu daveti, `/u/kullanici` arkadaş ekle
 - `POST /servers/{id}/leave` · `PUT /me/servers {ids:[...]}` sıralama · `POST /servers/{id}/invite` kodu yenile → `{invite}`
 - `GET /invites/{code}` → `{server:{id,name,icon,banner,description,member_count,online}, joined}` · `POST /invites/{code}` katıl → Server · `GET /discover?q=` → herkese açık sunucular `[{id,name,icon,banner,description,member_count,online,joined}]` · `POST /servers/{id}/join` (yalnızca public)
 - `GET /servers/{id}/members` → [Member] · `PATCH /servers/{id}/members/{uid} {nick?,roles?:[id],timeout_minutes?}` · `DELETE /servers/{id}/members/{uid}?reason=` at · `GET/PUT/DELETE /servers/{id}/bans[/{uid}] {reason}` → `[{user,reason,by:User,created_at}]`
-- `POST /servers/{id}/channels {name,kind:text|voice,category?,topic?}` → Channel · `PATCH /channels/{id} {name?,topic?,category?,slowmode?,bitrate?,view_roles?,send_roles?}` · `DELETE /channels/{id}` · `PUT /servers/{id}/channels/order {items:[{id,category}]}`
+- `POST /servers/{id}/channels {name,kind:text|voice,category?,topic?}` → Channel · `PATCH /channels/{id} {name?,topic?,category?,slowmode?,bitrate?,view_roles?,send_roles?}` · `DELETE /channels/{id}` · `PUT /channels/{id}/background {url|null, dim:60-95}` → Channel (MANAGE_CHANNELS; `url` kendi yüklediği görsel ya da kanalda zaten duran; `Channel.background` = `{url,dim}` | null, `dim` görselin üstündeki tema renginin yüzdesi) · `PUT /servers/{id}/channels/order {items:[{id,category}]}`
 - `POST /servers/{id}/roles {name,color,perms,hoist}` → Role · `PATCH|DELETE /roles/{id}` · `PUT /servers/{id}/roles/order {ids}` (yüksekten düşüğe)
 - `POST /servers/{id}/emojis {name,url}` · `DELETE /emojis/{id}` (MANAGE_SERVER; en çok 50; ad `[a-z0-9_]{2,24}`)
 - `GET /servers/{id}/audit?before=` → `[{id,actor:User,action,detail,created_at}]` (MANAGE_SERVER) · `GET /servers/{id}/stats` → `{members,online,messages,messages_7d:[{day:"YYYY-MM-DD",count}],top_channels:[{id,name,count}],top_members:[{user,count}]}`
+
+- Süreli davetler: `GET /servers/{id}/invites` (INVITE; MANAGE_SERVER hepsini, diğerleri kendininkini görür) → `[{code,by:User,uses,max_uses,expires_at|null,created_at}]` · `POST {minutes?:5-525600, max_uses?:0-1000}` · `DELETE /servers/{id}/invites/{code}`. Kod `/i/KOD` ve `/invites/{code}` ile kalıcı davet gibi çalışır; `GET /invites/{code}` yanıtında `expires_at` vardır. Kullanım yalnızca gerçek katılımda sayılır.
+- `/discover` öğelerinde `owner` (ad) ve `channels` (herkese açık kanal sayısı), `/servers/{id}/stats` içinde `owner:User, created_at, channels, roles` vardır.
+- `PATCH /channels/{id} {expire: dakika, 0-1440}`: yalnızca ses kanalı. Bundan sonra yazılanlar süresi dolunca silinir (dakikada bir, `message_delete` yayınlanır), sabitlenenler kalır. Channel'da `expire` olarak döner.
+
+### moderation.py `/api`
+- `POST /messages/{id}/report {reason: spam|harassment|safety|other, note?}`: yalnızca sunucu mesajları, kişi başı mesaj başına bir kez. Mesajları yönetebilenlere `report` bildirimi gider (raporlayanın adı bildirimde yoktur, kuyrukta vardır).
+- `GET /servers/{id}/reports?status=open|resolved|dismissed|all&before=` (MANAGE_MESSAGES) → `{items:[{id,reason,note,status,created_at,done_at,reporter,author,by,channel_id,channel,content,message:Message|null}],next}` · `PATCH /reports/{id} {status}`. `content` raporlandığı andaki metindir, mesaj silinse de durur. Yetkili, göremediği kanalın raporunu görmez. Server'da `reports` bekleyen sayıdır, değişince `server_update {id,reports}` gelir. Sonuç raporlayana `report_done {server_id,resolved}` bildirimi olur.
+- `GET|POST /servers/{id}/members/{uid}/warnings {reason}` (TIMEOUT ve üst rütbe; kişi kendininkini okuyabilir) · `DELETE /warnings/{id}`. Uyarılan `warning {server_id,text}` bildirimi alır.
+
+### admin.py `/api/admin` (yalnızca `SCORD_ADMINS`; diğerlerine 404)
+`GET /overview` · `GET /servers?q=` · `POST /servers/{id}/join` · `GET /log?before=`. Me'de `site_admin` alanı vardır. Site yöneticisi üye olduğu sunucuda sahip kadar yetkilidir, üye olmasa da sunucuyu silebilir ve sahipliği devredebilir; içeriği görmek için girmesi (üye listesinde görünmesi) gerekir. Yaptıkları sunucunun denetim kaydına "(site yöneticisi)" notuyla, ayrıca `site_log` tablosuna yazılır. Özel sohbetlere erişim vermez. Listedeki adlarla yeni hesap açılamaz.
+
+### server_backup.py `/api`
+- `GET /servers/{id}/backup` (yalnızca sahip) → JSON dosyası `{version:2, exported_at, server, roles, channels, emojis, automod, members, messages}`. Davet kodları, raporlar, denetim kaydı yoktur.
+- `POST /servers/import {server,roles,channels,emojis,automod}` → `{server:Server, channels:{eski:yeni}}` yeni sunucu kurar; ardından bir saat içinde `POST /channels/{id}/import {messages:[{id,author,content,kind,reply_to,thread_id,files,pinned,created_at}] (en çok 200), done}`. Mesajlar hesaba bağlanmaz, yazanın adı metin olarak kalır.
 
 ### messages.py `/api`
 - `GET /channels/{id}/messages?before=&after=&around=&limit=50&thread=` → `{messages:[artan sırada], more_before, more_after}` (thread verilmezse konu içi mesajlar gelmez)
@@ -74,18 +90,19 @@ Yer bilgisi `{channel_id, server_id, where, peer}`: `where` kişinin gözünden 
 `POST /dms {user_ids:[..]}` → Channel (1 kişi = dm, bulur ya da açar; 2–9 = group) · `PATCH /dms/{id} {name?,icon?}` (group) · `POST /dms/{id}/members {user_ids}` · `DELETE /dms/{id}` (dm: listeden gizle, group: ayrıl)
 
 ### social.py `/api`
-- `PATCH /me {name?,avatar?,banner?,accent?,bio?,pronouns?,birthday?,status?,custom?:{emoji,text},activity?:{type,name}|null,dm_policy?,settings?}` → Me (`settings` alanı üst düzey anahtarlarla birleştirilir) · `DELETE /me {password}`
+- `PATCH /me {name?,avatar?,banner?,accent?,bio?,pronouns?,birthday?,status?,custom?:{emoji,text},activity?:{type,name,details?}|null,dm_policy?,settings?}` → Me (`settings` alanı üst düzey anahtarlarla birleştirilir) · `DELETE /me {password}`
 - `GET /users/{id}` → Profile · `GET /users/find?q=` → [User] (kullanıcı adı öneki) · `PUT /users/{id}/note {text}` · `POST /users/{id}/wave`
-- `POST /friends {username}` ya da `{user_id}` · `PUT /friends/{uid}` kabul · `DELETE /friends/{uid}` reddet/iptal/çıkar · `PUT|DELETE /blocks/{uid}` · `GET /friends/suggestions` → `[{user,mutual_friends:n,mutual_servers:n}]`
+- `POST /friends {username}` ya da `{user_id}` (karşı tarafın `settings.friendRequests` değeri `none` ya da ortak sunucu yokken `servers` ise 403) · `PUT /friends/{uid}` kabul · `DELETE /friends/{uid}` reddet/iptal/çıkar · `PUT|DELETE /blocks/{uid}` · `GET /friends/suggestions` → `[{user,mutual_friends:n,mutual_servers:n}]`
 - `GET /feed?before=&user=&scope=friends|explore` → `{posts,more}` · `POST /posts {content,media:[url],visibility}` → Post · `GET /posts/{id}` · `PATCH|DELETE /posts/{id}` · `PUT|DELETE /posts/{id}/like` · `GET|POST /posts/{id}/comments {content}` · `DELETE /comments/{id}`
 - `GET /stories` → [Story] (kendin + arkadaşlar, 24 saat) · `POST /stories {media?,text,bg}` · `PUT /stories/{id}/view {reaction?}` · `DELETE /stories/{id}`
-- `GET /notifications?before=` → `{items,more}` · `POST /notifications/seen` · `DELETE /notifications`
+- `GET /notifications?before=&only=mention|social|other` · `DELETE /notifications/{id}` · `GET /notifications?before=` → `{items,more}` · `POST /notifications/seen` · `DELETE /notifications`
 - `GET /birthdays` → arkadaşların yaklaşan (30 gün) doğum günleri `[{user,date:"MM-DD",days:n}]`
 
 ### community.py `/api`
 - `GET /servers/{id}/events` · `POST /servers/{id}/events {title,description,location,cover?,starts_at}` (MANAGE_EVENTS) · `PATCH|DELETE /events/{id}` · `PUT|DELETE /events/{id}/rsvp`
 - `GET /me/events` → bütün sunuculardan son 3 saatte başlayan ve 7 gün içindeki etkinlikler (en çok 30)
 - `GET /servers/{id}/leaderboard` → `[{user,xp,level,rank}]` ilk 50 + kendin. Seviye: `floor(sqrt(xp/50))`; dakikada en çok bir mesaj 15–25 XP.
+- `GET /discord/{kod}` → `{name,description,icon:data-url|null,members,online}` Discord davetinin tanıtımı
 - `GET /gifs?q=` → `[{url,preview,title}]`; `GET /config` → `{ice:[RTCIceServer], turn:bool, gifs:bool, max_upload:bayt}`
 
 ### progress.py `/api`
@@ -115,6 +132,14 @@ Lobi ve sonuç mesajda (`kind=game`), süren oyun sunucunun belleğindedir; sunu
 ### daily.py `/api`: Günün Kelimesi
 `GET /word` ve `POST /word {guess, day}` → `{day, number, state: playing|won|lost, tries, now, next_at, guesses:[{word, marks:"0-2 ×5"}], answer|null, stats:{played,won,streak,best,dist:[6]}, friends:null|[{user,won,marks:[..]}]}`. `marks`: 2 doğru yerde, 1 başka yerde, 0 yok. `answer` ve `friends` yalnızca oyun bitince dolar. Gün İstanbul saatine göre değişir; eski `day` 409 döner. Sözcük ilk istekte rastgele seçilip `word_days` tablosuna yazılır. Beş Türkçe harfin her dizilişi tahmin sayılır.
 
+### music.py `/api/music`: müzik botu
+Durum bellektedir, ses sunucudan geçmez: tarayıcılar YouTube'u kendi oynatıcısıyla, yüklenmiş ses dosyasını doğrudan çalar ve ortak konuma kilitlenir. Oda boşalınca müzik durur, 30 sn içinde dönen olmazsa silinir. Bot birlikte izlemeyi duraklatır, birlikte izleme de botu.
+- **Track** `{key,kind: yt|file,id (video kimliği | yükleme adı),title,artist,length(sn, bilinmiyorsa 0),by:{id,name}}`; `key` her çalışta yenilenir.
+- `POST /{kanal}/add {q | items:[{kind,id,title?,artist?,length?}] | playlist, where: end|next|now}` → `{added,skipped,title,started}` (o ses kanalında olmak gerekir, yoksa 409; sırada en çok 100). `q` YouTube bağlantısı ya da şarkı adıdır. YouTube listesini istemci IFrame oynatıcısıyla okuyup `items` olarak yollar.
+- `GET /{kanal}/search?q=` → `{youtube:bool,error,items:[Track + from: youtube|local]}`. `SCORD_YOUTUBE_KEY` yoksa ya da kota dolduysa yalnızca geçmişte ve listelerde arar, nedeni `error` alanındadır. Başlıklar YouTube oEmbed'den gelir.
+- `GET /{kanal}/history` → son 100 (`plays`, `at` ile) · `GET /playlists?server_id=` → kişisel + sunucununkiler `[{id,name,server_id|null,owner,editable,items}]` · `POST /playlists {name,server_id?,items}` · `PATCH|DELETE /playlists/{id} {name?,items?}` (sahibi ya da Müzik kontrolü; en çok 50 liste, 200 şarkı)
+- Yetki: herkes ekler, kendi eklediğini çıkarır ve geçer, geçmek için oy verir (odanın yarısından çoğu). Gerisi başlatan kişi ya da Müzik kontrolü yetkisidir. DJ modunda (sunucuya kaydedilir) ekleme dahil yalnızca yetki sahipleri; özel aramada herkes.
+
 ### media.py
 `POST /api/uploads` ham gövde, başlıklar `Content-Type`, `X-Filename` (encodeURIComponent) → `{url,name,size,type}` (en çok 25 MB) · `GET /uploads/{id}` (Range destekli; görsel/ses/video dışındakiler indirme olarak)
 
@@ -130,16 +155,18 @@ Bağlanınca `ready {config,me,servers:[Server],dms:[Channel],relations:[{kind:f
 - `member_add {server_id,member}` · `member_update {server_id,member}` · `member_remove {server_id,user_id}` · `emojis {server_id,emojis}`
 - `event_update {server_id,event}` · `event_delete {server_id,id}` · `story Story` · `story_delete {id}` · `post Post` (arkadaşlara; akışta "yeni gönderi" için) · `post_update {id,likes,comments}` · `post_delete {id}`
 - `dm_rtc {from,channel_id,sid,data}` (doğrudan dosya gönderimi, bkz. Kişiden kişiye)
-- Ses: `voice {channel_id,states:[VoiceState]}` · `voice_joined {channel_id,peers:[userId],session}` (yalnızca katılana) · `voice_kicked {reason: moved|elsewhere|removed, channel_id}` · `rtc {from,channel_id,data}` · `sound {channel_id,user_id,sound}` · `call {channel_id,from:User}` (özel sohbette arama başladı) · `call_end {channel_id}` · `watch {channel_id,state|null,now}` · `voice_emoji {channel_id,user_id,emoji}`
+- Ses: `voice {channel_id,states:[VoiceState]}` · `voice_joined {channel_id,peers:[userId],session}` (yalnızca katılana) · `voice_kicked {reason: moved|elsewhere|removed, channel_id}` · `voice_stop {channel_id,what:screen|video,by:User}` (yetkili yayını ya da kamerayı durdurdu; istemci yakalamayı bırakır) · `rtc {from,channel_id,data}` · `sound {channel_id,user_id,sound}` · `call {channel_id,from:User}` (özel sohbette arama başladı) · `call_end {channel_id}` · `call_busy {channel_id,user}` (arayana: aranan başka bir seste, telefonu yine çalıyor) · `watch {channel_id,state|null,now}` · `voice_emoji {channel_id,user_id,emoji}`
 - Oyun: `party_start {message_id,channel_id,game,by:User}` (oyunculara) · `party {message_id,game,phase,turn,host,ends_at,total,now,players:[{id,here,score,gained,done}],users?:[User],...}` kişiye özel tam durum · `party_draw {message_id,turn,ops}` · `party_chat {message_id,kind: guess|correct|close|inner|join|leave,user_id,text}` (`close` yalnızca tahmin edene, `inner` yalnızca bilenlere ve çizene) · `word_friend {day}` (arkadaş günün kelimesini bitirdi)
   - ciz: `phase` ready|choose|draw|drawn|wait, `round, rounds, drawer, reason: time|all|left, word|null, choices` (çizene), `mask:[harf|""|" "]`, açılışta `ops`. bilgi: `phase` ready|question|answer|wait, `rounds, question:{category,text,options}, picked, answered`, yanıt açılınca `answer, counts:[4]`. Biten: `phase` done|cancelled, `results`.
+- Müzik: `music {channel_id,state|null,now}` (odadakilere; `state={current:Track,queue,past,playing,pos,at,repeat: off|one|all,dj,host:id,votes:[id],need}`, konum hesabı `watch` ile aynı) · `music_bot {channel_id,track:{kind,id,title,artist,playing}|null}` (kanalı gören herkese; açılışta `ready.music` = `{kanal: track}`) · `music_note {channel_id,text}`
 - `pong d` · `error {message,for}`
 
 ### İstemciden
 - `ping any` · `idle bool` · `typing {channel_id,thread_id?}`
-- `voice_join {channel_id,muted,deaf,session?}` (`session`: kopunca geri dönerken önceki `voice_joined` değeri; bu arada başka cihazdan katılındıysa `voice_kicked elsewhere` gelir) · `voice_leave` · `voice_state {muted?,deaf?,video?,screen?}` · `voice_mod {user_id,action:mute|unmute|kick|move,channel_id?}` · `rtc {to,data}` (yalnızca aynı ses kanalındakiler) · `sound {sound}` · `voice_emoji {emoji}` · `call_decline {channel_id}`
+- `voice_join {channel_id,muted,deaf,session?}` (`session`: kopunca geri dönerken önceki `voice_joined` değeri; bu arada başka cihazdan katılındıysa `voice_kicked elsewhere` gelir) · `voice_leave` · `voice_state {muted?,deaf?,video?,screen?}` · `voice_mod {user_id,action:mute|unmute|stop_screen|stop_cam|kick|move,channel_id?}` (`move`, `kick` MOVE; diğerleri TIMEOUT ister, hedefin rütbesi daha düşük olmalı) · `rtc {to,data}` (yalnızca aynı ses kanalındakiler) · `sound {sound}` · `voice_emoji {emoji}` · `call_decline {channel_id}`
 - `party_open {message_id}` · `party_close` · `party_pick {message_id,index}` · `party_guess {message_id,text}` · `party_answer {message_id,turn,index}` · `party_draw {message_id,turn,ops}`. Tuval 1000×750; `ops`: `["s",renk 0-11,kalınlık 0-3,x,y,…]` çizgi, `["p",x,y,…]` sürdür, `["f",renk,x,y]` doldur, `["u"]` geri al, `["c"]` temizle. İstemci 120 ms'de bir toplu gönderir.
 - `dm_rtc {channel_id,sid,data}` (yalnızca engelsiz birebir sohbetin iki üyesi; `sid` `[a-z0-9]{8,32}`; `data` nesne, en çok 16 bin karakter; dakikada en çok 30 yeni aktarım)
+- `music {action, key?, ...}`: `play|pause|prev|shuffle|clear|stop`, `seek {pos}`, `next|vote|end|fail {key}`, `jump|remove {key}`, `move {key,to}`, `repeat {mode}`, `dj {on}`, `meta {key,length,title?}` (oynatıcının öğrendiği süre). `end` ve `fail` yalnızca `key` hâlâ çalan parçaysa geçer; `fail` odanın çoğunluğunda oynamayan parçayı atlar.
 - `watch {action: add|play|pause|seek|skip|remove|stop, url?,title?,pos?,index?}`. `state={queue:[{id,title,by:User}],index,playing,pos(sn),at(ms)}`; geçerli konum = playing ? pos + (sunucu_şimdi-at)/1000 : pos. Sunucu saati farkı `now` alanından bulunur.
 
 Bir kullanıcı aynı anda tek ses kanalındadır ve tek bağlantıdan konuşur; ikinci sekmeden katılırsa ilki `voice_kicked elsewhere` alır.

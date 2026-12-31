@@ -31,6 +31,10 @@ export function customEmoji(name, id) {
 /** Tepki değerini çizer: "👍" ya da ":ad:id:" */
 export const emojiNode = value => { const m = /^:([a-z0-9_]+):(\d+):$/.exec(value); return m ? customEmoji(m[1], +m[2]) : value; };
 
+// Metindeki emojiler ayrı öğeye alınır ki "Emoji boyutu" ayarı uygulanabilsin
+const EMOJI = /(?:(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)(?:\p{Emoji_Modifier}|\uFE0F|\u200D\p{Extended_Pictographic})*)+/gu;
+const words = text => { const out = []; let i = 0; for (const m of text.matchAll(EMOJI)) { if (m.index > i) out.push(text.slice(i, m.index)); out.push(h("span.emo", null, m[0])); i = m.index + m[0].length; } return i ? [...out, text.slice(i)].filter(Boolean) : [text]; };
+
 function inline(src, ctx) {
   const out = [];
   let plain = "", i = 0;
@@ -44,11 +48,11 @@ function inline(src, ctx) {
       for (const [re, make] of INLINE) { const m = re.exec(rest); if (m) { hit = [m, make]; break; } }
     }
     if (!hit) { plain += c; i++; continue; }
-    if (plain) { out.push(plain); plain = ""; }
+    if (plain) { out.push(...words(plain)); plain = ""; }
     out.push(hit[1](hit[0], ctx));
     i += hit[0][0].length;
   }
-  if (plain) out.push(plain);
+  if (plain) out.push(...words(plain));
   return out;
 }
 
@@ -92,7 +96,7 @@ function blocks(src, frag, ctx) {
 
 /** Önizleme/bildirim için düz metin. */
 export function plain(text) {
-  return text.replace(/<@&?(\d+)>/g, (_, id) => "@" + (S.users.get(+id)?.name || "biri")).replace(/<#(\d+)>/g, (_, id) => "#" + (channel(+id)?.name || "kanal"))
+  return text.replace(/<tema:([^<>:\n]{1,24}):[0-9a-f]{42}>/gi, "Tema: $1").replace(/<@&?(\d+)>/g, (_, id) => "@" + (S.users.get(+id)?.name || "biri")).replace(/<#(\d+)>/g, (_, id) => "#" + (channel(+id)?.name || "kanal"))
     .replace(/<:([a-z0-9_]+):\d+>/g, ":$1:").replace(/[*_~`|]{2,}|`/g, "").replace(/\s+/g, " ").trim();
 }
 

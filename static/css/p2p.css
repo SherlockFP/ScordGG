@@ -11,7 +11,7 @@
 
 /* ── Çizim tahtası ── */
 .tile.t-board { background: var(--bg-side); cursor: default; } .tile.t-board:not(.focused) { cursor: pointer; background: #181b34; }
-.board { position: absolute; inset: 0; user-select: none; } .bd-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline-offset: -3px; } .bd-canvas:focus:not(:focus-visible) { outline: none; }
+.board { position: absolute; inset: 0; user-select: none; } [data-zoom] .board { zoom: calc(1 / var(--zoom)); } .bd-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline-offset: -3px; } .bd-canvas:focus:not(:focus-visible) { outline: none; }
 .board[data-tool="pen"] .bd-canvas, .board[data-tool="erase"] .bd-canvas { cursor: crosshair; } .board[data-tool="text"] .bd-canvas { cursor: text; }
 .bd-paper { position: absolute; border-radius: 10px; background: radial-gradient(circle at center, #ffffff1c 1.1px, transparent 1.6px) var(--paper); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow); }
 .tile:not(.focused) :is(.bd-bar, .bd-hint, .bd-note) { display: none; } .tile:not(.focused) :is(.bd-canvas, .bd-text) { pointer-events: none; } .tile:not(.focused) .bd-paper { border-radius: 0; box-shadow: none; }

@@ -3,12 +3,14 @@
 Arkadaş grupları için sohbet, ses ve paylaşım uygulaması. FastAPI + SQLite sunucu, derleme gerektirmeyen JavaScript arayüz.
 
 - **Sohbet:** özel mesaj ve gruplar (çevrimdışıyken de ulaşır, görüldü bilgisi), sunucular ve kanallar, konular, yanıtlar, tepkiler, anket, sesli mesaj, dosya, çıkartma, arama; kaydedilenler, hatırlatıcılar, zamanlanmış mesajlar, medya galerisi, sohbete özel bildirim düzeyi
-- **Ses ve görüntü:** susarken ya da ekrana bakılmazken veri harcamaz, doğrudan kişiden kişiye, kanal başına 256 kbps'e kadar, ekran paylaşımı, kamera, birlikte YouTube izleme, ses efektleri, canlı ping ve paket kaybı
+- **Ses ve görüntü:** susarken ya da ekrana bakılmazken veri harcamaz, doğrudan kişiden kişiye, kanal başına 256 kbps'e kadar, 360p'den 4K'ya ve 15'ten 300 FPS'e ekran paylaşımı (seçimler yayın kesilmeden değişir, gerçek değerler kutucukta yazar), kamera, birlikte YouTube izleme, ses efektleri, canlı ping ve paket kaybı
+- **Müzik botu:** `!çal şarkı`, `!geç`, `!dur`, `!sıra` (`!p`, `!skip`, `!stop` de olur) ya da çaların kendisi: YouTube ve bilgisayardaki ses dosyaları herkeste aynı anda, sürüklenen sıra, tekrar, karıştırma, oylama, DJ modu, çalma listeleri, geçmiş, dosyalarda ekolayzer
 - **Kişiden kişiye:** özel sohbette her boyutta dosyayı sunucuya yüklemeden doğrudan gönderme (kopunca kaldığı yerden sürer), ses kanalında ve aramada ortak çizim tahtası
 - **Sosyal:** arkadaş bağlantısı, akış, 24 saatlik hikâyeler, profiller, seviye sıralaması, etkinlikler, sohbet içi oyunlar
 - **Oyunlar:** birlikte Çiz Bakalım ve bilgi yarışması, her gün yeni bir Günün Kelimesi, ikili XOX, Dörtle ve taş-kağıt-makas
 - **Seri ve rozetler:** arkadaşlarla her gün yazışınca uzayan seriler, gerçek olaylardan kazanılan profil rozetleri
-- **Yönetim:** roller ve yetkiler, özel kanallar, üyelerin kendi seçtiği roller, otomatik koruma (kelime, bağlantı, davet, spam), zaman aşımı, atma, yasaklama, denetim kaydı, istatistik
+- **Görünüm:** 25 hazır tema ve tema stüdyosu (kendi renklerin, kodla ya da sohbette paylaşma), sisteme ya da saate göre otomatik tema, arka plan görseli ve hareketli zeminler, balonlu ya da düz sohbet, yazı tipi, ölçek, yüksek kontrast, odak ve yayıncı modu
+- **Yönetim:** roller ve yetkiler, özel kanallar, üyelerin kendi seçtiği roller, otomatik koruma (kelime, bağlantı, davet, spam), mesaj raporları ve uyarılar, zaman aşımı, atma, yasaklama, süreli davetler, denetim kaydı, istatistik, sunucu yedeği indirme ve yedekten kurma
 
 ## Çalıştırma
 
@@ -32,7 +34,9 @@ Sonra `http://localhost:8000`. Mikrofon ve kamera yalnızca `localhost` ya da **
 | `SCORD_USER_QUOTA_MB` | Kişi başına dosya alanı, varsayılan 1024. Hiçbir yerde kullanılmayan dosyalar bir gün sonra kendiliğinden silinir. |
 | `SCORD_TURN_URLS`, `SCORD_TURN_USERNAME`, `SCORD_TURN_CREDENTIAL` | TURN sunucusu. Bazı mobil ve kurumsal ağlarda ses için şarttır. |
 | `SCORD_STUN_URLS` | Varsayılan Google STUN yerine kullanılacak adresler |
+| `SCORD_YOUTUBE_KEY` | Müzik botunda şarkıyı adıyla aramayı açar. [Google Cloud](https://console.cloud.google.com/apis/library/youtube.googleapis.com) üzerinden "YouTube Data API v3" anahtarı alın (ücretsiz, günde yaklaşık 100 arama). Yoksa bağlantı ve ses dosyası çalar, ad araması yalnızca önceki şarkılara bakar |
 | `SCORD_GIPHY_KEY` | GIF aramasını açar; yoksa GIF sekmesi görünmez |
+| `SCORD_ADMINS` | Site yöneticilerinin kullanıcı adları, virgülle ayrılmış. **Önce hesabı açın, sonra yazın:** listedeki adla yeni hesap açılamaz. Ayarlar'da Site yönetimi bölümünü açar; bütün sunuculara girip yönetebilir, özel mesajları göremez. |
 | `SCORD_IP_HEADER` | Giriş ve kayıt denemeleri adres başına sınırlıdır. Bir vekil sunucunun arkasındaysanız, istemci adresini **her istekte kendisi yazan** başlığın adı (nginx, Caddy: `X-Forwarded-For`, son adres alınır; Cloudflare: `CF-Connecting-IP`). Render'da kendiliğinden ayarlıdır. Vekil yoksa boş bırakın: istemci bu başlığı uydurabilir. Vekil varken boş kalırsa herkes aynı adresten görünür; sınırlar kimse kilitlenmesin diye on kat gevşer. |
 | `SCORD_DATABASE_FILE` | Eski sürümün `rooms.json` dosyası |
 
@@ -73,7 +77,7 @@ python -m pip install httpx && python -m unittest discover -s tests -t .
 ```
 
 ```bash
-node tests/voice_tune.mjs && node tests/board.mjs
+node tests/voice_tune.mjs && node tests/board.mjs && node tests/theme.mjs
 ```
 
 ```bash

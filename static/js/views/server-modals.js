@@ -6,6 +6,7 @@ import { add, avatar, busy, button, confirmBox, copy, empty, field, fill, h, ico
 import { go, goChannel } from "../router.js";
 import { openServer } from "../shell.js";
 import { scene } from "../art.js";
+import { timeLeft } from "./message.js";
 
 export const inviteLink = code => `${location.origin}/i/${code}`;
 export const inviteCode = value => value.trim().replace(/[/?#]+$/, "").split(/[/#]/).pop();
@@ -84,8 +85,9 @@ export function createServerFlow() {
       h("div.template-grid", null, TEMPLATES.map(t => h("button.template", { type: "button", style: { "--hue": t[5] }, onclick: () => details(t) },
         h("span.template-top", null, h("span.template-icon", null, icon(t[3], 20)), h("ul", { "aria-hidden": "true" }, t[4].map(previewChannel))),
         h("b", null, t[1]), h("small", null, t[2])))),
-      h("form.flow-join", { onsubmit: e => { e.preventDefault(); const c = inviteCode(code.value); if (!c) return code.focus(); box.close(); go(`davet/${encodeURIComponent(c)}`); } },
-        h("b", null, "Davetin mi var?"), h("div.row", null, code, h("button.btn", { type: "submit" }, "Davete bak"))));
+      h("form.flow-join", { onsubmit: e => { e.preventDefault(); const dc = discordCode(code.value), c = inviteCode(code.value); if (!c) return code.focus(); if (dc) return discordInvite(dc); box.close(); go(`davet/${encodeURIComponent(c)}`); } },
+        h("b", null, "Davetin mi var?"), h("div.row", null, code, h("button.btn", { type: "submit" }, "Davete bak"))),
+      h("div.flow-restore", null, h("span.grow.muted", null, "Elinde bir sunucu yedeği mi var?"), button("Yedekten kur", busy(async () => { const { restoreFile } = await import("./server-backup.js"); if (await restoreFile()) box.close(); }), { kind: "small ghost", icon: "upload" })));
   }
   function details(t) {
     const input = h("input.input", { value: name, maxLength: 50, placeholder: `${S.me.name} ve arkadaşları`, required: true, autocomplete: "off", oninput: () => { name = input.value; pic.querySelector(".server-icon b")?.replaceWith(serverIcon({ id: t[5], name: name || "?" }).firstChild); } });
@@ -103,11 +105,35 @@ export function createServerFlow() {
   pick();
 }
 
+// ── Discord daveti ──
+const discordCode = v => /(?:discord\.gg|discord(?:app)?\.com\/invite)\/([A-Za-z0-9-]{2,32})/i.exec(v)?.[1];
+/** Discord bağlantısı yapıştırılınca boş bir hata yerine sunucuyu tanıtır; katılım Discord'dadır. */
+function discordInvite(code) {
+  const body = h("div.dc-card", null, spinner());
+  modal({ title: "Discord sunucusu", size: "small", body, actions: [{ label: "Kapat" }] });
+  api.get(`/discord/${code}`).then(d => fill(body, d.icon ? h("img", { src: d.icon, alt: "", width: 72, height: 72 }) : serverIcon({ id: 235, name: d.name }, 72), h("h3", null, d.name), d.description && h("p", null, d.description),
+    h("div.srv-counts", null, h("span", null, h("i.dot.on"), `${d.online.toLocaleString("tr-TR")} çevrimiçi`), h("span", null, h("i.dot"), `${d.members.toLocaleString("tr-TR")} üye`)),
+    h("p.muted", null, "Bu bir Discord sunucusu, SCORD'da açılamaz. Katılmak için Discord hesabın gerekir."), h("a.btn.primary", { href: `https://discord.gg/${code}`, target: "_blank", rel: "noopener noreferrer" }, icon("external-link", 17), h("span", null, "Discord'da katıl")))).catch(e => fill(body, h("p.muted", null, e.message)));
+}
+
 // ── Davet ──
+const LIFE = [["30", "30 dakika"], ["360", "6 saat"], ["1440", "1 gün"], ["10080", "1 hafta"], ["43200", "30 gün"], ["", "Süresiz"]], USES = [["0", "Sınırsız"], ["1", "1 kişi"], ["5", "5 kişi"], ["10", "10 kişi"], ["25", "25 kişi"], ["100", "100 kişi"]];
+/** Süresi ya da kişi sayısı sınırlı bağlantılar. */
+function limitedInvites(id) {
+  let minutes = "1440", uses = "0", items = [];
+  const list = h("div.inv-list", { "aria-live": "polite" });
+  const left = i => [i.expires_at ? `${timeLeft(i.expires_at)} kaldı` : "Süresiz", i.max_uses ? `${i.uses}/${i.max_uses} kişi` : `${i.uses} kişi katıldı`, i.by.id !== S.me.id && i.by.name].filter(Boolean).join(", ");
+  const draw = () => fill(list, items.map(i => h("div.inv-row", null, h("span.grow", null, h("b.secret", null, i.code), h("small.ellipsis", null, left(i))), iconButton("copy", `${i.code} bağlantısını kopyala`, () => copy(inviteLink(i.code), "Süreli davet kopyalandı"), { class: "small" }),
+    iconButton("trash-2", `${i.code} davetini kaldır`, busy(async () => { await api.del(`/servers/${id}/invites/${i.code}`); items = items.filter(x => x !== i); draw(); }), { class: "small" }))));
+  const life = select(LIFE, minutes, v => { minutes = v; }), max = select(USES, uses, v => { uses = v; });
+  const el = h("details.inv-more", { ontoggle: () => { if (el.open && !el.dataset.asked) { el.dataset.asked = 1; api.get(`/servers/${id}/invites`).then(r => { items = r; draw(); }).catch(oops); } } }, h("summary", null, icon("timer", 17), h("span.grow", null, "Süreli ya da sınırlı davet"), icon("chevron-right", 16)),
+    h("div.inv-form", null, field("Geçerlilik", life), field("En çok", max), button("Oluştur", busy(async () => { const i = await api.post(`/servers/${id}/invites`, { minutes: minutes ? +minutes : null, max_uses: +uses }); items.unshift(i); draw(); copy(inviteLink(i.code), "Süreli davet kopyalandı"); }), { icon: "plus" })), list);
+  return el;
+}
 export function inviteModal(id) {
   const s = () => S.servers.get(id);
   if (!s()?.invite) return toast("Bu sunucuya davet gönderme yetkin yok.", { kind: "error" });
-  const link = h("input.input", { readOnly: true, "aria-label": "Davet bağlantısı", onfocus: e => e.target.select() }), code = h("b");
+  const link = h("input.input.secret", { readOnly: true, "aria-label": "Davet bağlantısı", onfocus: e => e.target.select() }), code = h("b.secret");
   const search = h("input.input", { type: "search", placeholder: "Arkadaş ara", "aria-label": "Arkadaş ara", oninput: () => draw() });
   const list = h("div.sel-list", null, spinner()), sent = new Set();
   const paint = () => { const i = s()?.invite; if (!i) return box.close(); link.value = inviteLink(i); code.textContent = i; };
@@ -135,7 +161,7 @@ export function inviteModal(id) {
       h("div.invite-code", null, h("span.grow", null, "Kod: ", code), can(id, PERM.MANAGE_SERVER) && button("Bağlantıyı yenile", async () => {
         if (await confirmBox({ title: "Bağlantı yenilensin mi?", body: "Eski bağlantı ve kod artık çalışmaz. Daha önce paylaştıysan yenisini göndermen gerekir.", label: "Yenile" }))
           api.post(`/servers/${id}/invite`).then(() => toast("Yeni davet bağlantısı hazır.", { kind: "ok" })).catch(oops);
-      }, { kind: "ghost small", icon: "refresh-cw" }))),
+      }, { kind: "ghost small", icon: "refresh-cw" }))), limitedInvites(id),
     h("div.sel-head", null, h("h3", null, "Doğrudan gönder"), search), list] });
   search.hidden = true;
   paint();
@@ -151,11 +177,10 @@ function categoryField(server, value) {
 }
 const textName = name => name.toLocaleLowerCase("tr").replace(/\s+/g, "-");
 
-export function createChannelModal(id, category = "") {
+export function createChannelModal(id, category = "", kind = "text") {
   const s = S.servers.get(id); if (!s) return;
-  let kind = "text";
-  const name = h("input.input", { maxLength: 40, required: true, placeholder: "yeni-kanal", autocomplete: "off", oninput: () => { if (kind === "text") { const at = name.selectionStart; name.value = textName(name.value); name.setSelectionRange(at, at); } } });
-  const topic = h("input.input", { maxLength: 300, placeholder: "Bu kanalda ne konuşuluyor?" }), cat = categoryField(s, category), topicField = field("Konu", topic);
+  const name = h("input.input", { maxLength: 40, required: true, placeholder: kind === "voice" ? "Yeni oda" : "yeni-kanal", autocomplete: "off", oninput: () => { if (kind === "text") { const at = name.selectionStart; name.value = textName(name.value); name.setSelectionRange(at, at); } } });
+  const topic = h("input.input", { maxLength: 300, placeholder: "Bu kanalda ne konuşuluyor?" }), cat = categoryField(s, category), topicField = field("Konu", topic); topicField.hidden = kind === "voice";
   const kinds = h("div.kind-cards", { role: "radiogroup", "aria-label": "Kanal türü" }, [["text", "hash", "Yazı kanalı", "Mesaj, görsel, anket ve oyun"], ["voice", "volume-2", "Ses kanalı", "Sesli sohbet, kamera ve ekran paylaşımı"]].map(([v, ic, title, text]) =>
     h("label.kind-card", null, h("input", { type: "radio", name: "kanal-turu", value: v, checked: v === kind, onchange: () => { kind = v; topicField.hidden = v === "voice"; name.placeholder = v === "voice" ? "Yeni oda" : "yeni-kanal"; } }), icon(ic), h("span", null, h("b", null, title), h("small", null, text)))));
   const save = async () => {
@@ -191,22 +216,31 @@ export function channelSettings(id) {
   const name = h("input.input", { value: ch.name, maxLength: 40, onchange: () => { name.value = fix(name.value.trim()); } });
   const topic = h("textarea.input", { value: ch.topic, maxLength: 300, rows: 2, placeholder: "Bu kanalda ne konuşuluyor?" });
   const cat = categoryField(s, ch.category);
-  let slowmode = ch.slowmode, bitrate = ch.bitrate;
+  let slowmode = ch.slowmode, bitrate = ch.bitrate, back = ch.background?.url || null, dim = ch.background?.dim || 88;
+  const dimmer = range("Perde", dim, { min: 60, max: 95, oninput: v => { dim = v; face.style.setProperty("--ch-dim", `${v}%`); } });
+  const face = imagePick("Arka plan görseli seç", back, { max: 2048, class: "wall-pick", onchange: v => { back = v; dimmer.hidden = !v; }, draw: url => url ? [h("img", { src: url, alt: "" }), h("span.wall-pick-text", null, h("b", null, `#${ch.name}`), "Yazılar böyle görünür.")] : h("span.wall-pick-none", null, "Görsel seç ya da buraya bırak") });
+  face.style.setProperty("--ch-dim", `${dim}%`); dimmer.hidden = !back;
   const hint = h("small", null, qualityHint(bitrate));
+  let expire = ch.expire || 0;
   const view = roleLimit(s, "Özel kanal", "Yalnızca seçtiğin roller görebilir. Yöneticiler her zaman görür.", ch.view_roles);
   const write = roleLimit(s, "Yazmayı sınırla", "Herkes okur, yalnızca seçtiğin roller yazar.", ch.send_roles);
   const save = async () => {
     for (const r of [view, write]) if (!r.valid()) { toast("Kanalı kısıtlamak için en az bir rol seç.", { kind: "error" }); return false; }
-    const next = { name: name.value, topic: topic.value, category: cat.input.value, slowmode, bitrate, view_roles: view.value(), send_roles: write.value() };
+    const next = { name: name.value, topic: topic.value, category: cat.input.value, slowmode, bitrate, ...(voice && { expire }), view_roles: view.value(), send_roles: write.value() };
     const same = (a, b) => JSON.stringify([a].flat().sort()) === JSON.stringify([b].flat().sort());
     const changed = Object.fromEntries(Object.entries(next).filter(([k, v]) => !same(v, ch[k])));
-    if (Object.keys(changed).length) { await api.patch(`/channels/${id}`, changed); toast("Kanal ayarları kaydedildi.", { kind: "ok", ms: 2000 }); }
+    const look = back !== (ch.background?.url || null) || back && dim !== ch.background.dim;
+    if (look) await api.put(`/channels/${id}/background`, { url: back, dim });
+    if (Object.keys(changed).length) await api.patch(`/channels/${id}`, changed);
+    if (look || Object.keys(changed).length) { toast("Kanal ayarları kaydedildi.", { kind: "ok", ms: 2000 }); }
   };
   const offs = [on("channel_delete", d => { if (d.id === id) box.close(); }), on("server_remove server_refresh", d => { if (d.id === s.id && !channel(id)) box.close(); })];
   const box = modal({ title: voice ? ch.name : `#${ch.name}`, subtitle: voice ? "Ses kanalı ayarları" : "Yazı kanalı ayarları", onclose: () => offs.forEach(f => f()),
     body: [field("Kanal adı", name), !voice && field("Konu", topic), cat.el,
       voice && h("div", null, range("Ses kalitesi", bitrate, { min: 32, max: 256, step: 16, unit: " kbps", oninput: v => { hint.textContent = qualityHint(v); }, onchange: v => { bitrate = v; } }), hint),
       field("Yavaş mod", select([...new Set([...SLOW, slowmode])].sort((a, b) => a - b).map(v => [v, slowLabel(v)]), slowmode, v => { slowmode = +v; }), "Bir kişinin iki mesajı arasında beklemesi gereken süre."),
+      h("div.field", { role: "group", "aria-label": "Kanal arka planı" }, h("span.field-label", null, "Arka plan"), face, dimmer, h("small", null, "Kanaldaki herkes görür. İsteyen kendi görünüm ayarından kapatabilir.")),
+      voice && field("Sohbet kendini silsin", select([[0, "Kapalı"], [60, "1 saat sonra"], [360, "6 saat sonra"], [1440, "1 gün sonra"], ...([0, 60, 360, 1440].includes(expire) ? [] : [[expire, `${expire} dakika sonra`]])], expire, v => { expire = +v; }), "Bundan sonra yazılan mesajlar süresi dolunca herkes için silinir. Sabitlenenler ve eski mesajlar kalır."),
       h("div.srv-boxed", null, view.el, write.el)],
     actions: [{ label: "Kanalı sil", kind: "ghost danger-text push", icon: "trash-2", run: async () => {
       if (!await confirmBox({ title: `${ch.name} silinsin mi?`, body: "Kanal ve içindeki bütün mesajlar kalıcı olarak silinir.", label: "Kanalı sil", danger: true })) return false;

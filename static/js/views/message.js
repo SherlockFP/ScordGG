@@ -12,6 +12,11 @@ import { roleCard } from "./role-panel.js";
 import { startCall } from "./voice.js";
 import { sendMessage, textInput } from "./composer.js";
 import { remindMenu, toggleSaved } from "./saved.js";
+import { playItems, playText } from "./music.js";
+import { reportModal } from "./moderation.js";
+import { translateMessage } from "./translate.js";
+import { CODE as THEME } from "../theme.js";
+import { themeCard } from "./theme-studio.js";
 
 const STICKER = /^<sticker:([a-z0-9_-]+)>$/, GIF = /^https:\/\/[\w.-]+\.giphy\.com\/\S+$/;
 const POST = new RegExp(`${location.origin.replaceAll(".", "\\.")}/#/gonderi/(\\d+)`); // akıştan paylaşılan gönderi
@@ -21,6 +26,7 @@ const mine = m => m.author.id === S.me.id;
 const canModerate = m => { const c = channel(m.channel_id); return c?.server_id ? can(c.server_id, PERM.MANAGE_MESSAGES) : c?.owner_id === S.me.id; };
 const canPin = m => m.kind !== "system" && (!serverId(m) || canModerate(m));
 const canReact = m => !serverId(m) || can(serverId(m), PERM.SEND);
+const canReport = m => !!serverId(m) && !mine(m) && m.kind !== "system" && m.author.id !== 0;
 const canWrite = m => { const c = channel(m.channel_id); return !!c && canSend(c); };
 
 /** Listelerde ve yanıtlarda kullanılan tek satırlık özet. */
@@ -42,7 +48,7 @@ export function pinged(m) {
 
 /** Mesaj öğesi. el.m güncel mesajdır; değişiklik updateMessage ile işlenir. fresh: şu an geldi (zar yuvarlansın). */
 export function messageEl(m, { compact = false, thread = false, preview = false, fresh = false } = {}) {
-  const el = h("article.msg", { class: [`k-${m.kind}`, compact && "compact", preview && "preview"].filter(Boolean).join(" "), tabIndex: preview ? null : -1, dataset: { id: m.id, author: m.author.id } });
+  const el = h("article.msg", { class: [`k-${m.kind}`, mine(m) && "own", compact && "compact", preview && "preview"].filter(Boolean).join(" "), tabIndex: preview ? null : -1, dataset: { id: m.id, author: m.author.id } });
   Object.assign(el, { m, inThread: thread, isPreview: preview });
   if (m.kind === "system") return systemRow(el, m, fresh);
   if (relation(m.author.id) === "blocked" && !preview) {
@@ -120,13 +126,15 @@ function systemRow(el, m, fresh) {
 function paintContent(el) {
   const { m } = el, box = el.content, st = STICKER.exec(m.content), art = st && sticker(st[1], 148), gif = GIF.test(m.content), post = pref("embeds") && m.kind === "text" && POST.exec(m.content), text = post ? m.content.replace(post[0], "").trim() : m.content;
   fill(box);
-  if (art) box.append(h("div.msg-sticker", null, art));
+  const theme = THEME.exec(m.content);
+  if (theme) box.append(themeCard(theme[1], theme[2]));
+  else if (art) box.append(h("div.msg-sticker", null, art));
   else if (gif) box.append(h("button.att-img.gif", { type: "button", "aria-label": "GIF'i büyüt", onclick: e => lightbox(e.currentTarget) }, h("img", { src: m.content, alt: "GIF", loading: "lazy" })));
   else if (!el.card && (text || post && m.edited_at)) box.append(h("div.msg-text", null, format(text, { channelId: m.channel_id }), m.edited_at && [" ", h("button.edited", { type: "button", "data-tip": fullTime(m.edited_at), onclick: () => showHistory(m) }, "(düzenlendi)")]));
   if (post) box.append(postLink(+post[1]));
   if (m.kind === "voice" && m.attachments[0]) box.append(audioPlayer(m.attachments[0].url, m.meta));
   else if (m.attachments.length) box.append(attachments(m.attachments));
-  if (pref("embeds") && !gif && m.kind === "text") box.append(...[...new Set(urls(m.content).map(youtubeId).filter(Boolean))].slice(0, 3).map(youtube));
+  if (pref("embeds") && !gif && m.kind === "text") box.append(...[...new Set(urls(m.content).map(youtubeId).filter(Boolean))].slice(0, 3).map(youtube), ...imageLinks(m.content).map(linkImage));
 }
 
 function attachments(list) {
@@ -179,6 +187,21 @@ function postLink(id) {
   return el;
 }
 
+const PICTURE = /^https:\/\/[^/?#]+\/[^?#]*\.(?:png|jpe?g|gif|webp|avif)(?:\?[^#]*)?$/i;
+const imageLinks = text => [...new Set(urls(text).filter(u => PICTURE.test(u) && new URL(u).origin !== location.origin))].slice(0, 3);
+/** Başka sitedeki görsel. İndirmek o siteye IP adresini verir, bu yüzden tercih açılmadıkça tıklamayı bekler. */
+function linkImage(url) {
+  const host = new URL(url).hostname, box = h("div.link-img");
+  const load = () => {
+    const img = h("img", { alt: `${host} görseli`, referrerPolicy: "no-referrer", decoding: "async", loading: "lazy", draggable: false, onerror: () => { box.classList.add("gone"); fill(box, icon("image-off", 18), h("span", null, `${host} görseli açılamadı.`)); }, onload: e => e.target.parentElement.classList.add("ready") });
+    img.src = url; // referrerPolicy'den sonra: ilk istek de adresimizi taşımasın
+    fill(box, h("button.att-img", { type: "button", "aria-label": `${host} görseli, büyüt`, onclick: e => lightbox(e.currentTarget) }, img));
+  };
+  if (pref("autoImages")) load();
+  else fill(box, h("button.link-img-ask", { type: "button", onclick: load }, icon("image", 20), h("span", null, h("b", null, "Görseli göster"), h("small.ellipsis", null, host))));
+  return box;
+}
+
 function youtube(id) {
   const box = h("div.yt", null,
     h("button.yt-thumb", { type: "button", "aria-label": "YouTube videosunu oynat", onclick: () => box.firstChild.replaceWith(h("iframe", { src: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`, title: "YouTube videosu", allow: "autoplay; encrypted-media; picture-in-picture; fullscreen", allowFullscreen: true, referrerPolicy: "strict-origin-when-cross-origin" })) },
@@ -217,7 +240,8 @@ function audioPlayer(url, { duration: total = 0, wave = [], name } = {}) {
   track.onkeydown = e => { const s = { ArrowLeft: -5, ArrowRight: 5 }[e.key]; if (s) { e.preventDefault(); e.stopPropagation(); seek(audio.currentTime + s); } };
   if (!total) audio.preload = "metadata";
   paint();
-  return h("div.audio", { class: name ? "file" : "" }, toggleBtn, h("div.grow", null, name && h("b.ellipsis", null, name), track), time, rateBtn, name && h("a.icon-btn.small", { href: url, download: name, "aria-label": "İndir", "data-tip": "İndir" }, icon("download")));
+  return h("div.audio", { class: name ? "file" : "" }, toggleBtn, h("div.grow", null, name && h("b.ellipsis", null, name), track), time, rateBtn, name && h("a.icon-btn.small", { href: url, download: name, "aria-label": "İndir", "data-tip": "İndir" }, icon("download")),
+    name && iconButton("disc-3", "Ses kanalında herkese çal", () => playItems([{ kind: "file", id: url.split("/").at(-1), title: name.replace(/\.\w+$/, "") }]), { class: "small" }));
 }
 
 // ── Anket ──
@@ -356,14 +380,17 @@ export function messageMenu(e, el) {
     !sys && "-",
     !sys && { label: S.saved.has(m.id) ? "Kaydı kaldır" : "Kaydet", icon: S.saved.has(m.id) ? "bookmark-check" : "bookmark", run: () => toggleSaved(m) },
     !sys && { label: "Bana hatırlat", icon: "alarm-clock", run: () => remindMenu(anchor.isConnected === false ? el : anchor, m) },
+    m.kind === "text" && urls(m.content).some(youtubeId) && { label: "Ses kanalında çal", icon: "disc-3", run: () => playText(urls(m.content).find(youtubeId)).catch(oops) },
     ["text", "voice"].includes(m.kind) && { label: "İlet", icon: "forward", run: () => forward(m) }, !sys && "-",
     m.content && !STICKER.test(m.content) && { label: "Metni kopyala", icon: "copy", run: () => copy(picked || getSelection().toString() || m.content.replace(/<@&?\d+>|<#\d+>|<:\w+:\d+>/g, plain)) },
+    m.kind === "text" && !STICKER.test(m.content) && /\p{L}/u.test(m.content.replace(/https?:\S+|<[^>]*>/g, "")) && { label: "Çevir", icon: "languages", run: () => translateMessage(el) },
     { label: "Bağlantıyı kopyala", icon: "link", run: () => copy(`${location.origin}/#/k/${m.channel_id}/${m.id}`) },
     !el.inThread && { label: "Buradan okunmadı say", icon: "mail-open", run: () => emit("chat:unread", { m }) },
     m.edited_at && { label: "Düzenleme geçmişi", icon: "history", run: () => showHistory(m) },
     m.reactions.length > 0 && { label: "Tepkileri gör", icon: "users", run: () => showReactions(m) },
     canPin(m) && { label: m.pinned ? "Sabitlemeyi kaldır" : "Sabitle", icon: m.pinned ? "pin-off" : "pin", run: () => togglePin(m) },
-    (mine(m) && !sys || canModerate(m)) && "-",
+    (mine(m) && !sys || canModerate(m) || canReport(m)) && "-",
+    canReport(m) && { label: "Mesajı raporla", icon: "flag", danger: true, run: () => reportModal(m) },
     (mine(m) && !sys || canModerate(m)) && { label: "Sil", icon: "trash-2", danger: true, hint: e.shiftKey ? "Hemen" : "", run: () => remove(m, e.shiftKey) },
   ], { onclose: () => el.classList.remove("held") });
 }
@@ -454,7 +481,7 @@ async function forward(m) {
   try {
     // Sunucu yalnızca kişinin kendi yüklediği dosyayı kabul eder; ekler bu yüzden yeniden yüklenir
     const attachments = await Promise.all(m.attachments.map(async a => ({ ...await api.upload(new File([await (await fetch(a.url)).blob()], a.name, { type: a.type })), w: a.w, h: a.h })));
-    const raw = STICKER.test(m.content) || GIF.test(m.content), quiet = m.content.replace(/<@&?\d+>/g, plain).replace(/@(everyone|here)\b/g, "@\u200b$1");
+    const raw = STICKER.test(m.content) || GIF.test(m.content) || THEME.test(m.content), quiet = m.content.replace(/<@&?\d+>/g, plain).replace(/@(everyone|here)\b/g, "@\u200b$1");
     const content = raw ? m.content : [`*İletildi: ${display(m.author, serverId(m)).name.replace(/[*_~`|<@\\]/g, "\\$&")}*`, quiet && quiet.split("\n").map(l => `> ${l}`).join("\n")].filter(Boolean).join("\n").slice(0, 4000);
     await Promise.all(targets.map(id => sendMessage(id, { content: m.kind === "voice" ? "" : content, attachments, voice: m.kind === "voice" ? m.meta : undefined }, true)));
     toast(targets.length > 1 ? `${targets.length} sohbete iletildi.` : "Mesaj iletildi.", { kind: "ok", action: targets.length === 1 && targets[0] !== S.route.channelId ? { label: "Git", run: () => goChannel(targets[0]) } : null });

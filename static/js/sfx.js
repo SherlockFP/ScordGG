@@ -1,5 +1,5 @@
 // Bütün sesler WebAudio ile üretilir; dosya yoktur.
-import { pref } from "./store.js";
+import { S, on, pref } from "./store.js";
 import { ac } from "./voice/ctx.js";
 
 let bus, hiss;
@@ -47,6 +47,16 @@ const UI = {
   leave: () => { mallet(784, 0, .22, .28); mallet(523, .09, .24, .42); },
   mute: () => tone(440, { len: .1, to: 300, gain: .26, type: "triangle" }),
   unmute: () => tone(360, { len: .1, to: 540, gain: .26, type: "triangle" }),
+  deafen: () => { tone(330, { len: .12, to: 180, gain: .28, type: "triangle" }); tone(180, { at: .09, len: .14, to: 110, gain: .24, type: "triangle" }); },
+  undeafen: () => { tone(180, { len: .1, to: 300, gain: .24, type: "triangle" }); tone(300, { at: .09, len: .14, to: 520, gain: .26, type: "triangle" }); },
+  dm: () => { mallet(988, 0, .22, .24); mallet(1319, .08, .2, .22); mallet(988, .16, .12, .3); },
+  stream: () => { tone(330, { len: .14, to: 520, gain: .2, attack: .02 }); mallet(784, .12, .2, .28); mallet(1175, .2, .22, .5); },
+  streamEnd: () => { mallet(1175, 0, .18, .24); mallet(784, .08, .18, .26); tone(420, { at: .16, len: .2, to: 240, gain: .18, attack: .02 }); },
+  friend: () => { mallet(659, 0, .22, .2); mallet(880, .08, .22, .2); mallet(1109, .16, .24, .5); },
+  friendYes: () => { mallet(523, 0, .24, .3); mallet(659, .08, .24, .3); mallet(784, .16, .24, .3); mallet(1047, .26, .26, .6); },
+  serverJoin: () => { mallet(440, 0, .24, .25); mallet(554, .08, .24, .25); mallet(659, .16, .26, .5); },
+  serverLeave: () => { mallet(659, 0, .22, .25); mallet(554, .08, .2, .25); mallet(440, .16, .22, .5); },
+  error: () => { tone(220, { len: .13, gain: .2, type: "triangle" }); tone(175, { at: .15, len: .2, gain: .2, type: "triangle" }); },
   success: () => [523, 659, 784, 1047].forEach((f, i) => mallet(f, i * .075, .24, .4)),
   call: () => [[659, 0], [784, .16], [988, .32], [784, .48], [659, .9], [784, 1.06], [988, 1.22], [1319, 1.38]].forEach(([f, t]) => mallet(f, t, .3, .5)),
   ring: () => { for (const at of [0, .5]) { tone(440, { at, len: .42, gain: .1, attack: .03 }); tone(554, { at, len: .42, gain: .08, attack: .03 }); } },
@@ -54,6 +64,7 @@ const UI = {
 };
 /** Arayüz sesi çalar. Bilinmeyen adlar sessizce geçilir. */
 export function play(name) { if (pref("sounds") && pref("soundVolume")) UI[name]?.(); }
+on("server_add", () => play("serverJoin")); on("server_remove", () => play("serverLeave")); on("error", () => S.me && play("error"));
 
 const BOARD = {
   davul: ["Davul", "drum", () => { snare(0); snare(.14); kick(.28); noise({ at: .42, len: .9, freq: 7500, q: .4, gain: .35, type: "highpass" }); kick(.42); }],

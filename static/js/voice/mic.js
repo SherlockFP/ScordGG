@@ -22,7 +22,7 @@ function heard({ data }) {
 
 /** Gönderilecek izi seçer. WebAudio yolunda kapı ve kazanç gerekmiyorsa ham iz gönderilip tampon gecikmesi atlanır. */
 function pick() {
-  const direct = !FAST && raw && !gated() && pref("inputVolume") === 100;
+  const direct = !FAST && raw && !gated() && pref("inputVolume") === 100 && pref("voiceFilter") === "yok";
   const next = processed || (direct ? raw : dest.stream.getAudioTracks()[0]);
   if (next === mic.track) return;
   next.enabled = mic.track?.enabled ?? true;
@@ -30,7 +30,7 @@ function pick() {
   emit("voice:track");
 }
 export function configure() {
-  (gate?.port || gate)?.postMessage({ volume: pref("inputVolume") / 100, threshold: gated() ? threshold(pref("sensitivity")) : 0 });
+  (gate?.port || gate)?.postMessage({ volume: pref("inputVolume") / 100, threshold: gated() ? threshold(pref("sensitivity")) : 0, filter: pref("voiceFilter") });
   if (dest) { dest.channelCount = music() ? 2 : 1; pick(); }
 }
 

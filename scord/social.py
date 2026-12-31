@@ -60,9 +60,14 @@ def notify(user_id: int, kind: str, actor_id: int | None, data: dict | None = No
         hub.push([user_id], "notification", views.notification(db.one("SELECT * FROM notifications WHERE id=?", nid)))
 
 
+FILTERS = {"mention": ("mention", "reply"), "social": ("friend_request", "friend_accept", "wave", "post_like", "post_comment", "story_reaction")}
+
+
 @api.get("/notifications")
-async def notifications(me: Me, before: Before = (1 << 53) - 1):
-    rs = db.rows("SELECT * FROM notifications WHERE user_id=? AND id<? ORDER BY id DESC LIMIT 31", me["id"], before)
+async def notifications(me: Me, before: Before = (1 << 53) - 1, only: Literal["mention", "social", "other"] | None = None):
+    kinds = FILTERS.get(only) or sum(FILTERS.values(), ()) if only else ()
+    where = f"AND kind {'NOT ' if only == 'other' else ''}IN ({_marks(kinds)})" if only else ""
+    rs = db.rows(f"SELECT * FROM notifications WHERE user_id=? AND id<? {where} ORDER BY id DESC LIMIT 31", me["id"], before, *kinds)
     return {"items": [views.notification(n) for n in rs[:30]], "more": len(rs) > 30}
 
 
@@ -70,6 +75,12 @@ async def notifications(me: Me, before: Before = (1 << 53) - 1):
 async def notifications_seen(me: Me):
     db.run("UPDATE notifications SET seen=1 WHERE user_id=? AND seen=0", me["id"])
     hub.push([me["id"]], "seen")
+    return {"ok": True}
+
+
+@api.delete("/notifications/{notification_id}")
+async def drop_notification(notification_id: Id, me: Me):
+    db.run("DELETE FROM notifications WHERE id=? AND user_id=?", notification_id, me["id"])
     return {"ok": True}
 
 
@@ -89,6 +100,7 @@ class Custom(BaseModel):
 class Activity(BaseModel):
     type: str
     name: str
+    details: str = ""
 
 
 class MePatch(BaseModel):
@@ -154,7 +166,9 @@ async def patch_me(body: MePatch, me: Me):
         if body.activity:
             if not re.fullmatch(r"[a-z]{2,16}", body.activity.type) or body.activity.type == "voice":
                 fail(422, "Geçersiz etkinlik.")
-            entry = {"type": body.activity.type, "name": text(body.activity.name, 64, "Etkinlik")}
+            entry = {"type": body.activity.type, "name": text(body.activity.name, 64, "Etkinlik"), "details": text(body.activity.details, 64, "Ayrıntı", False)}
+            old = voice.manual.get(uid)  # yalnızca ayrıntısı değişen etkinliğin süresi baştan başlamaz
+            entry["since"] = old["since"] if old and (old["type"], old["name"]) == (entry["type"], entry["name"]) else now()
             if uid in hub.conns:  # çevrimdışıyken yazılanı silecek bir kapanış olayı gelmez
                 voice.manual[uid] = entry
         else:
@@ -310,6 +324,10 @@ async def add_friend(body: FriendRequest, me: Me):
         fail(409, "İsteğin zaten gönderildi, yanıt bekleniyor.")
     if kind == "in":  # karşılıklı istek = kabul
         return _accept(uid, u["id"])
+    policy = json.loads(u["settings"]).get("friendRequests")
+    if policy == "none" or policy == "servers" and not db.one(
+            "SELECT 1 FROM members a JOIN members b ON b.server_id=a.server_id WHERE a.user_id=? AND b.user_id=?", uid, u["id"]):
+        fail(403, f"{u['name']} arkadaşlık isteği almıyor." if policy == "none" else f"{u['name']} yalnızca ortak sunucunuz varsa istek alıyor.")
     d = _link(uid, u["id"], "out", "in")
     notify(u["id"], "friend_request", uid)
     return d

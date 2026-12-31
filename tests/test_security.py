@@ -153,3 +153,36 @@ class Throttle(ApiTest):
         r = self.http.post("/api/auth/register", json=body)
         self.assertEqual(r.status_code, 200)
         self.assertTrue(core.member(sid, r.json()["id"]))
+
+    def test_outsider_reaches_no_restored_endpoint(self):
+        """Müzik, rapor, uyarı, yedek, davet, arka plan ve site yönetimi: sunucuda olmayan kimlik tahmin ederek giremez."""
+        owner, guest, out = User(self), User(self), User(self)
+        s = owner.post("/servers", {"name": "Kapalı"})
+        guest.post(f"/invites/{s['invite']}")
+        sid = s["id"]
+        text, voice = (next(c["id"] for c in s["channels"] if c["kind"] == k) for k in ("text", "voice"))
+        m = guest.post(f"/channels/{text}/messages", {"content": "selam"})
+        owner.post(f"/messages/{m['id']}/report", {"reason": "spam"})
+        report = owner.get(f"/servers/{sid}/reports")["items"][0]["id"]
+        warning = owner.post(f"/servers/{sid}/members/{guest.id}/warnings", {"reason": "sakin"})["id"]
+        invite = owner.post(f"/servers/{sid}/invites", {"minutes": 60})["code"]
+        mine = owner.post("/music/playlists", {"name": "Benim"})["id"]
+        shared = owner.post("/music/playlists", {"name": "Ortak", "server_id": sid})["id"]
+        note = guest.get("/notifications")["items"][0]["id"]
+        for method, path, body in (
+                ("POST", f"/music/{voice}/add", {"q": "x"}), ("GET", f"/music/{voice}/search?q=x", None), ("GET", f"/music/{voice}/history", None),
+                ("GET", f"/music/playlists?server_id={sid}", None), ("PATCH", f"/music/playlists/{mine}", {"name": "a"}), ("DELETE", f"/music/playlists/{mine}", None),
+                ("PATCH", f"/music/playlists/{shared}", {"name": "a"}), ("DELETE", f"/music/playlists/{shared}", None), ("POST", "/music/playlists", {"name": "a", "server_id": sid}),
+                ("PUT", f"/channels/{text}/background", {"url": None}), ("GET", f"/servers/{sid}/reports", None), ("PATCH", f"/reports/{report}", {"status": "resolved"}),
+                ("GET", f"/servers/{sid}/members/{guest.id}/warnings", None), ("POST", f"/servers/{sid}/members/{guest.id}/warnings", {"reason": "a"}), ("DELETE", f"/warnings/{warning}", None),
+                ("GET", f"/servers/{sid}/backup", None), ("POST", f"/channels/{text}/import", {"messages": []}), ("GET", f"/servers/{sid}/invites", None),
+                ("POST", f"/servers/{sid}/invites", {}), ("DELETE", f"/servers/{sid}/invites/{invite}", None), ("GET", f"/servers/{sid}/stats", None),
+                ("GET", "/admin/overview", None), ("GET", "/admin/servers", None), ("POST", f"/admin/servers/{sid}/join", None), ("GET", "/admin/log", None)):
+            with self.subTest(f"{method} {path}"):
+                out.call(method, path, body, 404)
+        guest.patch(f"/music/playlists/{mine}", {"name": "a"}, 404)  # kişisel liste aynı sunucudakine de kapalı
+        guest.put(f"/channels/{text}/background", {"url": None}, 403)
+        guest.patch(f"/music/playlists/{shared}", {"name": "a"}, 403)
+        guest.delete(f"/warnings/{warning}", code=403)
+        out.delete(f"/notifications/{note}")
+        self.assertIn(note, [n["id"] for n in guest.get("/notifications")["items"]])

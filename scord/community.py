@@ -1,13 +1,16 @@
 """Etkinlikler, seviye sistemi, GIF araması ve istemci yapılandırması."""
 import asyncio
+import base64
 import json
 import logging
 import math
 import os
 import random
+import re
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -152,6 +155,7 @@ def tick():
         db.update("events", e["id"], reminded=1)  # önce işaretle: hata olursa her dakika yinelenmesin
         for r in db.rows("SELECT user_id FROM event_rsvp WHERE event_id=?", e["id"]):
             social.notify(r["user_id"], "event", None, {"server_id": e["server_id"], "event_id": e["id"], "title": e["title"], "starts_at": e["starts_at"]})
+    messages.expire()
     # Susturması dolanların istemcisi yazma/konuşma yetkisini geri alsın
     for m in db.rows("SELECT server_id, user_id FROM members WHERE timeout_until BETWEEN 1 AND ?", t):
         db.run("UPDATE members SET timeout_until=0 WHERE server_id=? AND user_id=?", *m)
@@ -233,6 +237,35 @@ async def gifs(me: Me, q: str = ""):
             _gifs.clear()
         _gifs[q.lower()] = time.monotonic(), found
     return found
+
+
+def _discord(code: str) -> dict:
+    """Adres sabittir, koddan yalnızca harf ve rakam geçer: istek başka bir yere yönlendirilemez."""
+    ask = lambda url: urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=5)  # noqa: E731
+    with ask(f"https://discord.com/api/v10/invites/{code}?with_counts=true") as r:
+        d = json.loads(r.read(200_000))
+    g, icon = d["guild"], None
+    if re.fullmatch(r"\w{8,64}", g.get("icon") or "") and re.fullmatch(r"\d{5,25}", str(g["id"])):
+        try:  # simge sunucudan alınır, bakanın adresi Discord'a gitmez
+            with ask(f"https://cdn.discordapp.com/icons/{g['id']}/{g['icon']}.webp?size=128") as r:
+                icon = "data:image/webp;base64," + base64.b64encode(r.read(300_000)).decode()
+        except OSError:
+            pass
+    return {"name": str(g["name"])[:100], "description": str(g.get("description") or "")[:140], "icon": icon,
+            "members": int(d.get("approximate_member_count") or 0), "online": int(d.get("approximate_presence_count") or 0)}
+
+
+@api.get("/discord/{code}")
+async def discord_invite(code: str, me: Me):
+    if not re.fullmatch(r"[A-Za-z0-9-]{2,32}", code):
+        fail(422, "Bu bir Discord daveti değil.")
+    limit(f"discord:{me['id']}", 10, 60)
+    try:
+        return await asyncio.to_thread(_discord, code)
+    except HTTPError as e:
+        fail(404 if e.code == 404 else 502, "Bu Discord daveti geçersiz ya da süresi dolmuş." if e.code == 404 else "Discord yanıt vermedi. Birazdan tekrar dene.")
+    except (OSError, ValueError, KeyError, TypeError):
+        fail(502, "Discord'a ulaşılamadı. Birazdan tekrar dene.")
 
 
 def _env_list(name: str) -> list[str]:

@@ -71,7 +71,7 @@ def _foreign_link(content: str, domains) -> bool:
 def _foreign_invite(content: str, server_id: int) -> bool:
     content = unquote(content)
     return bool(_DISCORD.search(content)) or any(
-        db.one("SELECT 1 FROM servers WHERE invite=? AND id<>?", code, server_id) for code in _CODE.findall(content))
+        db.one("SELECT 1 FROM servers WHERE invite=?1 AND id<>?2 UNION ALL SELECT 1 FROM invites WHERE code=?1 AND server_id<>?2", code, server_id) for code in _CODE.findall(content))
 
 
 def _reason(ch, uid: int, r: Rules, content: str, fresh: bool) -> tuple[str, str] | None:

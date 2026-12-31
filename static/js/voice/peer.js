@@ -12,11 +12,11 @@ const sharpFirst = (() => { // metin ve arayüz için VP9, kamera için donanım
   const c = codecs("video"); return [...c.filter(x => x.mimeType === "video/VP9"), ...c.filter(x => x.mimeType !== "video/VP9")];
 })();
 const ROLES = ["mic", "cam", "screen", "saud"]; // alıcı-vericilerin sırası iki tarafta da budur
-const VIDEO = { cam: 1_800_000, screen: 6_000_000 }, SCREEN_60 = 9_000_000;
+const VIDEO = { cam: 1, screen: 1 };
 
 export class Peer {
   /** Dört yol baştan kurulur; kamera ya da ekran açmak yalnızca izi yerine koyar, yeniden pazarlık yapılmaz.
-   *  host: {local: {rol: {track, stream}}, plan(): {bitrate, ptime, peers}, media(peer), state(peer), bye(peer), board(peer, veri|null)} */
+   *  host: {local: {rol: {track, stream}}, plan(): {bitrate, ptime, peers, viewers, video}, watched(): izleyen değişti, media(peer), state(peer), bye(peer), board(peer, veri|null)} */
   constructor(id, host, initiate) {
     Object.assign(this, { id, host, sid: Math.random().toString(36).slice(2, 10), rsid: null, started: initiate, ignoring: false, senders: {}, sent: {}, told: "", ron: [], media: {},
       polite: S.me.id > id, chain: Promise.resolve(), born: Date.now(), downSince: Date.now(), restarts: 0, out: {}, in: {}, stats: null, closed: false });
@@ -82,7 +82,7 @@ export class Peer {
         if (d.sid === this.rsid) await pc.addIceCandidate(d.cand).catch(e => { if (!this.ignoring) throw e; });
         return;
       }
-      if (d.watch !== undefined && d.sid === this.rsid && this.watched !== d.watch) { this.watched = d.watch; this.applySenders(); }
+      if (d.watch !== undefined && d.sid === this.rsid && this.watched !== d.watch) { this.watched = d.watch; this.applySenders(); this.host.watched(); }
       if (!d.desc) { if (d.on && d.sid === this.rsid) { this.ron = d.on; this.settle(); } return; }
       if (this.rsid && d.sid !== this.rsid) return;
       const offer = d.desc.type === "offer", clash = offer && pc.signalingState !== "stable";
@@ -127,18 +127,23 @@ export class Peer {
     }
   }
   applySenders() {
-    const { bitrate, peers } = this.host.plan();
+    const { bitrate, peers, viewers, video } = this.host.plan();
     this.out.rate = Math.min(bitrate, this.out.full === bitrate ? this.out.rate ?? bitrate : bitrate); this.out.full = bitrate;
-    const crowd = Math.max(1, peers / 2);
     for (const [role, s] of Object.entries(this.senders)) {
       const p = s.getParameters(), e = p.encodings?.[0];
       if (!e) continue;
-      const voice = role === "mic", smooth = role === "screen" && pref("screenFps") >= 60, video = smooth ? SCREEN_60 : VIDEO[role];
-      e.active = !video || this.watched !== false; // karşıda sahne kapalıysa görüntü yollanmaz
-      e.maxBitrate = voice ? this.out.rate : video ? Math.round(video / crowd) : 160_000;
-      e.priority = e.networkPriority = voice ? "high" : video ? "low" : "medium"; // görüntü sesi asla sıkıştırmasın
-      if (role === "cam") e.scaleResolutionDownBy = peers > 5 ? 2 : peers > 2 ? 1.5 : 1;
-      if (role === "screen") p.degradationPreference = smooth ? "maintain-framerate" : "maintain-resolution";
+      const voice = role === "mic", picture = VIDEO[role], v = video[role];
+      e.active = !picture || this.watched !== false; // karşıda sahne kapalıysa görüntü yollanmaz
+      e.priority = e.networkPriority = voice ? "high" : picture ? "low" : "medium"; // görüntü sesi asla sıkıştırmasın
+      if (!picture) e.maxBitrate = voice ? this.out.rate : 160_000;
+      if (v) {
+        e.maxBitrate = Math.round(v.bitrate / (v.manual ? 1 : Math.max(1, viewers / 2)) * (this.out.video ?? 1)); // elle seçilen hız kalabalıkta bölünmez
+        e.maxFramerate = v.fps;
+        e.scaleResolutionDownBy = v.scale * (role === "screen" ? 1 : peers > 5 ? 2 : peers > 2 ? 1.5 : 1);
+        if (role === "screen") p.degradationPreference = v.smooth ? "maintain-framerate" : "maintain-resolution";
+        const codec = v.codecs && v.codecs.map(name => p.codecs?.find(c => c.mimeType === `video/${name}` && !/packetization-mode=0/.test(c.sdpFmtpLine))).find(Boolean);
+        if (codec) { const { payloadType, ...c } = codec; e.codec = c; } else delete e.codec; // yeniden pazarlık istemeden kodek değişir; bilmeyen tarayıcı yok sayar
+      }
       s.setParameters(p).catch(() => {}); // pazarlık sürüyorsa settle() yeniden uygular
     }
   }
@@ -167,6 +172,8 @@ export class Peer {
   close() { this.closed = true; clearTimeout(this.timer); this.pc.close(); }
 
   // ── Ölçüm ──
+  /** Bu kişiye şu an görüntü gidiyor mu? */
+  get showing() { return this.watched !== false && !!(this.host.local.cam || this.host.local.screen); }
   async measure() {
     const { pc } = this, all = await pc.getStats();
     if (this.closed) return;
@@ -177,6 +184,7 @@ export class Peer {
       else if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") pair ||= r;
       else if (r.type === "inbound-rtp" && r.trackIdentifier === this.media.mic?.id) by.in = r;
       else if (r.type === "outbound-rtp" && r.mid === this.midOf("mic")) by.out = r;
+      else if (r.kind === "video") for (const role in VIDEO) if (r.type === "inbound-rtp" && r.trackIdentifier === this.media[role]?.id) by[`in ${role}`] = r; else if (r.type === "outbound-rtp" && this.host.local[role] && r.mid === this.midOf(role)) by[`out ${role}`] = r;
     }
     by.remote = by.out && all.get(by.out.remoteId);
     const was = this.last || {}, now = performance.now(), dt = (now - (was.at || now - 1000)) / 1000;
@@ -187,16 +195,22 @@ export class Peer {
     const rtt = Math.round((pair?.currentRoundTripTime ?? by.remote?.roundTripTime ?? 0) * 1000), jitter = Math.round((by.in?.jitter || 0) * 1000);
     if (by.in && got) this.setBuffer(adaptBuffer(this.in, { concealed, jitter, loss }, baseBuffer(pref("latency"))));
     if (by.remote) {
-      const before = this.out.rate;
-      this.out.rate = adaptBitrate(this.out, { loss: by.remote.fractionLost || 0, rtt }, this.host.plan().bitrate);
-      if (Math.abs(this.out.rate - before) > 1000) this.applySenders();
+      const { rate, video = 1 } = this.out;
+      this.out.rate = adaptBitrate(this.out, { loss: by.remote.fractionLost || 0, rtt }, this.host.plan().bitrate, this.showing);
+      if (Math.abs(this.out.rate - rate) > 1000 || (this.out.video ?? 1) !== video) this.applySenders();
     }
-    this.last = { at: now, in: by.in, out: by.out };
+    const video = { in: {}, out: {} };
+    for (const way in video) for (const role in VIDEO) {
+      const key = `${way} ${role}`, r = by[key]; if (!r || !was[key]) continue; // ilk ölçümde fark alınamaz
+      video[way][role] = { w: r.frameWidth || 0, h: r.frameHeight || 0, fps: Math.round(d(key, way === "in" ? "framesDecoded" : "framesEncoded") / dt), kbps: Math.round(d(key, way === "in" ? "bytesReceived" : "bytesSent") * 8 / dt / 1000),
+        codec: all.get(r.codecId)?.mimeType.slice(6) || "", limit: r.qualityLimitationReason || "none", source: all.get(r.mediaSourceId)?.framesPerSecond ?? null };
+    }
+    this.last = { at: now, ...by };
     this.stats = {
       rtt, jitter, loss, concealed, bitrate: Math.round(d("in", "bytesReceived") * 8 / dt / 1000), sent: Math.round(d("out", "bytesSent") * 8 / dt / 1000),
       target: Math.round(this.out.rate / 1000), buffer: played ? Math.round(d("in", "jitterBufferDelay") / played * 1000) : this.stats?.buffer || 0,
       relay: [pair?.localCandidateId, pair?.remoteCandidateId].some(id => all.get(id)?.candidateType === "relay"),
-      red: this.senders.mic?.getParameters().codecs?.[0]?.mimeType === "audio/red", state: pc.connectionState, level: by.in?.audioLevel || 0,
+      red: this.senders.mic?.getParameters().codecs?.[0]?.mimeType === "audio/red", state: pc.connectionState, level: by.in?.audioLevel || 0, video,
     };
   }
   midOf(role) { return this.pc.getTransceivers().find(t => t.sender === this.senders[role])?.mid; }
