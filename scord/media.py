@@ -1,4 +1,5 @@
 """Dosya yükleme ve sunma. Tür istemciye sorulmaz, dosyanın ilk baytlarından anlaşılır."""
+import asyncio
 import os
 import re
 import secrets
@@ -8,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
 from starlette.requests import ClientDisconnect
 
-from . import db, storage
+from . import cloud, db, storage
 from .core import Me, fail, limit, now
 
 api = APIRouter()
@@ -80,6 +81,11 @@ async def upload(request: Request, me: Me):
         kind = sniff(head[:512], request.headers.get("content-type", ""))
         id_ = f"{key}.{EXT[kind]}"
         name = clean_name(request.headers.get("x-filename", ""))
+        if cloud.enabled():
+            try:
+                await asyncio.to_thread(lambda: cloud.put(f"dosya/{id_}", part.read_bytes()))
+            except (OSError, ValueError):
+                fail(502, "Dosya deposuna ulaşılamadı. Birazdan tekrar dene.")
         os.replace(part, db.UPLOAD_DIR / id_)
         db.insert("uploads", id=id_, user_id=me["id"], name=name, size=size, type=kind, created_at=now())
     except BaseException as e:  # bağlantı koparsa da yarım dosya kalmaz
@@ -95,7 +101,7 @@ async def serve(file_id: str):
     # Yol, istekten değil veritabanındaki kayıttan gelir; klasör dışına çıkılamaz
     up = db.one("SELECT * FROM uploads WHERE id=?", file_id)
     path = up and db.UPLOAD_DIR / up["id"]
-    if not up or not path.is_file():
+    if not up or not path.is_file() and not await cloud.fetch(up["id"]):
         fail(404, "Dosya bulunamadı.")
     inline = up["type"] in EXT and up["type"] != UNKNOWN
     return FileResponse(path, media_type=up["type"] if inline else UNKNOWN, filename=up["name"],

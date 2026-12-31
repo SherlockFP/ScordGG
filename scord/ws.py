@@ -5,7 +5,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from . import db, hub, views
+from . import cloud, db, hub, views
 from .core import COOKIE, hash_token, limit, same_origin, session_user
 
 api = APIRouter()
@@ -49,6 +49,8 @@ def idle(c, d):
 async def socket(ws: WebSocket):
     from . import community  # community → messages → ws döngüsü
     await ws.accept()
+    if cloud.problem:
+        return await ws.close(1013)
     token = ws.cookies.get(COOKIE)
     u = same_origin(ws.headers) and session_user(token)
     if not u:

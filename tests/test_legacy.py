@@ -114,7 +114,7 @@ class BrokenFileTest(ApiTest):
         super().setUpClass()
 
     def test_server_starts(self):
-        self.assertEqual(self.http.get("/healthz").json(), {"ok": True})
+        self.assertEqual(self.http.get("/healthz").json(), {"ok": True, "storage": "disk"})
         self.assertEqual(db.LEGACY_FILE.read_text(), "{bozuk")
 
 

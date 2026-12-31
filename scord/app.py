@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import (assets, auth, automod, community, daily, db, dms, gallery, games, legacy, media, messages, p2p, party, progress, role_panels, saved, scheduled, servers, social, storage, voice, ws)
+from . import (assets, auth, automod, cloud, community, daily, db, dms, gallery, games, legacy, media, messages, p2p, party, progress, role_panels, saved, scheduled, servers, social, storage, voice, ws)
 from .core import same_origin
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -17,13 +17,20 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(
 
 @asynccontextmanager
 async def lifespan(_):
-    db.connect()
-    legacy.import_rooms()
-    party.recover()
-    tasks = [asyncio.create_task(job()) for job in (community.ticker, scheduled.ticker, storage.sweeper)]
+    tasks = []
+
+    def open_app():
+        db.connect()
+        legacy.import_rooms()
+        party.recover()
+        tasks.extend(asyncio.create_task(job()) for job in (community.ticker, scheduled.ticker, storage.sweeper, cloud.keeper))
+    starting = asyncio.create_task(cloud.start(open_app))
+    if not cloud.enabled():
+        await starting
     yield
-    for task in tasks:
+    for task in (starting, *tasks):
         task.cancel()
+    await cloud.stop()
 
 
 app = FastAPI(title="SCORD", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -58,6 +65,11 @@ CSP = ("default-src 'self'; script-src 'self' https://www.youtube.com https://s.
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
+    if cloud.problem and request.url.path != "/healthz":
+        page = f"""<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="4">
+<title>SCORD</title><body style="background:#0b0d1a;color:#e8e9f5;font:16px/1.5 system-ui;display:grid;place-content:center;min-height:90vh;text-align:center;padding:24px">
+<h1>SCORD hazırlanıyor</h1><p>{cloud.problem}</p><p>Sayfa kendiliğinden yenilenir.</p>"""
+        return HTMLResponse(page, 503, {"Retry-After": "5", "Cache-Control": "no-store"})
     if request.method not in ("GET", "HEAD") and not same_origin(request.headers):
         return JSONResponse({"detail": "Kaynak uyuşmuyor."}, 403)
     r = await call_next(request)
@@ -105,7 +117,7 @@ app.mount("/static", StaticFiles(directory=assets.STATIC), name="static")
 
 @app.api_route("/healthz", methods=["GET", "HEAD"])
 async def health():
-    return {"ok": True}
+    return {"ok": True, "storage": cloud.problem or ("supabase" if cloud.enabled() else "disk")}
 
 
 @app.get("/i/{code}")

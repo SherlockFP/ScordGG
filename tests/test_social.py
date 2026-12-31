@@ -1,5 +1,5 @@
 import unittest
-from datetime import date
+from datetime import date, datetime
 
 from tests.helpers import ApiTest, User
 
@@ -211,7 +211,7 @@ class SocialTest(ApiTest):
     def test_birthdays(self):
         a, b, c = User(self), User(self), User(self)
         self.befriend(a, b)
-        today = date.today().strftime("%m-%d")
+        today = datetime.now(social.TURKEY).strftime("%m-%d")
         b.patch("/me", {"birthday": today})
         c.patch("/me", {"birthday": today})
         self.assertEqual([x["user"]["id"] for x in a.get("/birthdays") if x["days"] <= 1 or x["days"] > 360], [b.id])

@@ -12,7 +12,7 @@ import time
 
 from fastapi import APIRouter
 
-from . import core, db
+from . import cloud, core, db
 from .core import Me, fail, now
 
 api = APIRouter(prefix="/api")
@@ -25,7 +25,7 @@ _tasks = set()
 
 # ── Kota ──────────────────────────────────────────────────────────────────
 def quota() -> int:
-    return int(os.environ.get("SCORD_USER_QUOTA_MB", "").strip() or 1024) * 1024 * 1024
+    return int(os.environ.get("SCORD_USER_QUOTA_MB", "").strip() or (100 if cloud.enabled() else 1024)) * 1024 * 1024
 
 
 def used(uid: int) -> int:
@@ -73,7 +73,7 @@ def unreferenced(ids: set[str]) -> set[str]:
 
 def _remove(ids, since: int) -> int:
     """since: tarama başlarken alınan core.new_id(). Ondan sonra kullanılan dosya (bkz. core.asset) durur."""
-    n = 0
+    gone = []
     for id_ in ids:
         if core.touched.get(id_, 0) >= since:
             continue
@@ -82,8 +82,9 @@ def _remove(ids, since: int) -> int:
         except OSError:  # Windows'ta indirilmekte olan dosya silinemez; kayıt durur, sonraki temizlikte denenir
             continue
         db.run("DELETE FROM uploads WHERE id=?", id_)
-        n += 1
-    return n
+        gone.append(id_)
+    cloud.forget(gone)
+    return len(gone)
 
 
 async def _drop(ids: set[str], since: int):
