@@ -23,6 +23,7 @@ import { micCheck } from "../voice/stage.js";
 import { HOTKEYS, comboOf, conflict, hotkey, keysOf, setHotkey } from "../hotkeys.js";
 import { captureShape } from "../voice/engine.js";
 import { cameraOptions, screenOptions } from "../voice/share.js";
+import { deskTip } from "../voice/picker.js";
 import { isSiteAdmin, siteAdmin } from "./site-admin.js";
 import { sohbet } from "./settings-chat.js";
 import { NAV, SECTIONS } from "./settings-nav.js";
@@ -42,7 +43,7 @@ const INDEX = [
   ["ses", "Konuşma biçimi", "bas konuş ptt ses algılama tuş"], ["ses", "Ses eşiği", "hassasiyet"], ["ses", "Gürültü engelleme"], ["ses", "Yankı giderme"], ["ses", "Otomatik kazanç"], ["ses", "Ses kalitesi", "bit hızı müzik"], ["ses", "Gecikme", "ping tampon"], ["ses", "Kamera", "görüntü video"], ["ses", "Ses filtresi", "bas boost radyo efekt ses değiştirici kalın ince robot yankı telefon fısıltı"], ["ses", "Mikrofon kontrolü", "deneme kayıt ses gelmiyor"], ["ses", "Ses dengeleme", "yükselt kıs eşitle bağıran kısık"], ["ses", "Ne dedi?", "tekrar son 15 saniye geri sar"], ["ses", "Biri konuşurken müziği ve videoyu kıs", "müzik botu izleme ducking"], ["ses", "Yayınımdan klip alınabilsin", "klip"], ["ses", "Kamera görüntüsü", "4k 1080p fps kalite çözünürlük"], ["ses", "Ekran paylaşımı", "fps yayın akıcılık 60 120 144 240 300 4k 1440p 1080p kalite çözünürlük bit hızı sistem sesi netlik"], ["ses", "Küçük önizleme", "yayın kamera kendi"],
   ["bildirim", "Masaüstü bildirimleri", "izin"], ["bildirim", "Uygulama sesleri", "bildirim efekt ses panosu"], ["bildirim", "Ses yüksekliği"], ["bildirim", "Özel mesajlar"], ["bildirim", "Bahsetmeler ve yanıtlar", "mention"], ["bildirim", "Arkadaşlık", "istek el salla"], ["bildirim", "Odak saati", "rahatsız etme süre pomodoro sessiz"], ["bildirim", "Kaçırdıkların özeti", "yokken okunmamış"], ["bildirim", "Sohbete özel bildirimler", "sustur sessiz kanal sunucu bahsetme"],
   ["sohbet", "Göndermeyi geri al", "gönder sil iptal"], ["sohbet", "Biçim çubuğu", "kalın italik"], ["sohbet", "Akıllı yapıştırma", "kod tablo excel dosya"], ["sohbet", "Taslakları cihazlarımda eşitle", "yarım mesaj"], ["sohbet", "Metin kısayolları", "snippet hazır yanıt şablon"], ["sohbet", "Çift tıklayınca tepki ver", "kalp favori emoji"], ["sohbet", "Kaydırarak yanıtla", "dokunmatik"], ["sohbet", "Sık kullandıklarım menülerde başta", "sağ tık"], ["sohbet", "İfadeleri emojiye çevir", "gülücük smiley"], ["sohbet", "Görsel bağlantılarını kendiliğinden aç", "resim link"], ["sohbet", "Çeviri", "dil google ingilizce türkçe yazarken çevir"],
-  ["kisayol", "Tek tuşla mikrofon ve ses", "m v kısayol"], ["kisayol", "Ses kısayolları", "tuş değiştir bas konuş mikrofon sağırlaştır klip ne dedi"], ["kisayol", "Klavye kısayolları", "tuş"], ["hakkinda", "Hakkında", "lisans sürüm bağlantı ping"],
+  ["kisayol", "Tek tuşla mikrofon ve ses", "m v kısayol"], ["kisayol", "Ses kısayolları", "tuş değiştir bas konuş mikrofon sağırlaştır klip ne dedi"], ["kisayol", "Klavye kısayolları", "tuş"], ["hakkinda", "Hakkında", "lisans sürüm bağlantı ping"], ["hakkinda", "Masaüstü uygulaması", "windows indir tepsi başlangıç"],
 ];
 const names = Object.fromEntries(SECTIONS);
 
@@ -448,7 +449,7 @@ function ses(el) {
     card("Gecikme", "Düşük gecikme daha canlı bir sohbet, büyük tampon daha az kesinti demektir.", choices([["dusuk", "En düşük", "Ses gelir gelmez çalınır. Bağlantı bozulursa tampon kendiliğinden büyür."], ["dengeli", "Dengeli", "Yaklaşık 60 ms tampon. Kablosuz ağlarda küçük takılmaları gizler."], ["kararli", "Kararlı", "Yaklaşık 150 ms tampon. Sesin sık kesiliyorsa bunu seç."]], pref("latency"), v => setPref("latency", v), "Gecikme", "three")),
     card("Ses filtresi", "Karşıdakilerin duyduğu sese uygulanır. \"Kendini dinle\" ile deneyebilirsin.", choices(FILTERS, pref("voiceFilter"), v => { setPref("voiceFilter", v); if (take) hearTake(); }, "Ses filtresi", "three"), h("small", null, "Bir kez \"Kendini dinle\" dersen, seçtiğin her filtre o kayıtla hemen çalar. Kalın ve ince ses yaklaşık 13 ms gecikme ekler.")),
     card("Kamera görüntüsü", "Kameran seçtiğini desteklemiyorsa en yakın değere iner. Açık kameraya hemen uygulanır.", h("div.cam-row", null, view, h("div.col.grow", null, camPick, camBtn)), cameraOptions(), prefToggle("camQuick", "Kamerayı sormadan aç", "Kamera düğmesi önizleme penceresini atlar.")),
-    card("Ekran paylaşımı", "Süren yayına da hemen uygulanır.", screenOptions(), prefToggle("screenQuick", "Yayını sormadan başlat", "Paylaş düğmesi seçenek penceresini atlar, doğrudan kaynak seçimine geçer."), prefToggle("selfPreview", "Küçük önizleme", "Yayındayken ya da kameran açıkken başka sayfaya geçince kendi görüntün köşede durur.")));
+    card("Ekran paylaşımı", "Süren yayına da hemen uygulanır.", screenOptions(), prefToggle("screenQuick", "Yayını sormadan başlat", "Paylaş düğmesi seçenek penceresini atlar, doğrudan kaynak seçimine geçer."), prefToggle("selfPreview", "Küçük önizleme", "Yayındayken ya da kameran açıkken başka sayfaya geçince kendi görüntün köşede durur."), deskTip()));
   return () => offs.forEach(f => f());
 }
 
@@ -495,8 +496,17 @@ function kisayol(el) {
   })); };
   const drawList = () => fill(list, SHORTCUTS.map(([title, keys]) => card(title, null, h("dl.keys", null, keys.map(([keys, text]) => h("div", null, h("dt", null, text), h("dd", null, keys.flatMap(k => k.startsWith("HK:") ? hotkey(k.slice(3)) ? keysOf(hotkey(k.slice(3))) : "Kapalı" : k).map(k => h("kbd", null, k === "PTT" ? keyName(pref("pttKey")) : k)))))))));
   drawRows();
-  add(el, card("Ses kısayolları", "Değiştirmek için üstüne bas, sonra yeni tuşlara bas. SCORD ya da mini pencere öndeyken çalışır.", rows, note, h("small", null, "Bas konuş tuşu Ses ve görüntü bölümünde, konuşma biçiminin altındadır.")));
+  add(el, card("Ses kısayolları", "Değiştirmek için üstüne bas, sonra yeni tuşlara bas. SCORD ya da mini pencere öndeyken çalışır.", rows, note,
+    window.scordDesktop && prefToggle("globalKeys", "Mikrofon ve sağırlaştırma her yerde çalışsın", "Ses kanalındayken, oyun ya da başka bir program öndeyken de geçerli olur."), h("small", null, "Bas konuş tuşu Ses ve görüntü bölümünde, konuşma biçiminin altındadır.")));
   add(el, list);
+}
+/** Masaüstü uygulamasının kendi ayarları; tarayıcıda yoktur. */
+function desktopCard() {
+  const desk = window.scordDesktop, body = h("div.col");
+  if (!desk) return deskTip();
+  const set = key => v => desk.settings({ [key]: v }).catch(oops);
+  desk.settings().then(now => fill(body, toggle("Kapatınca çalışmaya devam etsin", now.tray, set("tray"), "Çarpıya basınca saatin yanındaki simgeye küçülür, bildirimler gelir."), toggle("Bilgisayar açılınca başlat", now.autostart, set("autostart"), "Pencere açmadan, simge olarak başlar.")), oops);
+  return card("Masaüstü uygulaması", `Sürüm ${desk.version}`, body);
 }
 function hakkinda(el) {
   const ping = h("b"), draw = () => { ping.textContent = S.ping === null ? "Bağlı değil" : `${S.ping} ms`; };
@@ -504,6 +514,7 @@ function hakkinda(el) {
   draw();
   add(el, h("section.set-card.about", null, art, h("h3", null, "SCORD"), h("p", null, "Arkadaşlarınla yazıştığın, konuştuğun, oynadığın ve paylaştığın yer.")),
     card("Bağlantı", null, line("Sunucu gecikmesi", "Mesajların sunucuya gidip gelme süresi, beş saniyede bir ölçülür.", ping), line("Ses aktarma sunucusu", "Doğrudan bağlantı kurulamayan ağlarda (bazı iş yeri ve mobil ağlar) ses buradan geçer.", h("b", null, S.config.turn ? "Hazır" : "Kurulu değil"))),
+    desktopCard(),
     card("Açık kaynak", "SCORD bu çalışmaları kullanır, emeği geçenlere teşekkürler.", h("div.set-list", null, [["Onest", "Arayüz yazı tipi, SIL Open Font License"], ["Bricolage Grotesque", "Başlık yazı tipi, SIL Open Font License"], ["Lucide", "Simgeler, ISC lisansı"]].map(([a, b]) => h("div.set-item", null, h("div.grow", null, h("b", null, a), h("small", null, b)))))));
   return on("pong offline ready", draw);
 }

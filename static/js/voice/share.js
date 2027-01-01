@@ -3,8 +3,10 @@ import { S, channel, on, pref, setPref, user } from "../store.js";
 import { goChannel } from "../router.js";
 import { avatar, button, busy, field, fill, h, icon, iconButton, modal, popover, range, segmented, select, setIcon, toggle } from "../ui.js";
 import { V, captureShape, screenHasSound, smoothScreen, stopCamera, stopScreen } from "./engine.js";
+import { deskTip, sourcePicker } from "./picker.js";
 import { CAM_FPS, CAPTURE_MAX, MAX_KBPS, SCREEN_FPS, SIZES, videoBitrate } from "./tune.js";
 
+const desk = window.scordDesktop;
 const SIZE_NAME = { "4k": "4K", kaynak: "Kaynak" }, sizeName = id => SIZE_NAME[id] || id;
 const mbps = kbps => (kbps / 1000).toLocaleString("tr", { maximumFractionDigits: kbps < 10_000 ? 1 : 0 });
 const others = () => (S.voice.get(V.channelId) || []).filter(s => s.user.id !== S.me.id).length;
@@ -60,7 +62,7 @@ export function screenOptions() {
   };
   const drawSound = () => {
     const stuck = V.screen && !screenHasSound();
-    fill(sound, toggle("Sistem sesini de paylaş", pref("screenAudio"), v => setPref("screenAudio", v), stuck ? "Bu yayının kaynağı sesle seçilmedi. Açarsan bir sonraki yayında geçerli olur." : "Tarayıcının kaynak penceresinde de ses kutusu işaretli olmalı."));
+    fill(sound, toggle("Sistem sesini de paylaş", pref("screenAudio"), v => setPref("screenAudio", v), stuck ? "Bu yayının kaynağı sesle seçilmedi. Açarsan bir sonraki yayında geçerli olur." : desk ? "Bilgisayarda çalan her şey gider, SCORD'daki konuşmalar hariç." : "Tarayıcının kaynak penceresinde de ses kutusu işaretli olmalı."));
   };
   const el = h("div.share-opts", null, V.screen ? null : sourceRow(),
     row("Görüntü kalitesi", Object.keys(SIZES).map(id => [id, sizeName(id)]), pref("screenSize"), v => setPref("screenSize", v)),
@@ -78,17 +80,29 @@ export function screenOptions() {
 const quick = (key, what) => toggle("Hızlı başlat", pref(key), v => setPref(key, v), `Bu pencere açılmadan son seçimlerinle ${what}.`);
 const summary = () => `${sizeName(pref("screenSize"))}, ${pref("screenFps")} fps`;
 
-/** Yayın başlamadan sorar. start() başlayamazsa ya da vazgeçilirse false döndürür ve pencere açık kalır. */
+/** Yayın başlamadan sorar. start() başlayamazsa ya da vazgeçilirse false döndürür ve pencere açık kalır. Uygulamada kaynak da burada seçilir; yayındayken açılırsa kaynağı değiştirir. */
 export function screenDialog(start) {
-  const m = modal({ title: "Ekranını paylaş", subtitle: "Hangi ekranı ya da pencereyi göstereceğini bir sonraki adımda tarayıcın sorar.", body: [screenOptions(), quick("screenQuick", "yayın başlar")], size: "share",
-    actions: [{ label: "Vazgeç" }, { label: "Paylaşımı başlat", kind: "primary", icon: "monitor-up", run: start }] });
-  m.el.querySelector("footer .primary").focus({ preventScroll: true });
+  const live = V.screen, options = live ? null : [screenOptions(), quick("screenQuick", "yayın başlar")];
+  const picker = desk && sourcePicker({ onpick: ready => { go.disabled = !ready; }, onstart: () => go.click() });
+  const run = async () => { if (picker && (live || !pref("screenDevice")) && !await picker.choose()) return false; if (live) setPref("screenDevice", ""); return start(); };
+  const m = modal({ title: live ? "Kaynağı değiştir" : "Ekranını paylaş", subtitle: live ? "Yayın kesilmez, izleyenler yeni kaynağı görür." : desk ? "Ne göstereceğini seç. Başlatana kadar kimse görmez." : "Hangi ekranı ya da pencereyi göstereceğini bir sonraki adımda tarayıcın sorar.",
+    body: desk && !live ? h("div.share-desk", null, picker.el, h("div.share-side", null, options)) : [picker?.el, options], size: desk ? "share desk" : "share", onclose: () => picker?.stop(),
+    actions: [{ label: "Vazgeç" }, { label: live ? "Kaynağı değiştir" : "Paylaşımı başlat", kind: "primary", icon: "monitor-up", run }] });
+  const go = m.el.querySelector("footer .primary");
+  if (!desk) return go.focus({ preventScroll: true });
+  follow(m.el, key => { if (key && key !== "screenDevice") return; const camera = !live && !!pref("screenDevice"); picker.el.hidden = camera; go.disabled = !camera && !picker.ready(); });
+}
+/** Seçenek penceresini atlar. Uygulamada son kaynak hâlâ açıksa onu kullanır, değilse seçtirir. */
+export async function quickScreen(start) {
+  if (desk && !pref("screenDevice") && !await sourcePicker.again()) return screenDialog(start), false;
+  return start();
 }
 /** Yayın düğmesinin yanındaki ok. */
 export function screenPop(anchor, start) {
   const p = popover(anchor, h("div.share-pop", null, h("h3", null, V.screen ? "Yayın ayarları" : "Ekranını paylaş"), h("p.muted", null, V.screen ? "Değişiklikler süren yayına hemen uygulanır." : "Seçtiklerin bir sonraki yayında geçerli olur."),
+    desk && V.screen && button("Kaynağı değiştir", () => { p.close(); screenDialog(start); }, { icon: "monitor-up", kind: "wide" }),
     screenOptions(), quick("screenQuick", "yayın başlar"),
-    V.screen ? button("Yayını durdur", () => { p.close(); stopScreen(); }, { icon: "monitor-off", kind: "danger wide" }) : button(`Hemen başlat (${summary()})`, busy(async () => { if (await start() !== false) p.close(); }), { icon: "zap", kind: "primary wide" })), { side: "top" });
+    V.screen ? button("Yayını durdur", () => { p.close(); stopScreen(); }, { icon: "monitor-off", kind: "danger wide" }) : button(`Hemen başlat (${summary()})`, busy(async () => { if (await quickScreen(start) !== false || desk) p.close(); }), { icon: "zap", kind: "primary wide" })), { side: "top" });
   if (!V.screen) { const label = p.el.querySelector(".btn.primary span"); follow(p.el, () => { label.textContent = `Hemen başlat (${summary()})`; }); }
 }
 
@@ -144,7 +158,7 @@ export function streamInfo(anchor, id, role) {
         list.map(([uid, v]) => h("div", null, h("dt", null, avatar(user(uid), 20), h("span.ellipsis", null, user(uid).name)), h("dd", null, v.kbps ? metaParts(v).join(", ") : "şu an izlemiyor", v.kbps > 0 && LIMIT[v.limit] ? h("small", null, LIMIT[v.limit]) : null))), !list.length && line("Giden", "henüz izleyen yok")]
         : line("Sana gelen", got ? metaParts(got).join(", ") || "ilk kare bekleniyor" : "ölçülüyor")),
       h("p.share-note", null, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcı ve ${me ? "monitörünün" : "yayıncının monitörünün"} yenileme hızı sınırlar. ${role === "screen" ? "Ekran hareketsizken yeni kare üretilmez, sayı düşer." : ""}`)),
-      me && role === "screen" && !pref("screenDevice") && pref("screenFps") > 60 && hz > 75 && cap?.fps > 40 && cap.fps <= 63 ? h("p.share-note", null, icon("info", 16), h("span", null, "Chrome'un yeni sürümleri Windows 11'de ekranı 60 karede yakalıyor. Fazlası için yayını durdur, başlatırken kaynak olarak OBS'i seç.")) : null);
+      me && role === "screen" && !pref("screenDevice") && pref("screenFps") > 60 && hz > 75 && cap?.fps > 40 && cap.fps <= 63 ? [h("p.share-note", null, icon("info", 16), h("span", null, desk ? "Windows tek pencereyi yaklaşık 60 karede verir. Fazlası için pencereyi değil, ekranın kendisini paylaş." : "Chrome'un yeni sürümleri Windows 11'de ekranı 60 karede yakalıyor. Fazlası için yayını durdur, başlatırken kaynak olarak OBS'i seç.")), deskTip()] : null);
   };
   draw();
   const off = on("voice:stats", draw);

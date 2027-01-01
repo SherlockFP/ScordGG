@@ -1,0 +1,31 @@
+{
+  "name": "scord-masaustu",
+  "productName": "SCORD",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SCORD masaüstü uygulaması",
+  "author": "SCORD",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test.cjs",
+    "paket": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "43.10.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "gg.scord.masaustu",
+    "electronVersion": "43.10.1",
+    "npmRebuild": false,
+    "files": ["main.js", "preload.js", "core.js", "simge.png", "rozet.png", "package.json"],
+    "directories": { "output": "cikti" },
+    "win": {
+      "icon": "simge.png",
+      "target": ["nsis", "portable"]
+    },
+    "nsis": { "artifactName": "SCORD-Kurulum-${version}.${ext}", "language": "1055", "oneClick": true },
+    "portable": { "artifactName": "SCORD-Tasinabilir-${version}.${ext}" }
+  }
+}

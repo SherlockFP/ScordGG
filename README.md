@@ -92,9 +92,23 @@ GitHub yedeği bot sohbeti için sürekli çalışmaz: yalnızca botlar konuştu
 
 İlk açılışta `rooms.json` içeri aktarılır, dosyaya dokunulmaz. Eski ad ve parolanızla kayıt olursanız sunucularınız ve mesajlarınız hesabınıza bağlanır. Yalnızca bu hesaplarda parola 8 karakterden kısa olabilir; girdikten sonra değiştirin. Eski kimlikler zayıf olduğu için bunu herkese açmadan önce yapın. Tarayıcıda duran eski özel mesajlar aktarılmaz.
 
+## Masaüstü uygulaması (Windows)
+
+`masaustu/` klasöründeki küçük Electron uygulaması canlı siteyi açar ve tarayıcının yapamadığı iki şeyi yapar: yayın kaynağı SCORD'un kendi penceresinde seçilir, ekran Windows 11'de 60 kareyle sınırlı olmayan yoldan (DXGI) yakalanır. Ayrıca mikrofon ve sağırlaştırma tuşları oyun öndeyken de çalışır, saatin yanına küçülür, Türkçe yazım denetimi yapar.
+
+**Kurulum:** [son sürümden](https://github.com/SherlockFP/ScordGG/releases/latest) `SCORD-Kurulum` (kurulum) ya da `SCORD-Tasinabilir` (tek dosya) indirilir. Uygulama imzasızdır, Windows SmartScreen "bilgisayarınızı korudu" diye uyarır: *Ek bilgi*, sonra *Yine de çalıştır*.
+
+**Derleme:** `cd masaustu && npm ci && npm start` denemek için; `npm run paket` Windows'ta iki dosyayı da üretir. GitHub'da Actions, "Masaüstü uygulaması", *Run workflow* aynı işi yapıp sürüm sayfasına ekler. Yeni sürümde önce `package.json` ve `package-lock.json` içindeki sürüm artırılır (`npm version 1.0.1 --no-git-tag-version`). Denemeler: `npm test`, uçtan uca için `uctan.cjs` başındaki komut.
+
+**Adres:** başka bir sunucu için `SCORD_ADRES` ortam değişkeni ya da `%APPDATA%\SCORD\masaustu.json` içinde `"adres": "https://..."`.
+
+**Sürüm:** Electron 43'te (Chromium 150) bilerek kalınır. Ekranı WGC yerine DXGI ile yakalatan `AllowWgcScreenCapturer` seçeneği Chromium 151'de kaldırıldı, yani Electron 44 ve sonrasında 60 kare sınırı geri gelir. Bedeli: **Electron 43'ün güvenlik desteği 5 Ocak 2027'de biter.** Uygulama yalnızca tek siteyi, korumalı alanda açar, bu riski azaltır ama sıfırlamaz. Güvenlik öne geçerse `package.json` içindeki iki sürüm numarası yükseltilir; kaynak seçici yine çalışır, yalnızca 60 kare üstü kaybolur.
+
+**Uygulamanın sınırları:** 60 kare üstü için *pencere değil ekran* paylaşılmalı, Windows tek pencereyi her sürümde WGC ile yaklaşık 60 karede verir. Kare hızı monitörün yenileme hızını ve ekran kartının kodlama gücünü geçemez; Chromium bir karenin yakalanmasına sürenin en çok yarısını ayırır, bunu değiştiren bir seçenek yoktur. Paylaşılan ses bilgisayarın bütün sesidir (SCORD'un kendi sesi hariç). Bas konuş tuşu uygulama arkadayken çalışmaz. Kendini güncellemez, yeni sürüm elle indirilir.
+
 ## Sınırlar
 
-- Chrome'un yeni sürümleri Windows 11'de (24H2 ve sonrası) ekranı en çok 60 karede yakalar. Fazlası için yayın penceresinde kaynak olarak OBS Sanal Kamera seçilebilir; bu kaynaktan ses gelmez.
+- Chrome'un yeni sürümleri Windows 11'de (24H2 ve sonrası) ekranı en çok 60 karede yakalar. Masaüstü uygulaması bu sınırı aşmayı dener. Fazlası için yayın penceresinde kaynak olarak OBS Sanal Kamera seçilebilir; bu kaynaktan ses gelmez.
 - Ses ve görüntü kişiden kişiye gider: gecikme düşüktür, ama yaklaşık 8 kişiden (kamerayla daha azından) sonra bağlantıyı zorlar.
 - Doğrudan dosya gönderimi için iki kişinin de açık olması ve ağlarının doğrudan bağlantıya izin vermesi gerekir (TURN bilerek kullanılmaz). Chrome ve Edge masaüstünde doğrudan diske yazar; diğer tarayıcılar en çok 512 MB alabilir.
 - Mesajlar sunucuda şifresiz durur; sunucuyu işleten okuyabilir. Ses ve görüntü WebRTC ile şifrelidir.

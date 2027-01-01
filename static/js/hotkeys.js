@@ -33,6 +33,15 @@ export const setHotkey = (id, combo) => { const { [id]: _, ...rest } = pref("hot
 
 const runs = {};
 export const onHotkey = (id, fn) => { runs[id] = fn; };
+/** Masaüstü uygulamasında odadayken mikrofon ve sağırlaştırma tuşları SCORD arkadayken de çalışır. use(açık) → alınamayan eylemler */
+window.scordDesktop?.onHotkey(id => runs[id]?.());
+let taken = "";
+export async function globalKeys(use) {
+  const keys = use && pref("globalKeys") ? { mute: hotkey("mute"), deaf: hotkey("deaf") } : {}, now = JSON.stringify(keys);
+  if (!window.scordDesktop || now === taken) return [];
+  taken = now;
+  return window.scordDesktop.hotkeys(keys);
+}
 /** Basılan tuş bir ses kısayoluysa çalıştırır. Mini pencere de aynı işlevi dinler. */
 export function pressed(e) {
   if (e.isComposing || e.repeat) return false;

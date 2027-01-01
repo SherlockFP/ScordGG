@@ -1,0 +1,38 @@
+# Windows uygulamasını derler ve sürüm sayfasına ekler. Elle (Actions, Run workflow) ya da masaustu-v1.0.0 gibi bir etiketle başlar.
+name: Masaüstü uygulaması
+on:
+  workflow_dispatch:
+  push:
+    tags: ["masaustu-v*"]
+permissions: {}
+concurrency: masaustu
+jobs:
+  derle:
+    runs-on: windows-latest
+    permissions: { contents: read }
+    defaults: { run: { working-directory: masaustu } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npm test
+      - run: npm run paket
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows, path: masaustu/cikti/SCORD-*.exe, if-no-files-found: error }
+  yayinla:
+    needs: derle
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: windows, path: paket }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag="masaustu-v$(jq -r .version masaustu/package.json)"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then echo "::error::Etiket $GITHUB_REF_NAME, package.json $tag"; exit 1; fi
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --latest --title "SCORD masaüstü ${tag#masaustu-v}" --notes "Windows 10 ve 11 (64 bit). Kurulum dosyası ya da kurulum istemeyen taşınabilir dosya. İmzasız olduğu için Windows SmartScreen uyarır: Ek bilgi, Yine de çalıştır."
+          gh release upload "$tag" paket/*.exe --clobber

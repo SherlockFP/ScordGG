@@ -19,7 +19,7 @@ function show({ title, body, who, tag, run, action, sound = "message" }) {
   if (away() && pref("desktop") && "Notification" in window && Notification.permission === "granted") {
     try {
       const n = new Notification(streaming() ? "SCORD" : title, { body: streaming() ? "Yeni bir bildirimin var" : body, tag, icon: who?.avatar || "/static/logo.svg", silent: true });
-      n.onclick = () => { window.focus(); run(); n.close(); };
+      n.onclick = () => { window.focus(); window.scordDesktop?.show(); run(); n.close(); };
       return;
     } catch { /* bazı mobil tarayıcılar yapıcıyı desteklemez; balona düşer */ }
   }
@@ -73,7 +73,7 @@ on("relation", d => { if (d.kind !== "in") { requests.get(d.user.id)?.(); reques
 // Çalan telefonun arayüzü ve sesi views/voice.js'tedir; burada yalnızca arka plandaki pencere için haber verilir.
 on("call", ({ channel_id, from }) => {
   if (hushed(from.id) || isMuted(channel_id) || !away() || !pref("desktop") || !("Notification" in window) || Notification.permission !== "granted") return;
-  try { const n = new Notification(from.name, { body: "Seni arıyor", tag: `call${channel_id}`, icon: from.avatar || "/static/logo.svg", requireInteraction: true, silent: true }); ringing.set(channel_id, n); n.onclick = () => { window.focus(); goChannel(channel_id); n.close(); }; } catch { /* yukarıdaki gibi */ }
+  try { const n = new Notification(from.name, { body: "Seni arıyor", tag: `call${channel_id}`, icon: from.avatar || "/static/logo.svg", requireInteraction: true, silent: true }); ringing.set(channel_id, n); n.onclick = () => { window.focus(); window.scordDesktop?.show(); goChannel(channel_id); n.close(); }; } catch { /* yukarıdaki gibi */ }
 });
 const ringing = new Map();
 on("call_end voice_joined", d => { ringing.get(d.channel_id)?.close(); ringing.delete(d.channel_id); });
@@ -84,7 +84,7 @@ logo.src = "/static/logo.svg";
 let shown = 0;
 async function badge(n) {
   document.title = n ? `(${n > 99 ? "99+" : n}) SCORD` : "SCORD";
-  navigator.setAppBadge?.(n).catch(() => {});
+  navigator.setAppBadge?.(n).catch(() => {}); window.scordDesktop?.badge(n).catch(() => {});
   if (!n) { link.type = "image/svg+xml"; link.href = plainIcon; return; }
   try { await logo.decode(); } catch { return; }
   if (n !== shown) return;

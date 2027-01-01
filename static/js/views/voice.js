@@ -8,10 +8,10 @@ import * as engine from "../voice/engine.js";
 import { mic } from "../voice/mic.js";
 import { MIC_TEXT, canMini, lostText, micCheck, soundboard, toggleMini, voiceStage, watchers } from "../voice/stage.js";
 import "../voice/hints.js";
-import { onHotkey } from "../hotkeys.js";
+import { HOTKEYS, globalKeys, onHotkey } from "../hotkeys.js";
 import { above } from "../voice/watch.js";
 import { openMusic } from "./music.js";
-import { cameraDialog, screenDialog } from "../voice/share.js";
+import { cameraDialog, quickScreen, screenDialog } from "../voice/share.js";
 
 export const V = engine.V;
 export { voiceStage };
@@ -36,6 +36,8 @@ export function leaveVoice() {
   engine.leave(); stopRinging(); play("end");
 }
 onHotkey("mute", () => toggleMute()); onHotkey("deaf", () => toggleDeaf());
+const syncKeys = () => globalKeys(!!V.channelId).then(lost => lost.length && toast(`${lost.map(id => `"${HOTKEYS[id][0]}"`).join(" ve ")} tuşunu başka bir program kullanıyor. SCORD öndeyken çalışır, istersen kısayol ayarlarından değiştir.`)).catch(console.warn);
+on("voice:me ready", syncKeys); on("prefs", key => ["hotkeys", "globalKeys"].includes(key) && syncKeys());
 let mutedBefore = false;
 export function toggleMute() {
   const muted = !(V.muted || V.deaf);
@@ -72,7 +74,7 @@ export async function toggleCamera({ ask = true } = {}) {
 export async function toggleScreen() {
   if (V.screen) return engine.stopScreen();
   if (!mayStream()) return;
-  if (pref("screenQuick") || !navigator.mediaDevices?.getDisplayMedia) await beginScreen(); else screenDialog(beginScreen);
+  if (pref("screenQuick") || !navigator.mediaDevices?.getDisplayMedia) await quickScreen(beginScreen); else screenDialog(beginScreen);
 }
 export function setUserVolume(userId, percent) { setPref("userVolumes", { ...pref("userVolumes"), [userId]: percent }); }
 
