@@ -32,25 +32,25 @@ const LAST = "scord_last";
 const last = JSON.parse(localStorage.getItem(LAST) || "{}");
 
 /** Sık tekrar eden yenilemeleri tek kareye toplar. */
-const frame = fn => { let q = false; return () => { if (!q) { q = true; requestAnimationFrame(() => { q = false; fn(); }); } }; };
+export const frame = fn => { let q = false; return () => { if (!q) { q = true; requestAnimationFrame(() => { q = false; fn(); }); } }; };
 
 // Ray ve kenar çubuğu her olayda yeniden hesaplanır ama yalnızca imzası değişen satır yeniden kurulur: odak, kaydırma ve sürükleme bozulmaz.
 const seen = new WeakMap(); let count = 0;
 /** Nesnenin kimliği: satır işlevleri nesneyi tuttuğu için, sunucu yeni nesne gönderince satır da yenilenmelidir. */
-const ref = o => { if (!seen.has(o)) seen.set(o, ++count); return seen.get(o); };
-const item = (key, sig, make) => ({ key, sig: JSON.stringify(sig), make });
-const paint = (sync, items) => sync(items.flat().filter(Boolean), { key: i => i.key, sig: i => i.sig, make: i => i.make() });
-let syncRail, syncSide, syncMe, headSig;
+export const ref = o => { if (!seen.has(o)) seen.set(o, ++count); return seen.get(o); };
+export const item = (key, sig, make) => ({ key, sig: JSON.stringify(sig), make });
+export const paint = (sync, items) => sync(items.flat().filter(Boolean), { key: i => i.key, sig: i => i.sig, make: i => i.make() });
+let syncRail, syncSide, drawMe, headSig, drawRail, drawSide;
 /** Seçili satır değiştiyse göstergesi eskisinden yenisine kayar. Aynı satır yeniden çizilince oynamaz. */
 function glide(box, sel, pseudo, draw, opts) {
   const at = location.hash; if (box.dataset.at === at) return draw();
   box.dataset.at = at; const from = spot(box.querySelector(sel), pseudo); draw(); slide(from, box.querySelector(sel), pseudo, opts);
 }
 
-const activeServer = () => S.route.serverId || channel(S.route.channelId)?.server_id || null;
-const unreadOf = s => s.channels.some(c => isUnread(c) && !isMuted(c.id)) && !isMuted(s.id);
-const mentionsOf = s => s.channels.reduce((n, c) => n + (c.mentions || 0), 0);
-const dmUnread = c => isUnread(c) && !isMuted(c.id) ? Math.max(1, c.mentions || 0) : 0;
+export const activeServer = () => S.route.serverId || channel(S.route.channelId)?.server_id || null;
+export const unreadOf = s => s.channels.some(c => isUnread(c) && !isMuted(c.id)) && !isMuted(s.id);
+export const mentionsOf = s => s.channels.reduce((n, c) => n + (c.mentions || 0), 0);
+export const dmUnread = c => isUnread(c) && !isMuted(c.id) ? Math.max(1, c.mentions || 0) : 0;
 
 export const openServer = id => {
   const s = S.servers.get(id); if (!s) return;
@@ -58,20 +58,13 @@ export const openServer = id => {
   ch ? goChannel(ch.id) : go(`s/${id}`);
 };
 
-export function mountShell(root) {
-  offs.forEach(f => f()); offs = [];
-  const rail = h("nav.rail", { "aria-label": "Sunucular" }), side = h("aside.sidebar"), main = h("main.main");
-  const drawer = h("div.drawer", null, rail, side);
-  fill(root, drawer, h("div.scrim", { onclick: closeNav }), main, resizer({ key: "scord_sidebar_w", min: 200, max: 420, label: "Kenar çubuğu genişliği", from: "right", width: () => side.offsetWidth, apply: px => px ? root.style.setProperty("--side-w", `${px}px`) : root.style.removeProperty("--side-w") }));
-
-  syncRail = keyed(rail, { move: true }); headSig = null;
-  const drawRail = frame(() => glide(rail, ".rail-item.active", "::before", renderRail, { size: false })), drawSide = frame(() => renderSide(side));
-  const listen = (ev, fn) => offs.push(on(ev, fn));
-  listen("ready server_add server_remove server_update server_refresh channel_delete channel_update channel_create message message_delete read mention prefs dms voice relation notification seen", drawRail);
-  listen("ready server_add server_remove server_update server_refresh channel_create channel_update channel_delete channels_order message message_delete read mention prefs dms voice voice:me voice:music relation notification seen scheduled me_update user_update member_add member_remove member_update members streak", drawSide);
-  listen("voice:level", ({ userId, speaking }) => side.querySelectorAll(`.voice-person[data-id="${userId}"]`).forEach(e => e.classList.toggle("speaking", speaking)));
-
-  listen("focus-mode", drawRail);
+/** İkinci arayüz (street.js) takılıysa onun denetimleri: {before, after, draw, open, destroy}. Klasikte null. */
+let nav = null;
+/** layout: ray ile kenar çubuğunun yerini alan düzen; verilmezse klasik. */
+export function mountShell(root, layout) {
+  offs.forEach(f => f()); offs = []; nav?.destroy(); nav = null;
+  const main = h("main.main"), listen = (ev, fn) => offs.push(on(ev, fn));
+  if (layout) nav = layout({ root, main, listen }); else classic(root, main, listen);
 
   let cleanup = null, shownKey = null, bar = null;
   const show = () => {
@@ -79,15 +72,16 @@ export function mountShell(root) {
     if (ch?.server_id) { last[ch.server_id] = ch.id; localStorage.setItem(LAST, JSON.stringify(last)); }
     const known = r.name === "channel" ? ch : (r.name === "events" || r.name === "leaderboard" || r.name === "server") ? S.servers.has(r.serverId) : true;
     if (!known) r = S.route = { name: "lost", what: r.name };
+    nav?.before(r);
     cleanup?.(); cleanup = null;
-    const key = `${r.name}:${r.channelId || r.serverId || ""}`;
-    const el = h("section.view", { class: key !== shownKey ? "enter" : "" });
-    if (key !== shownKey) enterFrom(el, side, r);
+    const key = `${r.name}:${r.channelId || r.serverId || ""}`, fresh = key !== shownKey;
+    const el = h("section.view", { class: fresh ? "enter" : "" });
+    if (fresh && !nav) enterFrom(el, root.querySelector(".sidebar"), r);
     shownKey = key;
     fill(main, el, bar);
     const render = getView(r.name) || getView("home");
     cleanup = render(el, r) || null;
-    closeNav(); drawRail(); drawSide();
+    if (nav) nav.after(fresh); else { closeNav(); drawRail(); drawSide(); }
   };
   listen("route", show);
   listen("server_remove channel_delete", d => {
@@ -101,10 +95,26 @@ export function mountShell(root) {
   root.addEventListener("click", click);
   offs.push(() => { root.removeEventListener("click", click); cleanup?.(); });
   show();
-  return () => { offs.forEach(f => f()); offs = []; };
+  return () => { offs.forEach(f => f()); offs = []; nav?.destroy(); nav = null; };
 }
 
-export const openNav = () => document.body.classList.add("nav-open");
+function classic(root, main, listen) {
+  const rail = h("nav.rail", { "aria-label": "Sunucular" }), side = h("aside.sidebar");
+  const drawer = h("div.drawer", null, rail, side);
+  fill(root, drawer, h("div.scrim", { onclick: closeNav }), main, resizer({ key: "scord_sidebar_w", min: 200, max: 420, label: "Kenar çubuğu genişliği", from: "right", width: () => side.offsetWidth, apply: px => px ? root.style.setProperty("--side-w", `${px}px`) : root.style.removeProperty("--side-w") }));
+
+  syncRail = keyed(rail, { move: true }); headSig = null;
+  drawRail = frame(() => glide(rail, ".rail-item.active", "::before", renderRail, { size: false })); drawSide = frame(() => renderSide(side));
+  listen("ready server_add server_remove server_update server_refresh channel_delete channel_update channel_create message message_delete read mention prefs dms voice relation notification seen", drawRail);
+  listen("ready server_add server_remove server_update server_refresh channel_create channel_update channel_delete channels_order message message_delete read mention prefs dms voice voice:me voice:music relation notification seen scheduled me_update user_update member_add member_remove member_update members streak", drawSide);
+  listen("voice:level", ({ userId, speaking }) => side.querySelectorAll(`.voice-person[data-id="${userId}"]`).forEach(e => e.classList.toggle("speaking", speaking)));
+
+  listen("focus-mode", drawRail);
+}
+
+export const openNav = () => nav ? nav.open() : document.body.classList.add("nav-open");
+/** Sokağı açar ya da kapatır; klasik arayüzde false. */
+export const toggleStreet = () => !!nav && (nav.toggle(), true);
 export const closeNav = () => document.body.classList.remove("nav-open");
 /** Her görünümün üst çubuğu: (ikon, başlık, sağdaki öğeler) — mobilde menü düğmesi içerir. */
 export const topbar = (ic, title, ...right) => h("header.topbar", null, iconButton("menu", "Menü", openNav, { class: "nav-toggle" }), ic && icon(ic), h("h1.ellipsis", null, title), h("span.grow"), right);
@@ -116,6 +126,19 @@ function railItem(label, content, onclick, { active, unread, quiet, badge, live,
     live && h("span.live", { "aria-hidden": "true" }, icon("volume-2", 12)), badge ? h("span.badge", { "aria-hidden": "true" }, badge > 99 ? "99+" : badge) : null);
 }
 let dragServer = null;
+/** Sunucuyu sürükleyip sıralama: öğeye işleyicileri takar. */
+export const dragsServer = (el, s) => Object.assign(el, {
+  ondragstart() { dragServer = s.id; requestAnimationFrame(() => el.classList.add("dragging")); },
+  ondragover(e) { if (dragServer && dragServer !== s.id) { e.preventDefault(); el.classList.add("drop"); } },
+  ondragleave: () => el.classList.remove("drop"),
+  ondragend() { dragServer = null; el.classList.remove("dragging"); },
+  ondrop(e) {
+    e.preventDefault();
+    const list = [...S.servers.values()], from = list.findIndex(x => x.id === dragServer); if (from < 0) return;
+    const [moved] = list.splice(from, 1); list.splice(list.findIndex(x => x.id === s.id), 0, moved);
+    S.servers = new Map(list.map(x => [x.id, x])); nav ? nav.draw() : renderRail();
+    api.put("/me/servers", { ids: list.map(x => x.id) }).catch(oops);
+  } });
 function renderRail() {
   const sid = activeServer(), home = !sid && S.route.name !== "discover";
   const dms = [...S.dms.values()].filter(c => dmUnread(c) && c.id !== S.route.channelId).sort((a, b) => b.last_message_id - a.last_message_id).slice(0, 5);
@@ -127,18 +150,7 @@ function renderRail() {
     item("hr", 0, () => h("hr")),
     [...S.servers.values()].map(s => { const state = { active: s.id === sid, unread: unreadOf(s), quiet: s.demo, badge: mentionsOf(s), live: s.channels.some(c => S.voice.has(c.id)) }; return item(s.id, [ref(s), s.name, s.icon, state], () => {
       const item = railItem(s.demo ? `${s.name}, canlı demo` : s.name, serverIcon(s, 48), () => openServer(s.id), { ...state, oncontextmenu: e => serverMenu(e, s), draggable: true });
-      item.ondragstart = () => { dragServer = s.id; requestAnimationFrame(() => item.classList.add("dragging")); };
-      item.ondragover = e => { if (dragServer && dragServer !== s.id) { e.preventDefault(); item.classList.add("drop"); } };
-      item.ondragleave = () => item.classList.remove("drop");
-      item.ondragend = () => { dragServer = null; item.classList.remove("dragging"); };
-      item.ondrop = e => {
-        e.preventDefault();
-        const list = [...S.servers.values()], from = list.findIndex(x => x.id === dragServer); if (from < 0) return;
-        const [moved] = list.splice(from, 1); list.splice(list.findIndex(x => x.id === s.id), 0, moved);
-        S.servers = new Map(list.map(x => [x.id, x])); renderRail();
-        api.put("/me/servers", { ids: list.map(x => x.id) }).catch(oops);
-      };
-      return item;
+      return dragsServer(item, s);
     }); }),
     item("add", 0, () => railItem("Sunucu ekle", icon("plus", 22), () => createServerFlow())),
     item("find", S.route.name, () => railItem("Keşfet", icon("compass", 22), () => go("kesfet"), { active: S.route.name === "discover" })),
@@ -164,24 +176,29 @@ export const toggleMuted = id => setLevel(id, isMuted(id) ? null : "none");
 
 // ── Kenar çubuğu ──
 let dock, chip;
+/** Kullanıcı satırı, ses paneli ve ping satırı. Son ikisi bir kez kurulur: dinleyicilerini bırakmazlar. */
+export function meParts() {
+  const el = h("div"), sync = keyed(el);
+  return { el, dock: dock ||= voiceDock(), chip: chip ||= netChip(), draw: () => paint(sync, [item("me", [userSig(user(S.me.id)), S.me.name, S.me.status, V.muted, V.deaf, S.me.focus?.until], meRow)]) };
+}
 function renderSide(el) {
+  if (!el.isConnected) return; // arayüz değişirken sırada kalan çizim ses panelini geri almasın
   const s = S.servers.get(activeServer()), sig = s ? JSON.stringify([ref(s), s.name, s.banner, can(s.id, PERM.INVITE), s.demo && crowd(s)]) : "home";
   if (sig !== headSig) {
-    const old = el.querySelector(".side-scroll"), scroll = el.dataset.for === String(s?.id || 0) ? old?.scrollTop : 0, list = h("div.side-scroll", { class: el.dataset.for && el.dataset.for !== String(s?.id || 0) ? "enter" : "" }), me = h("div");
-    el.dataset.for = s?.id || 0; headSig = sig; syncSide = keyed(list, { move: true }); syncMe = keyed(me);
-    dock ||= voiceDock();
-    fill(el, s ? serverHead(s) : homeHead(), list, h("div.me-bar", null, ambSlot, dock, chip ||= netChip(), me));
+    const old = el.querySelector(".side-scroll"), scroll = el.dataset.for === String(s?.id || 0) ? old?.scrollTop : 0, list = h("div.side-scroll", { class: el.dataset.for && el.dataset.for !== String(s?.id || 0) ? "enter" : "" }), me = meParts();
+    el.dataset.for = s?.id || 0; headSig = sig; syncSide = keyed(list, { move: true }); drawMe = me.draw;
+    fill(el, s ? serverHead(s) : homeHead(), list, h("div.me-bar", null, ambSlot, me.dock, me.chip, me.el));
     paint(syncSide, s ? serverItems(s) : homeItems()); list.scrollTop = scroll || 0; list.dataset.at = location.hash;
   } else glide(el.querySelector(".side-scroll"), ".side-link.active", "::after", () => paint(syncSide, s ? serverItems(s) : homeItems()));
-  paint(syncMe, [item("me", [userSig(user(S.me.id)), S.me.name, S.me.status, V.muted, V.deaf, S.me.focus?.until], meRow)]);
+  drawMe();
 }
 
 const link = (ic, label, path, { active, badge } = {}) => item(path, [active, badge], () => h("button.side-link", { type: "button", class: active ? "active" : "", "aria-current": active ? "page" : null, onclick: () => go(path) }, icon(ic, 19), h("span.name", null, label), badge ? h("span.badge", null, badge) : null));
 
-const homeHead = () => h("div.side-head", null, h("h1.grow", null, "SCORD"), iconButton("search", "Ara (Ctrl+K)", () => document.dispatchEvent(new CustomEvent("scord:switcher"))));
+export const homeHead = () => h("div.side-head", null, h("h1.grow", null, "SCORD"), iconButton("search", "Ara (Ctrl+K)", () => document.dispatchEvent(new CustomEvent("scord:switcher"))));
 /** Birebir sohbetin favorisi kişinin kendisidir: sohbet listeden kaldırılsa da kişi başta kalır. */
 const favKey = c => c.kind === "dm" ? `u${dmPeer(c).id}` : `k${c.id}`;
-function favRow(key) {
+export function favRow(key) {
   const id = +key.slice(1);
   if (key[0] === "u") {
     const c = [...S.dms.values()].find(c => c.kind === "dm" && dmPeer(c).id === id), u = user(id); if (c) return dmLink(c);
@@ -191,7 +208,7 @@ function favRow(key) {
   const unread = isUnread(c) && !isMuted(c.id);
   return item(key, [c.name, c.icon, s.name, unread, c.mentions], () => h("button.side-link.fav", { type: "button", class: unread ? "unread" : "", onclick: () => goChannel(c.id), oncontextmenu: e => menu(e, [favItem(key)]) }, channelIcon(c, c.kind === "voice" ? "volume-2" : c.view_roles.length ? "lock" : "hash", 18), h("span.name.ellipsis", null, c.name, h("small.ellipsis", null, s.name)), c.mentions ? h("span.badge", null, c.mentions) : null));
 }
-function homeItems() {
+export function homeItems() {
   const favs = pref("favs").map(favRow).filter(Boolean);
   const r = S.route.name, requests = [...S.relations.values()].filter(r => r.kind === "in").length;
   const dms = [...S.dms.values()].sort((a, b) => Math.max(b.last_message_id, b.id) - Math.max(a.last_message_id, a.id));
@@ -209,7 +226,7 @@ function homeItems() {
     dms.length ? dms.filter(c => !isFav(favKey(c))).map(dmLink) : item("none", 0, () => h("p.muted", { style: { padding: "6px 10px" } }, "Bir arkadaşına yazdığında sohbetiniz burada görünür.")),
   ];
 }
-function dmLink(c) {
+export function dmLink(c) {
   const peer = c.kind === "dm" ? user(dmPeer(c).id) : null, n = dmUnread(c), callable = V.channelId !== c.id && !(peer && relation(peer.id) === "blocked");
   return item(c.id, [ref(c), peer && userSig(peer), peer && streakSig(peer.id), channelName(c), c.icon, c.members.length, S.route.channelId === c.id, n, isMuted(c.id), S.voice.has(c.id), peer && relation(peer.id), V.channelId === c.id], () => h("div.dm-row", null, h("button.side-link.dm", { type: "button", class: [S.route.channelId === c.id && "active", n && "unread", isMuted(c.id) && "muted-ch"].filter(Boolean).join(" "), onclick: () => goChannel(c.id),
     oncontextmenu: e => menu(e, [
@@ -232,11 +249,11 @@ export function subline(u) {
   return u.custom?.text || u.custom?.emoji ? h("small.ellipsis", null, u.custom.emoji && emojiNode(u.custom.emoji), " ", u.custom.text) : null;
 }
 
-const serverHead = s => [
+export const serverHead = s => [
   s.banner && h("div.side-banner", { class: s.demo ? "demo" : "", style: { backgroundImage: `url("${s.banner}")` } }),
   h("header.side-head", null, h("button.side-title", { type: "button", onclick: e => serverMenu(e, s) }, s.demo ? h("span.grow", null, h("h1.ellipsis", null, s.name), h("small", null, demoTag(s), " ", h("span", { style: { whiteSpace: "nowrap" } }, crowd(s)))) : h("h1.ellipsis", null, s.name), icon("chevron-down", 17)), can(s.id, PERM.INVITE) && iconButton("user-plus", "Davet et", () => inviteModal(s.id))),
 ];
-function serverItems(s) {
+export function serverItems(s) {
   const manage = can(s.id, PERM.MANAGE_CHANNELS), groups = new Map();
   const favs = pref("favs").map(k => k[0] === "k" && s.channels.find(c => c.id === +k.slice(1))).filter(Boolean);
   for (const c of s.channels) if (!favs.includes(c)) (groups.get(c.category) || groups.set(c.category, []).get(c.category)).push(c);
@@ -247,7 +264,7 @@ function serverItems(s) {
     favs.length > 0 && [item("favs", 0, () => h("div.side-group", null, h("span", null, "Favoriler"))), ...favs.flatMap(c => channelLink(s, c, manage))],
     [...groups].flatMap(([name, list]) => {
       const key = `${s.id}:${name}`, shut = closed.has(key);
-      return [name && item(key, [shut, manage], () => h("div.side-group", { class: shut ? "closed" : "" }, h("button", { type: "button", "aria-expanded": String(!shut), onclick: () => { shut ? closed.delete(key) : closed.add(key); localStorage.setItem("scord_closed", JSON.stringify([...closed])); renderSide(document.querySelector(".sidebar")); } }, icon("chevron-down", 14), h("span.ellipsis", null, name)),
+      return [name && item(key, [shut, manage], () => h("div.side-group", { class: shut ? "closed" : "" }, h("button", { type: "button", "aria-expanded": String(!shut), onclick: () => { shut ? closed.delete(key) : closed.add(key); localStorage.setItem("scord_closed", JSON.stringify([...closed])); nav ? nav.draw() : renderSide(document.querySelector(".sidebar")); } }, icon("chevron-down", 14), h("span.ellipsis", null, name)),
         manage && iconButton("plus", "Kanal oluştur", () => createChannelModal(s.id, name), { class: "small" }))),
       ...list.filter(c => !shut || c.id === S.route.channelId || isUnread(c) || S.voice.has(c.id)).flatMap(c => channelLink(s, c, manage))];
     }),
@@ -257,7 +274,7 @@ let dragChannel = null, dragPerson = null; // dragPerson: {id, from}
 function channelLink(s, c, manage) {
   const unread = isUnread(c) && !isMuted(c.id), people = S.voice.get(c.id) || [], active = S.route.channelId === c.id;
   const ic = c.kind === "voice" ? "volume-2" : c.view_roles.length ? "lock" : c.send_roles.length ? "megaphone" : "hash";
-  const make = () => { const row = h("div.side-link", { class: [active && "active", unread && "unread", s.demo && "quiet", isMuted(c.id) && "muted-ch"].filter(Boolean).join(" "), role: "link", tabIndex: 0,
+  const make = () => { const row = h("div.side-link", { class: [active && "active", unread && "unread", s.demo && "quiet", c.mentions && "pinged", isMuted(c.id) && "muted-ch"].filter(Boolean).join(" "), role: "link", tabIndex: 0,
     onclick: () => { if (c.kind === "voice" && V.channelId !== c.id) joinVoice(c.id); goChannel(c.id); },
     onkeydown: e => { if (e.key === "Enter" && e.target === row) row.click(); },
     oncontextmenu: e => menu(e, [

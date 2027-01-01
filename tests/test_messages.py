@@ -288,6 +288,9 @@ class Media(ApiTest):
         self.assertIn("immutable", g.headers["cache-control"])
         part = u.http.get(r["url"], headers={"Range": "bytes=0-7"})
         self.assertEqual((part.status_code, part.content), (206, self.PNG[:8]))
+        os.utime(db.UPLOAD_DIR / r["url"].split("/")[-1], (1, 1))  # sunucu yeniden başladı, dosya yedekten geldi: yarım kalan indirme sürer
+        rest = u.http.get(r["url"], headers={"Range": "bytes=8-", "If-Range": part.headers["etag"]})
+        self.assertEqual((rest.status_code, rest.content, rest.headers["last-modified"]), (206, self.PNG[8:], part.headers["last-modified"]))
         html = self.put(u, b"<script>alert(1)</script>", "image/png", "kotu.svg").json()
         self.assertEqual((html["type"], html["url"][-4:]), ("application/octet-stream", ".bin"))
         self.assertTrue(u.http.get(html["url"]).headers["content-disposition"].startswith("attachment"))

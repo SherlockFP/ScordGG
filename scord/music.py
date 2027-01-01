@@ -26,6 +26,7 @@ api = APIRouter(prefix="/api/music")
 log = logging.getLogger("scord")
 sessions: dict[int, dict] = {}  # kanal → çalan, sıra, konum
 MAX_QUEUE, MAX_PAST, MAX_LIST, MAX_LISTS, KEEP_HISTORY = 100, 30, 200, 50, 300
+LEAD = 400  # ms: parça bu kadar sonra başlar; herkes yükleyip aynı anda baştan başlar
 GRACE = 30  # sn: odadaki son kişinin sayfası yenilenirse sıra kaybolmasın
 UNTITLED = "YouTube videosu"
 YT_ID = re.compile(r"[\w-]{11}", re.ASCII)
@@ -115,7 +116,7 @@ def watch_started(cid: int):
 
 def _play(cid: int, m: dict, track: dict):
     """Her çalışta yeni anahtar: "bitti" bildirimi yalnızca o çalışa aittir, geç gelen ikincisi sıradakini geçmez."""
-    m.update(current=track | {"key": new_id()}, playing=True, pos=0, at=now(), votes=set(), failed=set())
+    m.update(current=track | {"key": new_id()}, playing=True, pos=0, at=now() + LEAD, votes=set(), failed=set())
     _quiet_watch(cid)
     db.run("""INSERT INTO music_history(id, channel_id, ref, title, artist, length, plays, at) VALUES(?,?,?,?,?,?,1,?)
               ON CONFLICT(channel_id, ref) DO UPDATE SET plays=plays+1, at=excluded.at, title=excluded.title, artist=excluded.artist, length=max(length, excluded.length)""",

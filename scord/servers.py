@@ -6,6 +6,7 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import community, db, hub, messages, progress, views, voice
@@ -399,10 +400,11 @@ async def members(server_id: Id, me: Me):
     roles, t = {}, now()
     for r in db.rows("SELECT user_id, role_id FROM member_roles WHERE server_id=?", server_id):
         roles.setdefault(r["user_id"], []).append(r["role_id"])
-    return [{"user": views.user(r), "nick": r["nick"], "joined_at": r["joined_at"], "xp": r["xp"],
+    # JSONResponse: çerçevenin alan alan dönüştürmesi 1000 üyede sorgunun üç katı sürer ve o sırada sunucu kimseye yanıt veremez
+    return JSONResponse([{"user": views.user(r), "nick": r["nick"], "joined_at": r["joined_at"], "xp": r["xp"],
              "timeout_until": r["timeout_until"] if r["timeout_until"] > t else 0, "roles": roles.get(r["id"], [])}
             for r in db.rows("""SELECT u.*, m.nick, m.joined_at, m.xp, m.timeout_until FROM members m JOIN users u ON u.id=m.user_id
-                                WHERE m.server_id=? ORDER BY u.name COLLATE NOCASE""", server_id)]
+                                WHERE m.server_id=? ORDER BY u.name COLLATE NOCASE""", server_id)])
 
 
 class MemberPatch(BaseModel):

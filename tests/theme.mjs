@@ -8,6 +8,12 @@ for (const [id, , , c, worst] of CHARACTERS) { // WCAG AA: ray ve çizimin en zo
   assert.deepEqual(problems(c), [], id); assert(contrast(onAccent(c.accent), c.accent) >= 4.5, `${id} vurgu ${contrast(onAccent(c.accent), c.accent)}`);
   for (const k of ["text", "soft"]) for (const [name, back] of [["ray", c.bg], ["çizim", worst]]) assert(contrast(c[k], back) >= 4.5, `${id} ${k} ${name} ${contrast(c[k], back).toFixed(2)}`);
 }
+// Sokak arayüzünün ışığı (css/street.css --isik): yanan pencerenin yazısı zemin rengidir, her temada okunmalı
+const lin = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4, gam = v => v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055, mul = (m, v) => m.map(r => r.reduce((n, x, i) => n + x * v[i], 0));
+const lab = hex => mul([[.2104542553, .793617785, -.0040720468], [1.9779984951, -2.428592205, .4505937099], [.0259040371, .7827717662, -.808675766]], mul([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]], [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16) / 255))).map(Math.cbrt));
+const hexOf = c => "#" + mul([[4.0767416621, -3.3077115913, .2309699292], [-1.2684380046, 2.6097574011, -.3413193965], [-.0041960863, -.7034186147, 1.707614701]], mul([[1, .3963377774, .2158037573], [1, -.1055613458, -.0638541728], [1, -.0894841775, -1.291485548]], c).map(v => v ** 3)).map(v => Math.round(Math.min(1, Math.max(0, gam(v))) * 255).toString(16).padStart(2, "0")).join("");
+const lit = c => { const a = lab(c.text), b = lab(c.accent); return hexOf(a.map((v, i) => v * .88 + b[i] * .12)); };
+for (const [id, c] of [...PRESETS.map(t => [t[0], t[2]]), ...CHARACTERS.map(t => [t[0], t[3]])]) assert(contrast(lit(c), c.bg) >= 4.5, `${id} ışık ${contrast(lit(c), c.bg).toFixed(2)}`);
 const all = [...THEMES, ...PRESETS, ...CHARACTERS];
 assert.equal(new Set(all.map(t => t[0])).size, all.length); assert(all.every(t => /^[a-z]{2,20}$/.test(t[0]))); // sunucu teması kimliği, scord/looks.py
 

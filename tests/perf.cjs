@@ -1,5 +1,5 @@
 // Hız ölçümü: node tests/perf.cjs   (playwright gerekir; ~35 sn). Ağır örnek veriyle temel sayıları yazdırır.
-// CPU=6 yavaşlatma katı, ONLY=kaydir,tepsi yalnızca o adımlar, LONG=1 200 kanal değişiminde bellek, JSON=dosya sonuçları yazar.
+// ARAYUZ=sokak ikinci arayüzü ölçer (klasikle dönüşümlü çalıştırın). CPU=6 yavaşlatma katı, ONLY=kaydir,tepsi yalnızca o adımlar, LONG=1 200 kanal değişiminde bellek, JSON=dosya sonuçları yazar.
 const { chromium } = require("playwright");
 const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
@@ -18,6 +18,7 @@ const pct = (list, q) => { const s = [...list].sort((a, b) => a - b); return s.l
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, permissions: ["microphone", "camera"] });
   await ctx.addCookies([{ name: "scord_session", value: ids.token, url: URL }]);
   await ctx.route(/ytimg|youtube/, r => r.abort());
+  if (process.env.ARAYUZ) await ctx.addInitScript(v => { localStorage.scord_arayuz = v; }, process.env.ARAYUZ);
   await ctx.addInitScript(() => {
     const WS = window.WebSocket; // sunucu olayı taklidi: __push("message", …) gerçek işleme yolundan geçer
     window.WebSocket = class extends WS { constructor(...a) { super(...a); window.__push = (t, d) => this.onmessage?.({ data: JSON.stringify({ t, d }) }); } };
@@ -70,6 +71,8 @@ const pct = (list, q) => { const s = [...list].sort((a, b) => a - b); return s.l
   const burst = (n, gap, make) => page.evaluate(async ([n, gap, src, ids]) => { const make = eval(src); for (let i = 0; i < n; i++) { const [t, d] = make(i, ids); __push(t, d); await new Promise(r => setTimeout(r, gap)); } }, [n, gap, `(${make})`, ids]);
   await run("mesaj20", () => burst(40, 50, (i, ids) => ["message", { message: { id: 9e13 + ids.big % 1e12 * 9 + i + (window.__n = (window.__n || 0) + 1), channel_id: ids.big, author: St.user(1001 + i % 9), content: `Hızlı mesaj ${i} **kalın** :) `, kind: "text", reply_to: null, thread_id: null, thread: null, attachments: [], meta: {}, reactions: [], edited_at: null, pinned: false, created_at: Date.now() }, server_id: ids.server }]));
   await run("durum100", () => burst(150, 10, i => ["user_update", { ...St.user(1001 + i * 7 % 1900), status: ["online", "idle", "dnd", "offline"][i % 4] }]));
+  await run("baskaKanal", () => burst(50, 100, (i, ids) => ["message", { message: { id: 9e13 + ids.big % 1e12 * 9 + i + (window.__n = (window.__n || 0) + 1), channel_id: ids.other + i % 5, author: St.user(1001 + i % 9), content: "başka kanal", kind: "text", reply_to: null, thread_id: null, thread: null, attachments: [], meta: {}, reactions: [], edited_at: null, pinned: false, created_at: Date.now() }, server_id: ids.server }]));
+  if (process.env.ARAYUZ === "sokak") await run("sokakAc", async () => { const ms = []; for (let i = 0; i < 3; i++) { ms.push(await page.evaluate(() => __until(() => document.querySelector(".go-out").click(), () => document.querySelector(".sokak-view .block .side-link")))); await sleep(400); await page.keyboard.press("Escape"); await sleep(400); } return { "ilk ms": ms[0], "sonra ms": Math.max(...ms.slice(1)), "bant dugum": await page.evaluate(() => document.querySelectorAll(".band *, .pavement *").length) }; });
 
   // ── Ses odası: 5 kişi, yayın, müzik ──
   await go(ids.voice, ".voice-stage"); await page.evaluate(async ids => {

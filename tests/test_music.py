@@ -61,6 +61,14 @@ class MusicTest(ApiTest):
             self.join(wa, vc)
             r = a.post(f"/music/{vc}/add", {"q": f"https://youtu.be/{A}"})
             self.assertEqual((r["title"], r["started"], r["added"]), (f"Video {A}", True, 1))
+            while not (d := wa.wait("music"))["state"]:
+                pass
+            self.assertTrue(0 < d["state"]["at"] - d["now"] <= music.LEAD)  # parça birazdan başlar: herkes yükler, aynı anda çalar
+            wa.send("music", {"action": "pause"})
+            self.assertEqual(wa.wait("music")["state"]["pos"], 0)  # başlamadan duraklatılan baştan sürer, eksiye düşmez
+            wa.send("music", {"action": "play"}), wa.wait("music")
+            wa.send("ping", {"at": 5})
+            self.assertAlmostEqual(wa.wait("pong")["now"], d["now"], delta=2000)  # istemci sunucu saatini pingden öğrenir
             self.assertEqual(wc.wait("music_bot")["track"]["title"], f"Video {A}")  # odada olmayan da botu görür
             music.sessions[vc]["at"] -= 20_000
             self.join(wb, vc)

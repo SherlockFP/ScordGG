@@ -11,7 +11,7 @@ import { pinged } from "./views/message.js";
 import { accept, wave } from "./views/profile.js";
 
 const away = () => document.hidden || !document.hasFocus();
-const viewing = id => !away() && S.route.name === "channel" && S.route.channelId === id && !document.querySelector(".voice-stage.expanded"); // büyütülmüş sahne sohbeti örter
+const viewing = id => !away() && S.route.name === "channel" && S.route.channelId === id && !document.querySelector(".voice-stage.expanded, .sokak-view"); // büyütülmüş sahne ya da açık sokak sohbeti örter
 
 /** Pencere arkadaysa masaüstü, öndeyse uygulama içi bildirim. */
 function show({ title, body, who, tag, run, action, sound = "message" }) {

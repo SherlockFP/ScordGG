@@ -3,6 +3,7 @@ import asyncio
 import os
 import re
 import secrets
+from email.utils import formatdate
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Request
@@ -117,5 +118,7 @@ async def serve(file_id: str):
     inline = up["type"] in EXT and up["type"] != UNKNOWN
     return FileResponse(path, media_type=up["type"] if inline else UNKNOWN, filename=up["name"],
                         content_disposition_type="inline" if inline else "attachment",
-                        headers={"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff",
+                        # Dosya sunucu yeniden başlayınca yedekten baştan yazılır; damga değişirse yarıda kalan ses kaldığı yerden sürmez
+                        headers={"ETag": f'"{up["id"]}"', "Last-Modified": formatdate(up["created_at"] / 1000, usegmt=True),
+                                 "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff",
                                  "Content-Security-Policy": "default-src 'none'; sandbox"})

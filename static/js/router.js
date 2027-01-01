@@ -20,6 +20,6 @@ export function parse(hash = location.hash) {
   if (["gorevler", "koleksiyon", "yilim"].includes(a)) return { name: "quests", tab: a };
   return { name: { akis: "feed", kesfet: "discover", bildirimler: "inbox", kelime: "word" }[a] || (a ? "lost" : "home") };
 }
-export const go = path => { if (location.hash === `#/${path}`) emit("route", (S.route = parse())); else location.hash = `#/${path}`; };
+export const go = path => { if (location.hash === `#/${path}`) emit("route", (S.route = parse())); else if (history.state?.sokak) location.replace(`#/${path}`); else location.hash = `#/${path}`; }; // açık sokağın geçmiş kaydı yeni yerle değişir: Geri tek adımda önceki odaya döner
 export const goChannel = (id, messageId) => go(`k/${id}${messageId ? `/${messageId}` : ""}`);
 addEventListener("hashchange", () => { S.route = parse(); emit("route", S.route); });

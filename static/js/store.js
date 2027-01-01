@@ -110,6 +110,7 @@ export const DEFAULTS = {
   undoSend: 5, dblReact: "❤️", swipeReply: true, smartPaste: true, formatBar: true, draftSync: true, usedFirst: true, catchupAfter: 3, snippets: [], favs: [], bookmarks: {}, focusAllow: [],
   moveLevel: "normal", msgFx: true, wordFx: true, // Hareket yoğunluğu: sade | normal | coskulu; mesaj efektleri ve kutlama sözcükleri (bkz. fx.js)
   decor: true, // başkalarının koleksiyon süsleri görünsün mü (decor.js)
+  arayuzSoruldu: false, // Sokak bir kez önerildi mi; seçimin kendisi cihazdadır (look.js arayuz())
   perfMode: "oto", perfMeter: false, // Performans modu: kapali | oto | acik (bkz. perf.js)
 };
 export const pref = key => S.me?.settings?.[key] ?? DEFAULTS[key];

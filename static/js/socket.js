@@ -1,5 +1,6 @@
 // WebSocket bağlantısı ve sunucu olaylarının S'ye işlenmesi. İşlenen her olay aynı adla emit edilir.
 import { S, emit, putUser, channel, withPending } from "./store.js";
+import { clock } from "./sync.js";
 
 let ws, retry = 0, pingTimer, reconnectTimer, readyTimer, stopped = true, missed = 0;
 
@@ -36,9 +37,10 @@ export function send(t, d = null) {
 
 /** Yanıtsız üç pingden sonra (uyku, ağ değişimi) tarayıcının fark etmesini beklemeden yeniden bağlanır. */
 function ping() {
-  if (++missed <= 3) return send("ping", performance.now());
+  if (++missed <= 3) return ask();
   drop();
 }
+const ask = () => send("ping", { at: performance.now() });
 function drop() {
   const dead = ws, closed = dead.onclose;
   dead.onclose = dead.onmessage = null; dead.close(); closed({ code: 1006 });
@@ -66,8 +68,9 @@ const reducers = {
     S.voice.forEach(v => v.forEach(s => putUser(s.user)));
     S.members.clear(); S.unseen = d.unseen; S.saved = new Set(d.saved); S.reminders = d.reminders; S.scheduled = d.scheduled; S.drafts = d.drafts || []; S.online = true; away = false; retry = missed = 0;
     clearTimeout(readyTimer); clearInterval(pingTimer); pingTimer = setInterval(ping, 5000); ping();
+    for (let i = 1; i < 5; i++) setTimeout(ask, i * 250); // saat ilk saniyede otursun
   },
-  pong(d) { missed = 0; S.ping = Math.round(performance.now() - d); },
+  pong({ at, now }) { missed = 0; S.ping = Math.round(performance.now() - at); if (now) clock.add(at, now); },
   message({ message: m }) {
     putUser(m.author);
     const ch = channel(m.channel_id);

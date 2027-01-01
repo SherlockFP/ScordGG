@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from . import cloud, db, hub, views
-from .core import COOKIE, hash_token, limit, same_origin, session_user
+from .core import COOKIE, hash_token, limit, now, same_origin, session_user
 
 api = APIRouter()
 log = logging.getLogger("scord")
@@ -36,7 +36,7 @@ def presence_changed(uid: int):
 
 @on("ping")
 def ping(c, d):
-    c.send("pong", d)
+    c.send("pong", d | {"now": now()} if isinstance(d, dict) else d)  # istemci sunucu saatini buradan kestirir
 
 
 @on("idle")

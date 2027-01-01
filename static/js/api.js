@@ -24,8 +24,14 @@ async function request(method, path, body, headers = {}) {
 
 export const get = (path, params) => {
   const q = new URLSearchParams(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== null && v !== ""));
-  return request("GET", path + (q.size ? `?${q}` : ""));
+  const url = path + (q.size ? `?${q}` : ""), w = early.get(url);
+  if (!w) return request("GET", url);
+  early.delete(url);
+  return w.data.then(r => r && w.fresh(r) ? r : request("GET", url));
 };
+const early = new Map();
+/** Birazdan istenecek adresi şimdiden ister, ilk `get` yanıtı ondan alır. fresh(yanıt): hâlâ güncel mi? Değilse yeniden sorulur. */
+export const warm = (url, fresh) => early.set(url, { data: request("GET", url).catch(() => null), fresh });
 export const post = (path, body = {}) => request("POST", path, body);
 export const put = (path, body = {}) => request("PUT", path, body);
 export const patch = (path, body = {}) => request("PATCH", path, body);

@@ -16,6 +16,7 @@ Arkadaş grupları için sohbet, ses ve paylaşım uygulaması. FastAPI + SQLite
 - **Oyunlar:** birlikte Çiz Bakalım ve bilgi yarışması, her gün yeni bir Günün Kelimesi, ikili XOX, Dörtle ve taş-kağıt-makas
 - **Görevler ve koleksiyon:** her gün üç küçük görev, yıldızla ya da rozetle açılan 24 avatar çerçevesi, ad, profil kartı, sese giriş ve baloncuk süsleri (hepsi ücretsiz, başkalarınınki kapatılabilir), SCORD yılın özeti ve paylaşılabilir görseli
 - **Seri ve rozetler:** arkadaşlarla her gün yazışınca uzayan seriler, gerçek olaylardan kazanılan profil rozetleri
+- **Sokak arayüzü (isteğe bağlı):** sunucular bina, kanallar pencere; sohbet ekranı kaplar, sokak altta durur, ışığı yanan pencerede okunmamış mesaj vardır. Başka kanala geçince yayın solda kalır, özel mesaja odadan çıkmadan yanıt verilir. Ayarlar > Görünüm > Arayüz'den ya da Ctrl+K ile açılır, tek tıkla klasiğe dönülür
 - **Görünüm:** 37 hazır tema (12'si kendi yazı tipi, çizimleri ve sesi olan karakterli tema), üzerine gelince önizleme, favoriler, sunucuya özel tema, tema stüdyosu (kendi renklerin, kodla ya da sohbette paylaşma), sisteme ya da saate göre otomatik tema, arka plan görseli ve hareketli zeminler, balonlu ya da düz sohbet, yazı tipi, ölçek, yüksek kontrast, odak ve yayıncı modu, performans modu (yavaş bilgisayarda kendiliğinden açılır), kare sayacı
 - **Yönetim:** roller ve yetkiler, özel kanallar, üyelerin kendi seçtiği roller, otomatik koruma (kelime, bağlantı, davet, spam), mesaj raporları ve uyarılar, zaman aşımı, atma, yasaklama, süreli davetler, denetim kaydı, istatistik, sunucu yedeği indirme ve yedekten kurma
 
@@ -131,7 +132,7 @@ node tests/voice_tune.mjs && node tests/board.mjs && node tests/theme.mjs
 ```
 
 ```bash
-node tests/when.mjs && node tests/motion.mjs && node tests/paste.mjs && node tests/webm.mjs
+node tests/when.mjs && node tests/motion.mjs && node tests/paste.mjs && node tests/webm.mjs && node tests/sync.mjs
 ```
 
 ```bash
@@ -140,6 +141,7 @@ node tests/plan.mjs && node tests/ink.mjs && node tests/ambience.mjs
 
 ```bash
 node tests/e2e.cjs && node tests/comfort.cjs && node tests/together.cjs && node tests/effects.cjs
+node tests/e2e.cjs && node tests/comfort.cjs && node tests/music_sim.cjs && node tests/street.cjs
 ```
 
 Hız ölçümü (ağır örnek veri, yavaşlatılmış işlemci):

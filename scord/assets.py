@@ -1,5 +1,6 @@
 """Arayüz dosyaları: adreste içerik sürümü taşır (/v/<sürüm>/...), tarayıcı değişmeyeni hiç sormaz.
 Sürüm dosyalar değişince kendiliğinden değişir; derleme adımı ya da yeniden başlatma gerekmez."""
+import gzip
 import hashlib
 import os
 import re
@@ -40,6 +41,40 @@ def page() -> tuple[str, str, str]:
         html = sheet.sub("", html).replace("  <script", links + "  <script", 1).replace('src="/static/js/', f'src="/v/{build}/js/')
         _page = build, html, css
     return _page
+
+
+_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+_packed: dict[str, bytes] = {}  # yol → sıkıştırılmış içerik; yalnızca güncel sürüm
+
+
+class Packed:
+    """İlk açılışta istenen yaklaşık 80 dosyayı hazır sıkıştırılmış olarak bellekten verir: her istekte ara katmanlardan geçip
+    yeniden sıkıştırmak, zayıf sunucuda (Render ücretsiz plan) açılan her sayfada herkesin işini bekletir. Kalanı `Versioned` sunar."""
+
+    def __init__(self, app, headers: dict):
+        self.app, self.headers = app, [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        kind = _TYPES.get(os.path.splitext(path)[1])
+        if not (kind and scope["type"] == "http" and scope["method"] == "GET" and path.startswith("/v/")
+                and b"gzip" in dict(scope["headers"]).get(b"accept-encoding", b"")):
+            return await self.app(scope, receive, send)
+        build, css = page()[0], page()[2]
+        name = path.removeprefix(f"/v/{build}/")
+        if name == path:  # eski sürüm
+            return await self.app(scope, receive, send)
+        body = _packed.get(path)
+        if not body:
+            f = (STATIC / name).resolve()
+            if name != "app.css" and not (f.is_relative_to(STATIC.resolve()) and f.is_file()):
+                return await self.app(scope, receive, send)
+            for old in [k for k in _packed if not k.startswith(f"/v/{build}/")]:
+                del _packed[old]
+            body = _packed[path] = gzip.compress(css.encode() if name == "app.css" else f.read_bytes(), 9, mtime=0)
+        await send({"type": "http.response.start", "status": 200, "headers": [*self.headers, (b"content-type", kind.encode()), (b"content-encoding", b"gzip"),
+                    (b"vary", b"Accept-Encoding"), (b"cache-control", FOREVER.encode()), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
 
 
 class Versioned(StaticFiles):

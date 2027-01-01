@@ -61,12 +61,14 @@ class BodyLimit:
 
 
 app.add_middleware(BodyLimit)
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=4)  # 9, üye listesini 10 kat uzun sıkıştırıp yalnızca beşte bir küçültür
 
 # img-src https: mesajdaki görsel bağlantıları için (tıklayınca ya da tercih açıksa yüklenir); translate: çeviriyi tarayıcı doğrudan ister
 CSP = ("default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://translate.googleapis.com; frame-src https://www.youtube.com "
        "https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+
+SAFE = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin", "Content-Security-Policy": CSP}
 
 
 @app.middleware("http")
@@ -81,9 +83,8 @@ async def guard(request: Request, call_next):
     r = await call_next(request)
     if request.method not in ("GET", "HEAD") and r.status_code < 400:
         quests.after(request)
-    r.headers["X-Content-Type-Options"] = "nosniff"
-    r.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    r.headers.setdefault("Content-Security-Policy", CSP)
+    for k, v in SAFE.items():
+        r.headers.setdefault(k, v)
     path = request.url.path
     # eski sürümü isteyen açık sekme güncel dosyayı alır ama saklamaz
     if (path.startswith("/static/fonts/") or path.startswith("/v/") and path.split("/")[2] == assets.page()[0]) and r.status_code < 400:
@@ -93,6 +94,9 @@ async def guard(request: Request, call_next):
     elif not path.startswith(("/uploads/", "/bots/")):
         r.headers["Cache-Control"] = "no-cache"  # ETag ile doğrulanır, sürüm numarası gerekmez
     return r
+
+
+app.add_middleware(assets.Packed, headers=SAFE)  # en dışta
 
 
 @app.exception_handler(RequestValidationError)

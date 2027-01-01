@@ -14,7 +14,7 @@ import { newDmModal, startDM } from "./friends.js";
 import { directDock } from "./direct.js";
 import { gallery } from "./gallery.js";
 import { flame } from "../streaks.js";
-import { dress, focusMode, setFocusMode } from "../look.js";
+import { arayuz, dress, focusMode, setFocusMode } from "../look.js";
 import { resizer } from "../resize.js";
 import { animate, flip, melt, still } from "../motion.js";
 import { gestures } from "../gestures.js";
@@ -215,7 +215,7 @@ function messageList(channelId, { threadId = null, intro } = {}) {
 
   // ── Canlı olaylar ──
   const here = (c, t) => c === channelId && (t || null) === threadId;
-  const present = () => document.visibilityState === "visible" && document.hasFocus() && !document.querySelector(".voice-stage.expanded"); // büyütülmüş sahne sohbeti örter
+  const present = () => document.visibilityState === "visible" && document.hasFocus() && !document.querySelector(".voice-stage.expanded, .sokak-view"); // büyütülmüş sahne ya da açık sokak sohbeti örter
   function onPending(m) {
     if (pending.has(m.nonce)) { const old = pending.get(m.nonce), e = pendingEl(m); old.replaceWith(e); pending.set(m.nonce, e); link(e); return; }
     const e = pendingEl(m); pending.set(m.nonce, e); msgs.append(e); link(e); enter(e);
@@ -351,6 +351,9 @@ on("message", ({ message: m }) => { if (m.thread_id) { threadOf.set(m.id, m.thre
 const findThread = async id => threadOf.get(id) ?? (await api.get("/notifications").catch(() => null))?.items.find(n => n.data.message_id === id)?.data.thread_id;
 const isWide = () => innerWidth / (pref("zoom") / 100) > 1100;
 
+/** Sokak arayüzünde üye listesi kapalı başlar ve ayrı hatırlanır. */
+const membersKey = () => arayuz() === "sokak" ? "scord_members_sokak" : "scord_members";
+
 function chatView(id) {
   const ch = () => channel(id), c0 = ch(), isDm = !c0.server_id;
   const col = h("div.chat-col"), row = h("div.chat-row", null, col), head = h("div.chat-head"), root = h("div.chat", null, head, row);
@@ -401,11 +404,11 @@ function chatView(id) {
     p.el.prepend(resizer({ key: members ? dm ? "scord_profile_panel_w" : "scord_members_panel_w" : "scord_side_panel_w", min: members ? 180 : 280, max: members ? 560 : 720, label: "Panel genişliği", from: "left", width: () => p.el.offsetWidth, apply: px => px ? p.el.style.setProperty("--panel-w", `${px}px`) : p.el.style.removeProperty("--panel-w") }));
   }
   function toggleMembers(show = panel?.kind !== "members") {
-    if (isWide() && c0.kind !== "dm") localStorage.setItem("scord_members", show ? "1" : "0");
+    if (isWide() && c0.kind !== "dm") localStorage.setItem(membersKey(), show ? "1" : "0");
     if (!show) return closePanel();
     const m = membersPanel(ch()); m.el.addEventListener("close", () => toggleMembers(false)); openPanel({ kind: "members", el: m.el, destroy: m.destroy });
   }
-  const restoreMembers = () => { if (c0.kind !== "dm" && c0.kind !== "voice" && isWide() && localStorage.getItem("scord_members") !== "0") { toggleMembers(true); panel.el.style.animation = "none"; } }; // görünümle birlikte gelir, ayrıca kaymaz
+  const restoreMembers = () => { if (c0.kind !== "dm" && c0.kind !== "voice" && isWide() && (localStorage.getItem(membersKey()) ?? (arayuz() === "sokak" ? "0" : "1")) !== "0") { toggleMembers(true); panel.el.style.animation = "none"; } }; // görünümle birlikte gelir, ayrıca kaymaz
   const panelHead = (title, sub) => h("header.panel-head", null, h("span.grow", null, h("h3.ellipsis", null, title), sub && h("small.ellipsis", null, sub)), iconButton("x", "Kapat", () => { closePanel(true); restoreMembers(); }));
 
   function openThread(rootId, jumpTo) {

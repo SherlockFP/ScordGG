@@ -4,11 +4,11 @@ import { PERM, S, can, channel, channelName, dmPeer, focusHour, isMuted, isUnrea
 import { add, avatar, fill, h, icon, modal, oops, serverIcon, statusName, toast } from "./ui.js";
 import { fold } from "./emoji.js";
 import { go, goChannel } from "./router.js";
-import { openServer, toggleMuted } from "./shell.js";
+import { openServer, toggleMuted, toggleStreet } from "./shell.js";
 import { SECTIONS } from "./views/settings-nav.js";
 import { createChannelModal, createServerFlow, focusHours, inviteModal, openCatchup, openSettings, setTheme, statusModal } from "./lazy.js";
 import { newDmModal, startDM } from "./views/friends.js";
-import { activeTheme, allThemes, focusMode, setFocusMode } from "./look.js";
+import { activeTheme, allThemes, arayuz, focusMode, setArayuz, setFocusMode } from "./look.js";
 import { openProfile } from "./views/profile.js";
 import { goMessage, jumpMark, jumpMention, jumpUnread } from "./views/chat.js";
 import { summary } from "./views/message.js";
@@ -21,7 +21,7 @@ import { pressed } from "./hotkeys.js";
 const mac = /Mac|iPhone|iPad/.test(navigator.platform), CTRL = mac ? "⌘" : "Ctrl", ALT = mac ? "⌥" : "Alt";
 /** Ayarlardaki kısayol listesi: [[başlık, [[tuşlar, açıklama]]]]. "PTT" yerine seçili bas konuş tuşu, "HK:eylem" yerine seçili ses kısayolu yazılır. */
 export const SHORTCUTS = [
-  ["Gezinme", [[[CTRL, "K"], "Ara ve geç"], [[ALT, "↑"], "Önceki kanal"], [[ALT, "↓"], "Sonraki kanal"], [[ALT, "Shift", "↑"], "Önceki okunmamış"], [[ALT, "Shift", "↓"], "Sonraki okunmamış"], [[ALT, "U"], "İlk okunmamış mesaj"], [[ALT, "B"], "En eski okunmamış bahsetme"], [[ALT, "K"], "Kaldığın yer"], [["Esc"], "Pencereyi kapat"]]],
+  ["Gezinme", [[[CTRL, "K"], "Ara ve geç"], [[ALT, "↑"], "Önceki kanal"], [[ALT, "↓"], "Sonraki kanal"], [[ALT, "Shift", "↑"], "Önceki okunmamış"], [[ALT, "Shift", "↓"], "Sonraki okunmamış"], [[ALT, "U"], "İlk okunmamış mesaj"], [[ALT, "B"], "En eski okunmamış bahsetme"], [[ALT, "K"], "Kaldığın yer"], [[ALT, "G"], "Sokağa çık ya da odaya dön (Sokak arayüzünde)"], [["Esc"], "Pencereyi kapat"]]],
   ["Sohbet", [[[CTRL, "F"], "Kanalda ara"], [["Shift", "Enter"], "Alt satıra geç"], [["↑"], "Kutu boşken son mesajını düzenle"], [[CTRL, "B"], "Kalın"], [[CTRL, "I"], "İtalik"], [[CTRL, "U"], "Altı çizili"], [[CTRL, "Shift", "X"], "Üstü çizili"], [[CTRL, "E"], "Kod"], [[CTRL, "Shift", "K"], "Seçili yazıya bağlantı ekle"], [[CTRL, "Z"], "Kutu boşken az önce gönderdiğini geri al"], [["Esc"], "Kanalı okundu say"], [["R"], "Seçili mesajı yanıtla"], [["E"], "Seçili mesajını düzenle"], [["Delete"], "Seçili mesajı sil"]]],
   ["Ses", [[["HK:mute"], "Mikrofonu aç ya da kapat"], [["HK:deaf"], "Sağırlaştır ya da sesi aç"], [["HK:replay"], "Ne dedi? Son sesleri tekrar dinle"], [["HK:clip"], "Klip al"], [[ALT, "V"], "Sese katıl ya da ayrıl"], [["PTT"], "Bas konuş (açıksa)"], [["M"], "Mikrofon (tek tuş açıksa)"], [["V"], "Sese katıl ya da ayrıl (tek tuş açıksa)"]]],
   ["Uygulama", [[[CTRL, "Shift", "F"], "Odak modu"], [[CTRL, ","], "Ayarlar"], [[CTRL, "/"], "Bu liste"]]],
@@ -85,6 +85,7 @@ function actions() {
     ...["online", "idle", "dnd", "invisible"].map(v => a(`st${v}`, `Durum: ${statusName(v)}`, "circle-dot", () => api.patch("/me", { status: v }).catch(oops))),
     a("catchup", "Kaçırdıkların", "history", () => openCatchup(), "özet okunmamış neler oldu"), a("unread", "İlk okunmamış mesaja git", "arrow-up", firstUnread, "atla"), a("mention", "En eski bahsetmeye git", "at-sign", () => jumpMention(), "atla"), a("mark", "Kaldığın yere git", "book-marked", () => jumpMark(), "buraya kadar okudum işaret"),
     focusHour() ? a("quiet", "Odağı bitir", "moon-star", () => api.del("/me/focus").catch(oops), "odak saati") : a("quiet", "Odak saati başlat", "moon-star", () => focusHours(), "rahatsız etme süre pomodoro"),
+    arayuz() === "sokak" && a("street", "Sokağa çık", "building-2", () => toggleStreet(), "bütün sunucular binalar harita"), a("layout", `Arayüzü değiştir: ${arayuz() === "sokak" ? "Klasik" : "Sokak"}`, "panel-left", () => setArayuz(arayuz() === "sokak" ? "klasik" : "sokak"), "görünüm düzen sokak klasik yeni"),
     a("focus", focusMode() ? "Odak modundan çık" : "Odak modu", focusMode() ? "minimize" : "focus", () => setFocusMode(!focusMode()), "üyeleri kenar çubuğunu gizle sade"),
     ...allThemes().filter(([id]) => id !== activeTheme()).map(([id, n]) => a(`th${id}`, `Tema: ${n}`, "palette", () => setTheme(id), "tema değiştir görünüm")),
     ...SECTIONS.filter(([id]) => id !== "site" || S.me.site_admin).map(([id, n, ic]) => a(`set${id}`, `Ayarlar: ${n}`, ic, () => openSettings(id))),
@@ -180,7 +181,7 @@ function step(dir, unreadOnly) {
   if (unreadOnly) toast("Hepsini okudun.", { kind: "ok", ms: 1800 });
 }
 const firstUnread = () => { if (!jumpUnread()) step(1, true); }; // açık sohbette yoksa okunmamışı olan sıradaki sohbet
-const JUMPS = { KeyU: firstUnread, KeyB: () => jumpMention().catch(oops), KeyK: jumpMark };
+const JUMPS = { KeyG: toggleStreet, KeyU: firstUnread, KeyB: () => jumpMention().catch(oops), KeyK: jumpMark };
 /** Sesteyse ayrılır; değilse açık ses kanalına, yoksa sunucunun önce dolu, sonra ilk ses kanalına girer. */
 function switchVoice() {
   if (V.channelId) return leaveVoice();
@@ -197,7 +198,7 @@ document.addEventListener("keydown", e => {
   const run = ctrl && !e.shiftKey && key === "k" ? () => openSwitcher()
     : ctrl && e.shiftKey && key === "f" ? () => setFocusMode(!focusMode())
     : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyV" && !document.querySelector("dialog[open]") ? switchVoice
-    : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !document.querySelector("dialog[open]") && JUMPS[e.code] ? JUMPS[e.code]
+    : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !document.querySelector("dialog[open]") && JUMPS[e.code] && !(e.repeat && e.code === "KeyG") ? JUMPS[e.code]
     : ctrl && key === "," ? () => openSettings() : ctrl && key === "/" ? () => openSettings("kisayol")
     : e.altKey && !e.ctrlKey && !e.metaKey && (key === "arrowup" || key === "arrowdown") && !document.querySelector("dialog[open]") ? () => step(key === "arrowup" ? -1 : 1, e.shiftKey) : null;
   if (!run) return;

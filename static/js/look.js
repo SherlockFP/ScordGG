@@ -47,17 +47,19 @@ export function tryColors(colors) { trial = colors && { colors }; applyPrefs(); 
 /** Temayı seçmeden bütün uygulamada gösterir; null geri alır. quiet: ekranı boyamadan, ardından tema yazılacaksa. */
 export function tryTheme(id, quiet) { if ((trial?.id || null) === id) return; trial = id && { id }; if (!quiet) applyPrefs(); }
 
-let sheet = null;
+const sheets = {};
+/** İlk açılışta inmeyen css dosyasını bir kez ekler → geldi mi */
+export const loadSheet = name => sheets[name] ||= new Promise(done => document.head.append(h("link", { rel: "stylesheet", href: new URL(`../css/${name}.css`, import.meta.url).href, onload: () => done(true), onerror: e => { e.target.remove(); delete sheets[name]; done(false); } })));
 /** css/themes.css ilk açılışta inmez: karakterli tema seçilince ya da önizlenince gelir. Yazı tipleri ve çizimler de yalnızca o temada iner. */
-export const loadCharacters = () => sheet ||= new Promise(done => document.head.append(h("link", { rel: "stylesheet", href: new URL("../css/themes.css", import.meta.url).href, onload: done, onerror: e => { e.target.remove(); sheet = null; done(); } })));
+export const loadCharacters = () => loadSheet("themes");
 
 const wall = h("div.wall", { "aria-hidden": "true" }, h("i")), scene = h("div.scene", null, Array.from({ length: 6 }, () => h("i")));
 document.body.prepend(wall);
 
 // Sahne, üye listesi ya da konu paneli açıkken de görünen sütuna oturur
 const width = new ResizeObserver(([e]) => { const r = e.target.getBoundingClientRect(); scene.style.left = `${r.left}px`; scene.style.width = `${r.width}px`; });
-function seat() { width.disconnect(); if (!scene.isConnected) return; const at = document.querySelector(".chat:not(.voice) .chat-col, .chat.voice .chat-stage") || document.querySelector(".main"); scene.toggleAttribute("data-bar", !!document.querySelector(".main .topbar")); if (at) width.observe(at); }
-on("route ready", () => requestAnimationFrame(seat));
+function seat() { width.disconnect(); if (!scene.isConnected) return; const at = document.querySelector(".sokak-view") || document.querySelector(".chat:not(.voice) .chat-col, .chat.voice .chat-stage") || document.querySelector(".main"); scene.toggleAttribute("data-bar", !!document.querySelector(".main .topbar")); if (at) width.observe(at); }
+on("route ready street", () => requestAnimationFrame(seat));
 
 let ready = null;
 /** Hazır zemin (static/hazir): çizimi, hareketi ve temaya göre perdesi views/hazir.js içindedir, yalnızca seçilince iner. → hazır mı? */
@@ -98,6 +100,11 @@ export function applyPrefs() {
 on("prefs me_update ready", applyPrefs);
 const recheck = () => { if (activeTheme() !== shownTheme) applyPrefs(); };
 dark.addEventListener("change", recheck); setInterval(recheck, 30_000); document.addEventListener("visibilitychange", recheck); on("route server_update server_refresh", recheck);
+
+// ── Arayüz ── klasik | sokak. Cihaza özeldir; değişikliği main.js uygular.
+const LAYOUT = "scord_arayuz";
+export const arayuz = () => localStorage.getItem(LAYOUT) === "sokak" ? "sokak" : "klasik";
+export function setArayuz(v) { localStorage.setItem(LAYOUT, v); emit("arayuz"); }
 
 // ── Odak modu ── Cihaza özeldir, bu yüzden hesapta değil tarayıcıda durur.
 const FOCUS = "scord_focus_mode";

@@ -365,7 +365,7 @@ def video_id(url: str) -> str:
 def _pos(d, state) -> float:
     pos = d.get("pos")
     if pos is None:
-        return state["pos"] + (now() - state["at"]) / 1000 if state["playing"] else state["pos"]
+        return state["pos"] + max(0, now() - state["at"]) / 1000 if state["playing"] else state["pos"]
     if type(pos) not in (int, float) or not 0 <= pos <= 86400 * 2:
         raise ValueError
     return pos

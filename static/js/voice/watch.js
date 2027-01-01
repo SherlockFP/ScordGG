@@ -1,17 +1,18 @@
 // Birlikte izleme: YouTube oynatıcısını odanın ortak konumuna kilitler. API yalnızca ilk video açılınca yüklenir.
 import { S, emit, on } from "../store.js";
 import { send } from "../socket.js";
+import { clock, keeper } from "../sync.js";
 import { button, duration, fill, h, icon, iconButton, popover, toast } from "../ui.js";
 import { duckOptions, ducked } from "./duck.js";
 import { V } from "./engine.js";
 
-let room = null, offset = 0; // room: {channel_id, state}; offset: sunucu saati - bizim saatimiz
+let room = null; // {channel_id, state}
 const titles = new Map();
 export const watching = channelId => room?.channel_id === channelId ? room.state : null;
-on("watch", d => { room = d; offset = d.now + (S.ping || 0) / 2 - Date.now(); emit("voice:watch"); });
+on("watch", d => { room = d; clock.hint(d.now); emit("voice:watch"); });
 on("voice:me", () => { if (room && room.channel_id !== V.channelId) { room = null; emit("voice:watch"); } });
 
-const position = s => s.playing ? s.pos + (Date.now() + offset - s.at) / 1000 : s.pos;
+const position = s => s.playing ? s.pos + (clock.now() - s.at) / 1000 : s.pos;
 const act = (action, more) => send("watch", { action, ...more });
 
 let api;
@@ -20,23 +21,31 @@ export const loadApi = () => api ||= new Promise((resolve, reject) => {
   document.head.append(h("script", { src: "https://www.youtube.com/iframe_api", onerror: e => { e.target.remove(); api = null; reject(new Error("YouTube'a ulaşılamadı.")); } }));
 });
 
-/** YouTube oynatıcısını istenen saniyeye kilitler. 0,25 sn üstü kaymada atlar; atlamanın kendisi de zaman aldığından bir sonrakinde o kadar ileri hedefler. */
+/** YouTube oynatıcısını istenen saniyeye kilitler. Her atlama videoyu yeniden yükletir, bu yüzden seyrek yapılır (sync.js `keeper`).
+ *  at: odanın son sarma, başlatma ya da durdurma anı; değişmedikçe gelen olay (oy, sıraya ekleme) atlatmaz. */
 export function follower() {
-  let seekAt = 0, lead = .15, stuck = 0;
+  const keep = keeper({ near: .25, far: .8 });
+  let lead = .3, stuck = 0, known = 0, learn = 0, held = false; // held: yalnızca bende durmuştu, sürünce beklemeden odanın yerine gidilir; lead: oynatıcının atlayıp yeniden başlaması ne kadar sürüyor
+  const seek = (player, want, t) => { player.seekTo(want + lead, true); learn = t; };
   return {
-    load(player, id, want, playing) { stuck = 0; seekAt = Date.now(); player[playing ? "loadVideoById" : "cueVideoById"]({ videoId: id, startSeconds: want }); },
-    retry(player) { stuck = 0; player.playVideo(); },
+    get lead() { return lead; },
+    load(player, id, want, playing, at) { stuck = 0; known = at; keep.settle(); learn = performance.now(); keep.sought(learn); player[playing ? "loadVideoById" : "cueVideoById"]({ videoId: id, startSeconds: Math.max(0, playing ? want + lead : want) }); },
+    retry(player) { stuck = 0; held = true; keep.settle(); player.playVideo(); },
     /** blocked(true): tarayıcı otomatik oynatmayı engelledi, kişi dokunarak başlatmalı. */
-    step(player, want, playing, changed, blocked) {
-      const YTS = window.YT.PlayerState, st = player.getPlayerState(), len = player.getDuration() || 0, drift = (player.getCurrentTime() || 0) - want;
+    step(player, want, playing, at, blocked) {
+      const YTS = window.YT.PlayerState, st = player.getPlayerState(), len = player.getDuration() || 0, drift = (player.getCurrentTime() || 0) - want, t = performance.now();
       if (playing && st !== YTS.PLAYING && st !== YTS.BUFFERING && st !== YTS.ENDED) { player.playVideo(); if (++stuck === 6) blocked(true); }
       else if (playing) { if (stuck >= 6 && st === YTS.PLAYING) blocked(false); stuck = 0; }
       else if (st === YTS.PLAYING || st === YTS.BUFFERING) player.pauseVideo();
+      const jumped = at !== known || playing && held; known = at; held = !playing;
+      if (jumped) keep.settle();
+      if (len && want >= len - 1) return;
+      if (!playing) { if (jumped && Math.abs(drift) > .3) player.seekTo(want, true); return; }
       // biten video da atlanır: aynı video sırada iki kez olabilir ya da biri geri sarmıştır
-      if (Math.abs(drift) > .25 && st !== YTS.BUFFERING && (changed || Date.now() - seekAt > 2500) && (!len || want < len - 1)) {
-        if (playing && Date.now() - seekAt < 6000 && Math.abs(drift) < 3) lead = Math.min(2, Math.max(0, lead - drift));
-        player.seekTo(want + (playing ? lead : 0), true); seekAt = Date.now();
-      }
+      if (jumped && Math.abs(drift) > .3) { keep.sought(t); return seek(player, want, t); }
+      if (st !== YTS.PLAYING && st !== YTS.ENDED) return;
+      if (learn && t - learn > 1000) { learn = 0; if (Math.abs(drift) < 2) lead = Math.min(1.5, Math.max(0, lead - drift * .6)); }
+      if (keep.seek(drift, t)) seek(player, want, t);
     },
   };
 }
@@ -93,11 +102,11 @@ export function watchPlayer() {
   const state = () => watching(V.channelId);
   const say = (...x) => { cover.classList.toggle("on", !!x.length); fill(cover, x); };
 
-  function tick(changed) {
+  function tick() {
     const s = state(), v = s?.queue[s.index];
     if (!v || !ready) return;
     const want = Math.max(0, position(s));
-    if (v.id !== loadedId) { loadedId = v.id; say(); sync.load(player, v.id, want, s.playing); }
+    if (v.id !== loadedId) { loadedId = v.id; say(); sync.load(player, v.id, want, s.playing, s.at); }
     const len = player.getDuration() || 0;
     const name = player.getVideoData?.()?.title;
     if (name && player.getVideoData().video_id === v.id) titles.set(v.id, name);
@@ -107,7 +116,7 @@ export function watchPlayer() {
       play.dataset.tip = l; play.setAttribute("aria-label", l); play.replaceChildren(icon(s.playing ? "pause" : "play"));
     }
     if (!dragging) { seek.max = Math.max(1, Math.floor(len)); seek.value = Math.min(want, len || want); paint(seek); time.textContent = `${duration(Math.min(want, len || want))}${len ? ` / ${duration(len)}` : ""}`; }
-    sync.step(player, want, s.playing, changed, on => on ? say(button("Videoyu başlat", () => { say(); sync.retry(player); }, { kind: "primary", icon: "play" })) : say());
+    sync.step(player, want, s.playing, s.at, on => on ? say(button("Videoyu başlat", () => { say(); sync.retry(player); }, { kind: "primary", icon: "play" })) : say());
   }
   const mount = () => {
     fill(cover, h("div.spinner")); cover.classList.add("on");
@@ -117,13 +126,13 @@ export function watchPlayer() {
       player = new YT.Player(slot, { host: "https://www.youtube-nocookie.com", width: "100%", height: "100%",
         playerVars: { autoplay: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0, iv_load_policy: 3, origin: location.origin },
         events: {
-          onReady: () => { ready = true; player.setVolume(volume * ducked()); say(); tick(true); },
+          onReady: () => { ready = true; player.setVolume(volume * ducked()); say(); tick(); },
           onStateChange: e => { if (e.data === YT.PlayerState.ENDED && state()?.queue[state().index]?.id === loadedId) act("skip"); },
           onError: () => say(h("p", null, "Bu video burada oynatılamıyor."), button("Sonrakine geç", () => act("skip"), { icon: "skip-forward" })),
         } });
     }).catch(e => { if (!dead) say(h("p", null, e.message), button("Tekrar dene", mount, { icon: "refresh-cw" })); });
   };
   mount();
-  const timer = setInterval(tick, 500), offs = [on("voice:watch", () => tick(true)), on("voice:duck", () => ready && player.setVolume(volume * ducked()))];
+  const timer = setInterval(tick, 500), offs = [on("voice:watch", tick), on("voice:duck", () => ready && player.setVolume(volume * ducked()))];
   return { el, destroy() { dead = true; clearInterval(timer); offs.forEach(f => f()); player?.destroy?.(); } };
 }
