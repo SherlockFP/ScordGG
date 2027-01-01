@@ -3,6 +3,7 @@ import base64
 import itertools
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -95,6 +96,8 @@ class Fake(BaseHTTPRequestHandler):
 
 
 class Cloud(unittest.TestCase):
+    extra, kind = {}, "github"  # Postgres denemesi değiştirir
+
     def setUp(self):
         Fake.assets, Fake.contents, Fake.release, Fake.down, Fake.private = {}, {}, False, False, True
         self.fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
@@ -109,7 +112,7 @@ class Cloud(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        env = {**os.environ, "SCORD_DATABASE_FILE": f"{tmp.name}/rooms.json", "SCORD_DB": f"{tmp.name}/scord.db", "SCORD_UPLOADS": f"{tmp.name}/uploads",
+        env = {**os.environ, **self.extra, "SCORD_DATABASE_FILE": f"{tmp.name}/rooms.json", "SCORD_DB": f"{tmp.name}/scord.db", "SCORD_UPLOADS": f"{tmp.name}/uploads",
                "SCORD_BACKUP_REPO": "ben/yedek", "SCORD_BACKUP_API": f"http://127.0.0.1:{self.fake.server_port}", "SCORD_BACKUP_TOKEN": key, "NO_PROXY": "127.0.0.1"}
         code = f"import scord.cloud as c; c.EVERY=c.POLL=.3; c.HANDOVER=4; import uvicorn; uvicorn.run('server:app', port={port}, log_level='critical')"
         p = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, env=env, stderr=subprocess.DEVNULL)
@@ -135,7 +138,7 @@ class Cloud(unittest.TestCase):
         return http.get("/healthz").json()["storage"]
 
     def ready(self, http):
-        self.until(lambda: self.storage(http) == "github")
+        self.until(lambda: self.storage(http) == self.kind)
         return http
 
     def login(self, http):
@@ -196,3 +199,83 @@ class Cloud(unittest.TestCase):
         c = self.boot()
         self.until(lambda: "herkese açık" in self.storage(c))
         self.assertEqual(Fake.assets, {"db-1.gz": (1, b"x")})
+
+
+PG = next(iter(sorted(Path("/usr/lib/postgresql").glob("*/bin"))), None)
+
+
+@unittest.skipUnless(PG and os.name == "posix", "Postgres kurulu değil")
+class Postgres(Cloud):
+    """Aynı senaryo, gerçek Postgres ile."""
+    kind = "postgres"
+    test_never_starts_empty_when_unreachable = None
+
+    def setUp(self):
+        import psycopg
+        tmp = tempfile.mkdtemp()
+        as_pg = {"user": "postgres"} if os.getuid() == 0 else {}
+        if as_pg:
+            shutil.chown(tmp, "postgres")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        run = lambda *a: subprocess.run([PG / a[0], *a[1:]], check=True, cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **as_pg)
+        run("initdb", "-D", f"{tmp}/d", "-U", "ben", "-A", "trust", "--no-sync")
+        self.start = lambda: run("pg_ctl", "-D", f"{tmp}/d", "-w", "-o", f"-p {port} -k {tmp} -h 127.0.0.1 -F", "start")
+        self.halt = lambda: run("pg_ctl", "-D", f"{tmp}/d", "-m", "immediate", "stop")
+        self.start()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(self.halt)
+        url = f"postgresql://ben:gizliparola@127.0.0.1:{port}/postgres"
+        self.extra = {"SCORD_DATABASE_URL": f"psql '{url}'"}  # Neon'un kopyaladığı biçim
+        self.sql = lambda q, *a: (lambda c: c.fetchall() if c.description else None)(self.con.execute(q, a))
+        self.con = psycopg.connect(url, autocommit=True)
+        self.addCleanup(self.con.close)
+        self.fake = type("F", (), {"server_port": 1})
+
+    def names(self, kind):
+        return sorted(r[0] for r in self.sql("SELECT name FROM scord_yedek WHERE starts_with(name, %s)", kind))
+
+    def test_data_survives_crash_and_deploy(self):
+        a = self.ready(self.boot())
+        a.post("/api/auth/register", json={"username": "ayse", "password": "parola123"})
+        url = a.post("/api/uploads", content=PNG, headers={"Content-Type": "image/png"}).json()["url"]
+        a.patch("/api/me", json={"avatar": url, "bio": "ilk"})
+        self.assertEqual(len(self.names("dosya/")), 1)
+        self.until(lambda: self.names("db-"))
+        time.sleep(1.5)
+        a.process.kill()
+        b = self.ready(self.boot())
+        self.assertEqual(self.login(b), 200)
+        self.assertEqual(b.get("/api/auth/me").json()["bio"], "ilk")
+        self.assertEqual(b.get(url).content, PNG)
+        b.patch("/api/me", json={"bio": "son an", "avatar": None})
+        c = self.ready(self.boot())
+        self.login(c)
+        self.assertEqual(c.get("/api/auth/me").json()["bio"], "son an")
+        self.until(lambda: b.patch("/api/me", json={"bio": "geç kalan"}).status_code == 503)  # boşta duran eski sunucu ilk yazmada çekilir, üstüne yazamaz
+        time.sleep(1)
+        c.patch("/api/me", json={"bio": "kapanış"})
+        c.process.send_signal(signal.SIGTERM)
+        c.process.wait(10)
+        self.assertEqual(self.names("kilit-"), [])
+        self.assertLessEqual(len(self.names("db-")), 6)
+        self.sql("INSERT INTO scord_yedek SELECT %s, substring(data for 100) FROM scord_yedek WHERE name=%s", f"db-{time.time_ns()}.gz", self.names("db-")[-1])
+        d = self.ready(self.boot())
+        self.login(d)
+        self.assertEqual(d.get("/api/auth/me").json()["bio"], "kapanış")
+
+    def test_waits_when_database_is_down(self):
+        a = self.ready(self.boot())
+        a.post("/api/auth/register", json={"username": "ayse", "password": "parola123"})
+        a.process.send_signal(signal.SIGTERM)
+        a.process.wait(10)
+        self.con.close()
+        self.halt()
+        b = self.boot()
+        self.until(lambda: "SCORD_DATABASE_URL" in self.storage(b), 30)
+        self.assertNotIn("gizliparola", b.get("/").text)
+        self.assertEqual(b.get("/").status_code, 503)
+        self.start()
+        self.until(lambda: self.storage(b) == "postgres", 30)
+        self.assertEqual(self.login(b), 200)

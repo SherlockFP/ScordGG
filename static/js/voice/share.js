@@ -3,7 +3,7 @@ import { S, channel, on, pref, setPref, user } from "../store.js";
 import { goChannel } from "../router.js";
 import { avatar, button, busy, field, fill, h, icon, iconButton, modal, popover, range, segmented, select, setIcon, toggle } from "../ui.js";
 import { V, captureShape, screenHasSound, smoothScreen, stopCamera, stopScreen } from "./engine.js";
-import { CAM_FPS, MAX_KBPS, SCREEN_FPS, SIZES, videoBitrate } from "./tune.js";
+import { CAM_FPS, CAPTURE_MAX, MAX_KBPS, SCREEN_FPS, SIZES, videoBitrate } from "./tune.js";
 
 const SIZE_NAME = { "4k": "4K", kaynak: "Kaynak" }, sizeName = id => SIZE_NAME[id] || id;
 const mbps = kbps => (kbps / 1000).toLocaleString("tr", { maximumFractionDigits: kbps < 10_000 ? 1 : 0 });
@@ -35,7 +35,7 @@ export function screenOptions() {
   };
   const drawNote = () => {
     const n = others(), total = (pref("screenKbps") || autoRate()) * n;
-    fill(note, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcın ve monitörünün yenileme hızı${hz ? ` (bu ekranda yaklaşık ${hz} Hz)` : ""} sınırlar.`, n > 1 ? ` Yayın her izleyiciye ayrı gider: ${n} kişi izlerse ${mbps(pref("screenKbps") ? total : total / Math.max(1, n / 2))} Mbps'ye kadar yükleme hızı kullanır.` : ""));
+    fill(note, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcın ve monitörünün yenileme hızı${hz ? ` (bu ekranda yaklaşık ${hz} Hz)` : ""} sınırlar. Chrome ekranı en çok ${CAPTURE_MAX} fps yakalar, üstünü seçersen buna iner.`, n > 1 ? ` Yayın her izleyiciye ayrı gider: ${n} kişi izlerse ${mbps(pref("screenKbps") ? total : total / Math.max(1, n / 2))} Mbps'ye kadar yükleme hızı kullanır.` : ""));
   };
   const drawSound = () => {
     const stuck = V.screen && !screenHasSound();

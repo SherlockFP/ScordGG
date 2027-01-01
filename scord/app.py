@@ -119,7 +119,7 @@ app.mount("/static", StaticFiles(directory=assets.STATIC), name="static")
 
 @app.api_route("/healthz", methods=["GET", "HEAD"])
 async def health():
-    return {"ok": True, "storage": cloud.problem or ("disk" if not cloud.enabled() else "github, kaydedilemiyor" if cloud.failing else "github")}
+    return {"ok": True, "storage": cloud.problem or ("disk" if not cloud.enabled() else f"{cloud.name()}, kaydedilemiyor" if cloud.failing else cloud.name())}
 
 
 @app.get("/i/{code}")

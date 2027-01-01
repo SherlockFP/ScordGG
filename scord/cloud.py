@@ -1,4 +1,4 @@
-"""Kalıcı diski olmayan barındırma (Render ücretsiz plan) için gizli GitHub deposuna yedek.
+"""Kalıcı diski olmayan barındırma (Render ücretsiz plan) için yedek: Postgres (SCORD_DATABASE_URL, bkz. pgstore) ya da gizli GitHub deposu.
 
 SQLite hızlı yerel kopyadır. Değişiklikler dakikada bir kadar bütün görüntü olarak yüklenir, açılışta en yenisi geri alınır.
 Görüntüler "scord" sürümünün (release) ekleridir: eskisi silinince yer kaplamaz, her biri ayrı adla yazıldığı için yarım kalan
@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import db
+from . import db, pgstore
 
 log = logging.getLogger("scord")
 POLL = 10       # devir isteği bu aralıkla yoklanır (sn)
@@ -46,7 +46,11 @@ def _env(name: str) -> str:
 
 
 def enabled() -> bool:
-    return bool(_env("SCORD_BACKUP_REPO") and _env("SCORD_BACKUP_TOKEN"))
+    return bool(pgstore.url() or _env("SCORD_BACKUP_REPO") and _env("SCORD_BACKUP_TOKEN"))
+
+
+def name() -> str:
+    return "postgres" if pgstore.url() else "github"
 
 
 # ── GitHub (engelleyen çağrılar; asyncio.to_thread ile) ───────────────────
@@ -63,6 +67,8 @@ def _call(method: str, path: str, body=None, accept="application/vnd.github+json
 
 def _open():
     global _release
+    if pgstore.url():
+        return pgstore.open_()
     if not json.loads(_call("GET", ""))["private"]:
         raise Setup("Yedek deposu herkese açık. Mesajlar görünmesin diye GitHub'da depoyu gizli (private) yapın.")
     try:
@@ -81,15 +87,21 @@ def _open():
 
 def assets(kind: str) -> list[tuple[str, int]]:
     """Sürümün (ad, kimlik) ekleri, eskiden yeniye (adlar zamanla başlar)."""
+    if pgstore.url():
+        return [(n, n) for n in pgstore.names(kind)]
     found = json.loads(_call("GET", f"/releases/{_release['id']}/assets?per_page=100"))
     return sorted((a["name"], a["id"]) for a in found if a["name"].startswith(kind) and a["state"] == "uploaded")
 
 
 def _add(name: str, data: bytes):
+    if pgstore.url():
+        return pgstore.put(name, data)
     _call("POST", f"{_release['upload_url'].partition('{')[0]}?name={name}", data, timeout=120)
 
 
 def _drop(found: list[tuple[str, int]]):
+    if pgstore.url():
+        return pgstore.drop([n for n, _ in found]) if found else None
     for _, id_ in found:
         try:
             _call("DELETE", f"/releases/assets/{id_}")
@@ -114,6 +126,8 @@ def _commit(method: str, id_: str, **body):
 
 
 def put_file(id_: str, data: bytes):
+    if pgstore.url():
+        return pgstore.put(_path(id_), data)
     _commit("PUT", id_, content=base64.b64encode(data).decode())
 
 
@@ -152,7 +166,8 @@ def _restore():
     for name, id_ in reversed(shots):
         tmp = db.DB_FILE.with_suffix(".gelen")
         try:
-            tmp.write_bytes(gzip.decompress(_call("GET", f"/releases/assets/{id_}", accept="application/octet-stream", timeout=120)))
+            data = pgstore.get(name) if pgstore.url() else _call("GET", f"/releases/assets/{id_}", accept="application/octet-stream", timeout=120)
+            tmp.write_bytes(gzip.decompress(data))
             con = sqlite3.connect(tmp)
             try:
                 if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -165,7 +180,7 @@ def _restore():
         for end in ("-wal", "-shm"):
             Path(f"{db.DB_FILE}{end}").unlink(missing_ok=True)
         os.replace(tmp, db.DB_FILE)
-        log.info("Veritabanı GitHub'dan geri alındı: %s", name)
+        log.info("Veritabanı yedekten geri alındı: %s", name)
         return
     if shots:
         raise RuntimeError("Yedeklerin hiçbiri açılamadı.")  # boş başlayıp üstüne yazmayalım
@@ -187,6 +202,8 @@ def _claim():
 def _why(e: Exception) -> str:
     if isinstance(e, Setup):
         return str(e)
+    if pgstore.url() and isinstance(e, OSError):
+        return "Veritabanına bağlanılamıyor. SCORD_DATABASE_URL değerini kontrol edin."
     if isinstance(e, urllib.error.HTTPError):
         return {401: "GitHub anahtarı geçersiz ya da süresi dolmuş. SCORD_BACKUP_TOKEN değerini yenileyin.",
                 403: "GitHub anahtarının yazma izni yok ya da istek sınırı doldu. Anahtara Contents: Read and write izni verin.",
@@ -218,16 +235,22 @@ async def start(open_app):
 
 async def keeper():
     """Kaydeder ve yeni bir sunucu devralmak isterse çekilir."""
-    global problem, failing
+    global problem, failing, _saved
+    from . import hub
     at = -EVERY
     while enabled():
         await asyncio.sleep(POLL)
+        if pgstore.url() and not hub.conns and db.con.total_changes == _saved:
+            continue  # kimse yokken sorulmaz: ücretsiz veritabanı uyusun, aylık süresi bitmesin
         try:
-            if time.monotonic() - at >= EVERY:
+            newer = any(n > me for n, _ in await asyncio.to_thread(assets, "kilit-"))
+            if newer and pgstore.url() and me not in dict(await asyncio.to_thread(assets, "kilit-")):
+                _saved = db.con.total_changes  # yenisi beklemeyip devralmış: eski hâli üstüne yazılmaz
+            elif time.monotonic() - at >= EVERY:
                 at = time.monotonic()
                 await save()
                 failing = False
-            if any(n > me for n, _ in await asyncio.to_thread(assets, "kilit-")):
+            if newer:
                 problem = "Yeni sürüme geçiliyor"
                 await stop()
                 await asyncio.sleep(180)
@@ -235,7 +258,7 @@ async def keeper():
                 return
         except Exception as e:
             failing = True
-            log.warning("GitHub'a kaydedilemedi, yeniden denenecek: %s", e)
+            log.warning("Yedek kaydedilemedi, yeniden denenecek: %s", e)
 
 
 async def stop():
@@ -262,7 +285,8 @@ async def fetch(id_: str) -> bool:
     if not enabled():
         return False
     try:
-        data = await asyncio.to_thread(_call, "GET", f"/contents/{_path(id_)}", None, "application/vnd.github.raw+json", 120)
+        data = await asyncio.to_thread(pgstore.get, _path(id_)) if pgstore.url() else \
+            await asyncio.to_thread(_call, "GET", f"/contents/{_path(id_)}", None, "application/vnd.github.raw+json", 120)
     except (OSError, ValueError):
         return False
     part = db.UPLOAD_DIR / f"{id_}.{time.time_ns()}.part"
@@ -277,8 +301,11 @@ def forget(ids: list[str]):
         def work():
             for id_ in ids:
                 try:
+                    if pgstore.url():
+                        pgstore.drop([_path(id_)])
+                        continue
                     sha = json.loads(_call("GET", f"/contents/{_path(id_)}"))["sha"]
                     _commit("DELETE", id_, sha=sha)
                 except (OSError, ValueError) as e:
-                    log.warning("Dosya GitHub'dan silinemedi: %s %s", id_, e)
+                    log.warning("Dosya yedekten silinemedi: %s %s", id_, e)
         asyncio.get_running_loop().run_in_executor(None, work)

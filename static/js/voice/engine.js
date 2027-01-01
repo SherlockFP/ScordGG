@@ -5,7 +5,7 @@ import { ac, keepAwake } from "./ctx.js";
 import { close as closeMic, configure, devicesChanged, mic, open as openMic, prepare } from "./mic.js";
 import { Peer } from "./peer.js";
 import { Player, rerouteAll, resumeAll } from "./player.js";
-import { SIZES, baseBuffer, codecOrder, downscale, levelGain, packetTime, targetBitrate, videoBitrate } from "./tune.js";
+import { CAPTURE_MAX, SIZES, baseBuffer, codecOrder, downscale, levelGain, packetTime, stuckAt60, targetBitrate, videoBitrate } from "./tune.js";
 
 /** replay: "Ne dedi?" açık; clip: yayınından klip tamponu tuttuğum kişi; noclip: yayınımdan klip alınamaz.
  * status: idle | connecting | connected | reconnecting. media: kişi → {cam, screen} akışları; local: kendi görüntülerimiz. */
@@ -198,6 +198,10 @@ async function tick() {
   const list = [...peers.values()].filter(p => p.stats), live = list.filter(p => p.connected), avg = k => live.length ? live.reduce((n, p) => n + p.stats[k], 0) / live.length : 0;
   V.stats = { capture: captured(now), peers: Object.fromEntries(list.map(p => [p.id, p.stats])), rtt: live.length ? Math.round(avg("rtt")) : null, jitter: Math.round(avg("jitter")), loss: avg("loss"),
     bitrate: live.reduce((n, p) => n + p.stats.bitrate, 0), sent: live.reduce((n, p) => n + p.stats.sent, 0), relay: live.some(p => p.stats.relay) };
+  const shot = shots.screen;
+  if (shot?.codecs && shot.fps > 60 && (shot.tried || 0) < 3 && stuckAt60(shot, list.map(p => p.stats?.video?.out.screen).filter(v => v?.kbps).sort((a, b) => b.fps - a.fps)[0])) {
+    shot.tried = (shot.tried || 0) + 1; shot.codecs = [...shot.codecs.slice(1), shot.codecs[0]]; peers.forEach(p => p.applySenders());
+  }
   emit("voice:stats", V.stats);
 }
 /** Bizden yakalanan gerçek boyut ve kare hızı: seçim değil, tarayıcı ile ekranın verdiği. fps null: tarayıcı saymıyor. */
@@ -323,7 +327,7 @@ async function tuneVideo(role) {
   shots[role] = { bitrate, manual: !!kbps, fps, scale, smooth, codecs: shots[role]?.codecs };
   peers.forEach(p => p.applySenders());
   if (!screen && h <= 720 && fps <= 30) { if (shots.cam.codecs) { shots.cam.codecs = null; peers.forEach(p => p.applySenders()); } return; } // sıradan kamerada tarayıcının varsayılanı en uyumlusu
-  const mine = shots[role], codecs = codecOrder(smooth, await hardware(w, h, fps, bitrate));
+  const mine = shots[role], codecs = codecOrder(smooth, await hardware(w, h, Math.min(fps, CAPTURE_MAX), bitrate), fps);
   if (shots[role] !== mine) return; // bu sırada ayar yine değişti
   mine.codecs = codecs; peers.forEach(p => p.applySenders());
 }
@@ -355,9 +359,9 @@ export async function startCamera(facingMode) {
 }
 export function stopCamera() { stopCapture("cam"); publish(); }
 export async function startScreen() {
-  const room = V.channelId;
+  const room = V.channelId, fast = pref("screenFps") > 60;
   const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: { ...shape("screen"), cursor: "always" },
+    video: { ...shape("screen"), ...(fast && { frameRate: { ideal: Math.min(pref("screenFps"), CAPTURE_MAX) - 1 } }), cursor: "always" },
     audio: pref("screenAudio") && { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true }, // kendi sekmemizin sesi yankı yapmasın
     systemAudio: pref("screenAudio") ? "include" : "exclude", selfBrowserSurface: "exclude", surfaceSwitching: "include",
   });
@@ -367,6 +371,7 @@ export async function startScreen() {
   track.onended = stopScreen;
   local.screen = { track, stream };
   takeSound(); tuneVideo("screen"); publish();
+  if (fast) { await track.applyConstraints({ ...shape("screen"), resizeMode: { ideal: "crop-and-scale" } }).catch(() => {}); tuneVideo("screen"); } // bazı Windows 11 sürümlerinde yakalama 60'ta açılır; başladıktan sonra değişen istek hızı yeniden kurdurur
 }
 on("voice_stop", d => { if (d.channel_id === V.channelId) d.what === "screen" ? stopScreen() : stopCamera(); }); // yetkili biri durdurdu
 export function stopScreen() { stopCapture("screen"); publish(); }

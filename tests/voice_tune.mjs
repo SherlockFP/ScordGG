@@ -1,7 +1,7 @@
 // node tests/voice_tune.mjs
 import assert from "node:assert/strict";
 import { biquad, Gate } from "../static/js/voice/gate.js";
-import { MAX_KBPS, adaptBitrate, adaptBuffer, codecOrder, downscale, targetBitrate, videoBitrate, threshold, tuneSdp } from "../static/js/voice/tune.js";
+import { MAX_KBPS, adaptBitrate, adaptBuffer, codecOrder, downscale, stuckAt60, targetBitrate, videoBitrate, threshold, tuneSdp } from "../static/js/voice/tune.js";
 
 const sdp = ["v=0", "m=audio 9 UDP/TLS/RTP/SAVPF 63 111", "a=rtpmap:63 red/48000/2", "a=fmtp:63 111/111", "a=rtpmap:111 opus/48000/2",
   "a=fmtp:111 minptime=10;useinbandfec=1", "a=ptime:20", "m=video 9 UDP/TLS/RTP/SAVPF 96", "a=rtpmap:96 VP8/90000", "a=fmtp:96 x=1", ""].join("\r\n");
@@ -52,6 +52,9 @@ assert.ok(videoBitrate(1280, 720, 30, true) >= 18e5 && videoBitrate(640, 360, 15
 assert.equal(downscale(1920, 1080, "720p"), 1.5); assert.equal(downscale(720, 1280, "720p"), 1); assert.equal(downscale(1920, 1200, "1080p"), 1); assert.equal(downscale(3840, 2160, "kaynak"), 1);
 assert.equal(codecOrder(false, [])[0], "VP9"); assert.equal(codecOrder(true, [])[0], "H264"); assert.equal(codecOrder(true, ["AV1"])[0], "AV1"); assert.equal(codecOrder(false, ["H264"])[0], "VP9");
 assert.equal(new Set(codecOrder(true, ["H264"])).size, 4);
+assert.equal(codecOrder(true, [], 144)[0], "VP8"); assert.equal(codecOrder(true, ["H264"], 144)[0], "H264"); // 60 üstü: kart onayladıysa o
+{ const s = {}, v = { source: 118, fps: 60, limit: "none" }, run = x => [1, 2, 3, 4].map(() => stuckAt60(s, x)).at(-1);
+  assert.equal(run(v), true); assert.equal(run({ ...v, fps: 110 }), false); assert.equal(run({ ...v, source: 60 }), false); assert.equal(run({ ...v, limit: "bandwidth" }), false); assert.equal(run(undefined), false); }
 
 // Ses filtresi: ölçülen kazanç WebAudio tanımındakiyle aynı
 const gainAt = (filter, hz) => {

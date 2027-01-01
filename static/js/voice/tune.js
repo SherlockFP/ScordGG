@@ -22,11 +22,19 @@ export function downscale(w, h, size) {
   const box = SIZES[size], by = box && w && h ? Math.max(Math.max(w, h) / box[0], Math.min(w, h) / box[1]) : 1;
   return by > 1.3 ? by : 1;
 }
-/** Kodek sırası. hw: ekran kartının işlediği kodekler. Donanım varsa o, yoksa akıcılıkta en hafif, netlikte metni en iyi sıkıştıran öne geçer. */
-export function codecOrder(smooth, hw) {
-  const base = smooth ? ["H264", "VP8", "VP9", "AV1"] : ["VP9", "AV1", "H264", "VP8"];
+/** Kodek sırası. hw: ekran kartının işlediği kodekler. Donanım varsa o, yoksa akıcılıkta en hafif, netlikte metni en iyi sıkıştıran öne geçer.
+ * 60 kareden hızlısını ekran kartı onaylamadıysa VP8: H264 çoğu kartta 60'ta kalır. */
+export function codecOrder(smooth, hw, fps = 30) {
+  const base = smooth && fps > 60 ? ["VP8", "H264", "VP9", "AV1"] : smooth ? ["H264", "VP8", "VP9", "AV1"] : ["VP9", "AV1", "H264", "VP8"];
   const fast = (smooth ? ["H264", "AV1", "VP9", "VP8"] : ["AV1", "VP9"]).filter(c => hw.includes(c));
   return [...new Set([...fast, ...base])];
+}
+/** Tarayıcı ekranı saniyede en çok bu kadar yakalar; fazlası istenirse buna iner. */
+export const CAPTURE_MAX = 120;
+/** Yakalanan kare 60'ı rahat geçtiği halde giden yaklaşık 60'ta mı takılıyor? Art arda dört ölçümde öyleyse true: kodek değiştirilmeli. s: durum */
+export function stuckAt60(s, v) {
+  s.stuck = v && v.source > 80 && v.fps > 20 && v.fps <= 66 && v.limit !== "bandwidth" ? (s.stuck || 0) + 1 : 0;
+  return s.stuck >= 4 && !(s.stuck = 0);
 }
 
 export const threshold = sensitivity => sensitivity > 0 ? 10 ** ((-72 + sensitivity * .52) / 20) : 0;

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
 from starlette.requests import ClientDisconnect
 
-from . import cloud, db, storage
+from . import cloud, db, pgstore, storage
 from .core import Me, fail, limit, now
 
 api = APIRouter()
@@ -84,6 +84,8 @@ async def upload(request: Request, me: Me):
         if cloud.enabled():
             try:
                 await asyncio.to_thread(lambda: cloud.put_file(id_, part.read_bytes()))
+            except pgstore.Full as e:
+                fail(507, str(e))
             except (OSError, ValueError):
                 fail(502, "Dosya deposuna ulaşılamadı. Birazdan tekrar dene.")
         os.replace(part, db.UPLOAD_DIR / id_)
