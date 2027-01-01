@@ -94,6 +94,7 @@ export const DEFAULTS = {
   sounds: true, soundVolume: 60, desktop: false, notifyDm: true, notifyMention: true, notifyFriends: true, muted: {}, notify: {},
   micId: "", speakerId: "", cameraId: "", inputVolume: 100, outputVolume: 100, noise: true, echo: true, gain: true,
   voiceMode: "ses", pttKey: "Backquote", sensitivity: 35, quality: "yuksek", latency: "dusuk", userVolumes: {}, screenFps: 30,
+  streamDraw: "arkadas", ambMix: {}, ambVolume: 60, // yayına kim çizebilir: kapali | arkadas | herkes; ambMix: {ortam sesi: 0-100}
   musicVolume: 50, musicDuck: false, duckAmount: 70, musicEq: { bass: 0, mid: 0, treble: 0 },
   emoticons: true, autoImages: false, translateOk: false, translateRead: "tr", translateTo: "en", voiceKeys: false, friendRequests: "everyone", // sonuncuyu sunucu da okur
   screenSize: "1080p", screenMode: "oto", screenKbps: 0, screenAudio: true, screenQuick: false, screenDevice: "", globalKeys: true, deskTip: true, camSize: "720p", camFps: 30, camQuick: false, // 0 kbps = otomatik; "Quick" pencereyi atlar
@@ -107,6 +108,8 @@ export const DEFAULTS = {
   themeFont: true, themeSound: true, themeFavs: [], serverThemes: {}, // karakterli temanın yazı tipi ve sesi; yıldızlı temalar; {sunucu: önerdiği tema kabul edildi mi}
   // Kolaylıklar: undoSend saniye (0 kapalı), dblReact emoji ("" kapalı), catchupAfter saat (0 kapalı), snippets [{k, t}], favs ["k<kanal>" | "u<kişi>"], bookmarks {kanal: mesaj}, focusAllow son odak saatinin izinlileri
   undoSend: 5, dblReact: "❤️", swipeReply: true, smartPaste: true, formatBar: true, draftSync: true, usedFirst: true, catchupAfter: 3, snippets: [], favs: [], bookmarks: {}, focusAllow: [],
+  moveLevel: "normal", msgFx: true, wordFx: true, // Hareket yoğunluğu: sade | normal | coskulu; mesaj efektleri ve kutlama sözcükleri (bkz. fx.js)
+  decor: true, // başkalarının koleksiyon süsleri görünsün mü (decor.js)
   perfMode: "oto", perfMeter: false, // Performans modu: kapali | oto | acik (bkz. perf.js)
 };
 export const pref = key => S.me?.settings?.[key] ?? DEFAULTS[key];

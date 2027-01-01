@@ -20,7 +20,7 @@ from .ws import on
 
 api = APIRouter(prefix="/api")
 
-NAMES = {"ciz": "Çiz Bakalım", "bilgi": "Bilgi yarışması"}
+NAMES = {"ciz": "Çiz Bakalım", "bilgi": "Bilgi yarışması"}  # curcuna.py kendini ekler
 SEATS = {"ciz": (2, 10), "bilgi": (1, 30)}  # en az, en çok oyuncu
 SECONDS = {"ready": 5, "wait": 12, "choose": 15, "draw": 80, "drawn": 6, "away": 12, "question": 15, "answer": 6}
 QUESTIONS = 10
@@ -64,6 +64,7 @@ def near(a: str, b: str) -> bool:
 
 class Room:
     """Bir oyunun ortak yanı: oyuncular, bağlı pencereler, süreler, sonuç. Alt sınıflar next() ve view() verir."""
+    late = True  # oyun sürerken de katılınır
 
     def __init__(self, mid: int, meta: dict):
         self.id, self.meta, self.game = mid, meta, meta["game"]
@@ -161,6 +162,11 @@ class Room:
         for t in self.timers:
             t.cancel()
         rooms.pop(self.id, None)
+
+    def back(self):
+        """Biri pencereyi açtı: bekleyen oyun sürebilir."""
+        if self.phase == "wait" and len(self.here()) >= SEATS[self.game][0]:
+            self.advance()
 
     def gone(self, c):
         """Pencere kapandı ya da bağlantı koptu."""
@@ -365,6 +371,9 @@ class Quiz(Room):
         return d
 
 
+KINDS = {"ciz": Draw, "bilgi": Quiz}
+
+
 # ── Lobi ──────────────────────────────────────────────────────────────────
 def save(ch, mid: int, meta: dict) -> dict:
     db.update("messages", mid, meta=json.dumps(meta, ensure_ascii=False))
@@ -387,12 +396,12 @@ def ended(mid: int, meta: dict) -> dict:
 
 
 def open_lobby(ch, uid: int, game: str, rounds: int, category: str | None) -> dict:
-    meta = {"game": game, "players": [uid], "state": "waiting"} | ({"rounds": rounds} if game == "ciz" else {"category": category})
+    meta = {"game": game, "players": [uid], "state": "waiting"} | ({"rounds": rounds} if game != "bilgi" else {"category": category})
     return messages.create(ch, uid, f"{NAMES[game]} oyunu", "game", meta)
 
 
 class NewParty(BaseModel):
-    game: Literal["ciz", "bilgi"]
+    game: Literal["ciz", "bilgi", "curcuna"]
     rounds: int = Field(2, ge=1, le=5)
     category: str | None = None
 
@@ -420,6 +429,8 @@ async def join(message_id: int, me: Me):
         fail(409, "Zaten bu oyundasın.")
     if len(meta["players"]) >= SEATS[meta["game"]][1]:
         fail(409, "Oyunda boş yer kalmadı.")
+    if room and not room.late:
+        fail(409, "Bu oyun başladı, bir sonrakine katılabilirsin.")
     limit(f"party:{uid}", 12, 60)
     meta["players"].append(uid)
     if room:
@@ -465,7 +476,7 @@ async def start(message_id: int, me: Me):
     if len(meta["players"]) < least:
         fail(409, f"Başlamak için en az {least} oyuncu gerekli.")
     meta["state"] = "playing"
-    room = rooms[message_id] = (Draw if meta["game"] == "ciz" else Quiz)(message_id, meta)
+    room = rooms[message_id] = KINDS[meta["game"]](message_id, meta)
     room.enter("ready", SECONDS["ready"], room.advance)
     msg = save(ch, message_id, meta)
     hub.push(meta["players"], "party_start", {"message_id": message_id, "channel_id": ch["id"], "game": meta["game"], "by": views.user(me["id"])})
@@ -499,8 +510,7 @@ def party_open(c, d):
         return c.send("party", ended(mid, meta))
     new = c not in room.conns
     room.conns.add(c)
-    if room.phase == "wait" and len(room.here()) >= SEATS[room.game][0]:
-        room.advance()
+    room.back()
     if mid not in rooms:
         return
     c.send("party", room.state(c.uid, full=True) | {"ops": getattr(room, "ops", [])})
@@ -567,4 +577,4 @@ def party_answer(c, d):
 def recover():
     """Sunucu yeniden başlayınca bellekteki oyunlar yiter; kartları "sürüyor" diye kalmasın."""
     db.run("""UPDATE messages SET meta=json_set(meta, '$.state', 'cancelled', '$.results', json('[]'))
-              WHERE kind='game' AND json_extract(meta, '$.state')='playing' AND json_extract(meta, '$.game') IN ('ciz', 'bilgi')""")
+              WHERE kind='game' AND json_extract(meta, '$.state')='playing' AND json_extract(meta, '$.game') IN ('ciz', 'bilgi', 'curcuna')""")

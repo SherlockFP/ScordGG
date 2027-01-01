@@ -16,7 +16,7 @@ import { gallery } from "./gallery.js";
 import { flame } from "../streaks.js";
 import { dress, focusMode, setFocusMode } from "../look.js";
 import { resizer } from "../resize.js";
-import { animate, flip, still } from "../motion.js";
+import { animate, flip, melt, still } from "../motion.js";
 import { gestures } from "../gestures.js";
 import { startCall, toggleCamera, voiceStage, V } from "./voice.js";
 
@@ -146,10 +146,10 @@ function messageList(channelId, { threadId = null, intro } = {}) {
   async function load(around) {
     const mine = ++turn, old = !around && !threadId && cache.get(channelId);
     if (old && !byId.size) { reset(old); place(); await resync(); if (!dead && divider && stuck) place(); return; }
-    if (!byId.size) fill(top, skeleton(9));
+    const began = performance.now(), bones = !byId.size && skeleton(9); if (bones) fill(top, bones);
     try {
       const r = await fetchPage(around ? { around } : {}); if (dead || mine !== turn) return;
-      reset(r);
+      reset(r); if (bones && performance.now() - began > 260) melt(bones, el, msgs); // daha çabuk gelen sayfada iskelet hiç görünmemiştir
       if (around) { stuck = false; if (byId.has(around)) flash(around); else { stuck = !after; keep(); const root = !threadId && await findThread(around); if (root) emit("chat:thread", { m: { id: root, channel_id: channelId }, at: around }); else toast(threadId ? "Bu yanıt silinmiş." : "Mesaj bulunamadı. Silinmiş olabilir."); } }
       else place();
       paintPill(); more(); readSoon();
@@ -194,6 +194,7 @@ function messageList(channelId, { threadId = null, intro } = {}) {
     if (pill.hidden === !show && pill.dataset.key === key) return;
     pill.hidden = !show; pill.dataset.key = key; pill.classList.toggle("fresh", missed > 0);
     fill(pill, icon("arrow-down", 16), missed ? h("b", null, missed > 99 ? "99+ yeni mesaj" : `${missed} yeni mesaj`) : h("span", null, "En sona git"));
+    if (missed > 1) animate(pill.lastChild, [{ transform: "translateY(70%)", opacity: 0 }, {}], { duration: 200 });
   }
 
   /** Bağlantı koptuktan sonra kaçan ekleme, düzenleme ve silmeleri yalnızca farkı işleyerek tamamlar. */
@@ -270,7 +271,7 @@ function messageList(channelId, { threadId = null, intro } = {}) {
       if (here(m.channel_id, m.thread_id)) { if (!(nonce && settle(nonce, m))) arrive(m); }
       else if (!threadId && m.channel_id === channelId) { const e = byId.get(m.thread_id); if (e) { e.m.thread = { count: (e.m.thread?.count || 0) + 1, last_id: m.id }; paintThread(e); } }
     }),
-    on("message_update", m => { const e = byId.get(m.id); if (e) { note(); updateMessage(e, m); keep(); } if (m.channel_id === channelId) each(r => { if (r.m.reply_to?.id === m.id) refreshReply(r, { id: m.id, author: m.author, content: m.content, kind: m.kind, attachments: m.attachments.length }); }); }),
+    on("message_update", m => { const e = byId.get(m.id); if (e) { note(); updateMessage(e, m); keep(); } if (m.channel_id === channelId) each(r => { if (r.m.reply_to?.id === m.id) refreshReply(r, { id: m.id, author: m.author, content: m.content, kind: m.kind, meta: m.meta, attachments: m.attachments.length }); }); }),
     on("message_delete", d => {
       if (d.channel_id !== channelId) return;
       const e = byId.get(d.id); if (e) { note(); if (anchor === e) { anchor = next(e); anchorY = anchor ? e.offsetTop - scroller.scrollTop : 0; } if (S.route.name === "channel" && !document.hidden) collapse(e, () => { drop(e); paintTopIfEmpty(); seenSoon(); }); else drop(e); byId.delete(d.id); }
@@ -289,7 +290,7 @@ function messageList(channelId, { threadId = null, intro } = {}) {
   ];
   const paintTopIfEmpty = () => { if (!byId.size && !before) paintTop(); };
   function collapse(e, done) {
-    const fade = animate(e, [{ opacity: 1 }, { opacity: 0, transform: "scale(.98)" }], { duration: 120, easing: "ease-out", fill: "forwards" });
+    const fade = animate(e, [{ opacity: 1 }, { opacity: 0, transform: "translateX(18px) scale(.94)" }], { duration: 130, easing: "ease-out", fill: "forwards" });
     if (!fade) return done();
     fade.onfinish = fade.oncancel = () => { fade.onfinish = fade.oncancel = null; if (!dead) flip(() => msgs.children, () => { done(); keep(); }); }; // boşluğu ötekiler kayarak kapatır
   }

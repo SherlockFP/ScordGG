@@ -253,6 +253,7 @@ class LiveTest(BotTest):
             await cloud.save(last)
             return len(uploads)
         with mock.patch.object(cloud, "_upload", lambda: uploads.append(1)), self.u.ws():
+            self.u.post(f"/channels/{self.channel('kod')}/read", {"message_id": 1})  # günün görevleri ilk istekte bir kez seçilip yazılır
             self.assertEqual(self.loop(go), 1)
             bots._credit = 12
             self.run_for(300)

@@ -66,6 +66,7 @@ async def _current_user(request: Request):
     user = session_user(request.cookies.get(COOKIE))
     if not user:
         fail(401, "Oturumun kapanmış. Tekrar giriş yap.")
+    request.state.uid = user["id"]  # app.guard görevleri günceller
     return user
 
 

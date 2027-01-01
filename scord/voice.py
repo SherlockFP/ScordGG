@@ -103,7 +103,7 @@ def _room_send(cid: int, t: str, d: dict):
 
 def _leave(uid: int, to: int | None = None):
     """Odadan çıkarır. `to`: hemen ardından gireceği kanal (kart iki kez yayınlanmasın, aynı oda kapanmasın)."""
-    from . import music  # music → voice döngüsü
+    from . import ambience, music  # ikisi → voice döngüsü
     cid = where.pop(uid, None)
     if cid is None:
         return None
@@ -112,6 +112,7 @@ def _leave(uid: int, to: int | None = None):
         del rooms[cid]
         if cid != to:
             watches.pop(cid, None)
+            ambience.moods.pop(cid, None)
             _end_call(cid)
     _broadcast(cid)
     if cid != to:
@@ -138,7 +139,7 @@ def _closed(c):
 
 @on("voice_join")
 def join(c, d):
-    from . import music  # music → voice döngüsü
+    from . import ambience, music  # ikisi → voice döngüsü
     limit(f"vjoin:{c.uid}", 15, 10)
     cid = _id(d["channel_id"])
     ch, p = channel(cid, c.uid, CONNECT)
@@ -163,6 +164,7 @@ def join(c, d):
         ws.announce(c.uid)
     c.send("watch", {"channel_id": cid, "state": watches.get(cid), "now": now()})  # boşsa da: yeniden bağlananda bitmiş izleme kalmasın
     music.joined(c, cid)
+    ambience.joined(c, cid)
     if ch["server_id"] is None:
         if first:
             _start_call(ch, c.uid)

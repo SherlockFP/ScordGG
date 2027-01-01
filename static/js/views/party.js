@@ -10,7 +10,7 @@ import { keyed } from "../keyed.js";
 import { play } from "../sfx.js";
 import { paintBoard } from "./paint.js";
 
-export const PARTY = { ciz: ["Çiz Bakalım", "Çiz, tahmin ettir", "brush", 2, 10], bilgi: ["Bilgi yarışması", "10 soru, hızlı olan kazanır", "brain", 1, 30] };
+export const PARTY = { ciz: ["Çiz Bakalım", "Çiz, tahmin ettir", "brush", 2, 10], bilgi: ["Bilgi yarışması", "10 soru, hızlı olan kazanır", "brain", 1, 30], curcuna: ["Curcuna", "Elindeki kartları ilk sen bitir", "layers", 2, 8] };
 const LETTERS = ["A", "B", "C", "D"];
 const speed = () => +getComputedStyle(document.documentElement).getPropertyValue("--speed");
 const seen = new Map(); // mesaj id → son çizilen durum
@@ -40,11 +40,11 @@ function drawCard(card, m, sid) {
     ? h("ol.party-top", null, g.results.slice(0, 3).map(r => h("li", { class: `place-${r.rank}` }, h("b.party-medal", null, r.rank), avatar(user(r.id), 28), h("span.grow.ellipsis", null, name(r.id)), h("b", null, r.score))))
     : g.state === "cancelled" ? h("p.party-note", null, "Bu oyun tamamlanmadan kapandı.")
     : h("ul.party-faces", null, g.players.map(face), g.state === "waiting" && Array.from({ length: Math.max(0, Math.min(6, most) - g.players.length) }, () => h("li", { "aria-hidden": "true" }, h("span.game-seat", null, icon("user-plus", 16)))));
-  const setting = g.game === "ciz" ? `${g.rounds} tur` : g.category || "Karışık";
+  const setting = g.game === "ciz" ? `${g.rounds} tur` : g.game === "curcuna" ? `${g.rounds} el` : g.category || "Karışık";
   const footer = () => {
     if (g.state === "done" || g.state === "cancelled") return [h("span.grow", null, g.state === "done" ? `${name(g.results[0].id)} ${g.results[0].id === S.me.id ? "kazandın" : "kazandı"}` : "Oyun yarıda kaldı"), can && button(g.rematch ? "Yeni oyuna git" : "Yeni oyun", busy(() => again(m.id)), { kind: "small", icon: "repeat" })];
     if (g.state === "playing") return [h("span.grow.party-live", { role: "status" }, "Oyun sürüyor"), mine ? button("Oyuna dön", () => openParty(m), { kind: "primary small", icon: "play" })
-      : [button("İzle", () => openParty(m), { kind: "small", icon: "eye" }), can && g.players.length < most && button("Katıl", join, { kind: "primary small", icon: "user-plus" })]];
+      : [button("İzle", () => openParty(m), { kind: "small", icon: "eye" }), can && g.game !== "curcuna" && g.players.length < most && button("Katıl", join, { kind: "primary small", icon: "user-plus" })]];
     const wait = g.players.length < least;
     if (!mine) return [h("span.grow", null, `${g.players.length} kişi hazır`), can && g.players.length < most && button("Katıl", join, { kind: "primary small", icon: "user-plus" })];
     return [h("span.grow", { role: "status" }, wait ? "En az bir oyuncu daha gerekli" : host === S.me.id ? "Herkes hazırsa başlat" : `${name(host)} başlatacak`),
@@ -78,9 +78,9 @@ export function openParty({ id, channel_id, meta }) {
   let st = null, offset = 0, over = false;
   const offs = [], left = () => Math.max(0, st.ends_at - Date.now() - offset);
   const clock = h("span.party-clock", { role: "timer" }), head = h("div.party-head"), people = h("ol.party-people", { "aria-label": "Oyuncular" }), syncPeople = keyed(people);
-  const leaveBtn = iconButton("log-out", "Oyundan ayrıl", async () => { if (await confirmBox({ title: "Oyundan ayrıl", body: "Puanın silinir. Oyun sürerken yeniden katılabilirsin.", label: "Ayrıl", danger: true })) act(id, "leave").then(() => dlg.close()).catch(oops); });
+  const leaveBtn = iconButton("log-out", "Oyundan ayrıl", async () => { if (await confirmBox({ title: "Oyundan ayrıl", body: meta.game === "curcuna" ? "Kartların desteye döner, bu oyuna geri dönemezsin." : "Puanın silinir. Oyun sürerken yeniden katılabilirsin.", label: "Ayrıl", danger: true })) act(id, "leave").then(() => dlg.close()).catch(oops); });
   const joinBtn = button("Katıl", busy(() => act(id, "join")), { kind: "primary small", icon: "user-plus" });
-  const game = (meta.game === "ciz" ? drawGame : quizGame)({ id, name, left, state: () => st });
+  const game = ({ ciz: drawGame, bilgi: quizGame }[meta.game] || cardGame)({ id, name, left, state: () => st });
   const root = h("div.party", { class: meta.game }, h("header.party-bar", null, icon(ic, 20), head, clock, joinBtn, leaveBtn, iconButton("x", "Kapat", () => dlg.close())), h("div.party-body", null, people, game.el), spinner());
   const dlg = modal({ title, body: root, size: "full party-modal", bare: true, onclose: () => { offs.forEach(f => f()); clearInterval(ticker); game.destroy?.(); if (current === me) current = null; send("party_close", { message_id: id }); } });
   const me = current = { id, close: dlg.close };
@@ -91,7 +91,7 @@ export function openParty({ id, channel_id, meta }) {
     if (!st?.ends_at || over) return;
     const s = Math.ceil(left() / 1000);
     clock.textContent = s; clock.style.setProperty("--p", `${left() / st.total * 100}%`);
-    const rush = s <= 5 && ["draw", "question"].includes(st.phase);
+    const rush = s <= 5 && (["draw", "question"].includes(st.phase) || st.up === S.me.id && st.phase === "turn");
     clock.classList.toggle("rush", rush);
     if (rush && s !== beeped && s > 0) { beeped = s; if (st.players.some(p => p.id === S.me.id && !p.done) && st.drawer !== S.me.id) play("mute"); }
     game.tick?.();
@@ -103,7 +103,7 @@ export function openParty({ id, channel_id, meta }) {
     const list = [...st.players].sort((a, b) => b.score - a.score), rank = p => list.filter(x => x.score > p.score).length + 1;
     syncPeople(list, { key: p => p.id, sig: p => JSON.stringify([p, rank(p), st.drawer, st.phase, user(p.id).avatar, name(p.id)]), make: p => h("li", { dataset: { id: p.id }, class: [p.id === S.me.id && "me", !p.here && "away", p.done && "done"].filter(Boolean).join(" ") },
       h("b.party-rank", null, rank(p)), avatar(user(p.id), 32), h("span.grow", null, h("b.ellipsis", null, name(p.id)), h("small", null, !p.here ? "Bağlı değil" : `${p.score} puan`)),
-      p.gained && ["drawn", "answer"].includes(st.phase) ? h("em.party-gain", null, `+${p.gained}`)
+      p.gained && ["drawn", "answer", "over"].includes(st.phase) ? h("em.party-gain", null, `+${p.gained}`)
         : p.id === st.drawer ? h("span.party-mark", { "data-tip": "Çiziyor" }, icon("brush", 15)) : p.done ? h("span.party-mark.ok", { "data-tip": meta.game === "ciz" ? "Bildi" : "Yanıtladı" }, icon("check", 15)) : null) });
     if (speed()) for (const li of people.children) { const dy = tops.get(li.dataset.id) - li.offsetTop; if (dy) li.animate([{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration: 350 * speed(), easing: "cubic-bezier(.2,.8,.2,1)" }); }
   }
@@ -115,7 +115,7 @@ export function openParty({ id, channel_id, meta }) {
     if (d.phase === "done" || d.phase === "cancelled") return finish(d);
     const old = st; st = d; offset = d.now - Date.now(); over = false;
     const mine = d.players.some(p => p.id === S.me.id);
-    leaveBtn.hidden = !mine; joinBtn.hidden = mine || d.players.length >= PARTY[meta.game][4] || !canSend(channel(channel_id) || {});
+    leaveBtn.hidden = !mine; joinBtn.hidden = mine || meta.game === "curcuna" || d.players.length >= PARTY[meta.game][4] || !canSend(channel(channel_id) || {});
     if (old?.turn !== d.turn || old?.phase !== d.phase) beeped = 0;
     clock.hidden = !d.ends_at;
     drawPeople(); game.update(d, old, head); tick();
@@ -186,6 +186,13 @@ function drawGame({ id, name, left, state }) {
     else line(d.kind === "inner" ? "inner" : "", who, " ", d.text);
   };
   return { el, update, destroy: paper.destroy, listen: () => [on("party_chat", says), on("party_draw", d => d.message_id === id && d.turn === state()?.turn && paper.apply(d.ops))] };
+}
+
+// ── Curcuna ── Dosyası oyun açılınca iner; o arada gelen son durum bekletilir.
+function cardGame(ctx) {
+  const el = h("div.cz-host"); let real = null, last = null, dead = false;
+  import("./curcuna.js").then(m => m.curcuna(ctx, el)).then(g => { if (dead) return g.destroy(); real = g; if (last) g.update(...last); }).catch(oops);
+  return { el, update: (...a) => real ? real.update(...a) : last = [a[0], null, a[2]], tick: () => real?.tick(), destroy: () => { dead = true; real?.destroy(); } };
 }
 
 // ── Bilgi yarışması ──

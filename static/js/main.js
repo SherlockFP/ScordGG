@@ -3,6 +3,7 @@ import * as api from "./api.js";
 import { S, emit, on, putUser } from "./store.js";
 import { connect, disconnect } from "./socket.js";
 import { $, button, field, fill, h, iconButton, setIcon, toast } from "./ui.js";
+import { scene } from "./art.js";
 import { parse } from "./router.js";
 import { mountShell } from "./shell.js";
 import { applyPrefs } from "./look.js";
@@ -57,7 +58,7 @@ function authScreen(mode = "login") {
 
 function start() {
   const note = h("span.muted", { role: "status" }, "Bağlanıyor…");
-  setTimeout(() => { if (note.isConnected) note.textContent = navigator.onLine ? "Sunucuya ulaşılamıyor, yeniden deneniyor. Sunucu uykudan uyanıyorsa bir dakika sürebilir." : "İnternet bağlantın yok. Bağlanınca kendiliğinden açılır."; }, 8000);
+  setTimeout(() => { if (!note.isConnected) return; note.previousElementSibling.replaceWith(scene("bos-kanal", 230)); note.textContent = navigator.onLine ? "Sunucuya ulaşılamıyor, yeniden deneniyor. Sunucu uykudan uyanıyorsa bir dakika sürebilir." : "İnternet bağlantın yok. Bağlanınca kendiliğinden açılır."; }, 8000);
   fill(app, h("div.splash", null, h("img.logo", { src: "/static/logo.svg", width: 72, height: 72, alt: "" }), note));
   connect();
 }

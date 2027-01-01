@@ -5,6 +5,7 @@ import { add, ago, button, empty, fileSize, fill, fullTime, h, icon, segmented, 
 import { urls } from "../format.js";
 import { scene } from "../art.js";
 import { lightbox } from "./message.js";
+import { openAlbums } from "../together.js";
 
 const NONE = { image: "Henüz görsel yok", video: "Henüz video yok", file: "Henüz dosya yok", link: "Henüz bağlantı yok" };
 
@@ -44,7 +45,7 @@ export function gallery(channelId, go) {
   ];
   load(true);
   return {
-    body: [h("div.gal-tabs", null, segmented([["image", "Görsel"], ["video", "Video"], ["file", "Dosya"], ["link", "Bağlantı"]], kind, v => { kind = v; load(true); }, "Medya türü")), scroll],
+    body: [h("div.gal-tabs", null, segmented([["image", "Görsel"], ["video", "Video"], ["file", "Dosya"], ["link", "Bağlantı"]], kind, v => { kind = v; load(true); }, "Medya türü"), button("Ortak albümler", () => openAlbums(channelId), { kind: "small", icon: "folder" })), scroll],
     destroy() { turn++; watcher.disconnect(); offs.forEach(f => f()); },
   };
 }

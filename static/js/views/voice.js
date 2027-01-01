@@ -11,6 +11,7 @@ import "../voice/hints.js";
 import { HOTKEYS, globalKeys, onHotkey } from "../hotkeys.js";
 import { above } from "../voice/watch.js";
 import { openMusic } from "./music.js";
+import { openAmbience } from "../together.js";
 import { cameraDialog, quickScreen, screenDialog } from "../voice/share.js";
 
 export const V = engine.V;
@@ -265,7 +266,7 @@ export function voiceDock() {
   };
   const el = h("section.voice-dock", { hidden: true, "aria-label": "Ses bağlantısı" },
     h("div.vd-top", null, h("div.vd-main", null, status, room), canMini && iconButton("picture-in-picture-2", "Mini pencere", toggleMini), iconButton("phone-off", "Ayrıl", leaveVoice, { class: "vd-leave" })), notes,
-    h("div.vd-acts", null, cam, screen, iconButton("music", "Ses efektleri", e => soundboard(e.currentTarget)), iconButton("disc-3", "Müzik botu", () => openMusic())));
+    h("div.vd-acts", null, cam, screen, iconButton("music", "Ses efektleri", e => soundboard(e.currentTarget)), iconButton("disc-3", "Müzik botu", () => openMusic()), iconButton("waves", "Ortam sesleri", () => openAmbience())));
   const set = (b, on, ic, label) => { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", label); b.dataset.tip = label; b.replaceChildren(icon(ic)); };
   const stats = () => {
     const ms = V.stats.rtt ?? null, on = V.status === "connected", alone = on && (S.voice.get(V.channelId)?.length || 0) < 2 && !ringing();

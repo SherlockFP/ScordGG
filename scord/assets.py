@@ -21,7 +21,7 @@ def _modules() -> list[str]:
         f = queue.pop(0)
         if f not in seen:
             seen.append(f)
-            queue += [(f.parent / m).resolve() for m in re.findall(r"""^(?:import|export)\b[^;"']*["'](\.\.?/[^"']+\.js)["']""", f.read_text("utf-8"), re.M)]
+            queue += [(f.parent / m).resolve() for m in re.findall(r"""^(?:import|export)\b[^;"'(]*["'](\.\.?/[^"']+\.js)["']""", f.read_text("utf-8"), re.M)]
     return [f.relative_to(STATIC).as_posix() for f in seen]
 
 

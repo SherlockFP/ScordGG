@@ -21,5 +21,5 @@ on("prefs", key => ["musicDuck", "duckAmount"].includes(key) && wake());
 export function duckOptions() {
   const amount = range("Ne kadar kısılsın?", pref("duckAmount"), { min: 10, max: 100, step: 10, oninput: v => setPref("duckAmount", v) });
   amount.hidden = !pref("musicDuck");
-  return h("div.duck-opts", null, toggle("Biri konuşurken müziği ve videoyu kıs", pref("musicDuck"), v => { setPref("musicDuck", v); amount.hidden = !v; }, "Yalnızca sende. Müzik botu ve birlikte izleme için geçerlidir."), amount);
+  return h("div.duck-opts", null, toggle("Biri konuşurken müziği ve videoyu kıs", pref("musicDuck"), v => { setPref("musicDuck", v); amount.hidden = !v; }, "Yalnızca sende. Müzik botu, ortam sesleri ve birlikte izleme için geçerlidir."), amount);
 }

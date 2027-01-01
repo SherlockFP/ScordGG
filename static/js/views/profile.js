@@ -14,6 +14,7 @@ import { isFor, setFor } from "../voice/person.js";
 import { birthdayModal, openDM, startDM } from "./friends.js";
 import { badgePage, badgeStrip } from "../badges.js";
 import { streakHint, streakOf } from "../streaks.js";
+import { cardFx, lookOf, named } from "../decor.js";
 import { favItem } from "../favs.js";
 
 const date = (ms, year = true) => new Date(ms).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: year ? "numeric" : undefined });
@@ -71,7 +72,8 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
   const drawTop = () => {
     const m = sid && memberOf(sid, id), shown = sid ? display(p, sid) : p, s = S.servers.get(sid);
     cover.style.background = p.banner ? `center/cover url("${p.banner}")` : p.accent;
-    const c = p.custom || {};
+    const c = p.custom || {}, card = lookOf(p)?.card;
+    if (card !== cover.nextSibling?.dataset?.card) { if (cover.nextSibling?.matches?.(".pf-fx")) cover.nextSibling.remove(); if (card) cover.after(cardFx(card)); }
     fill(face, avatar(p, full ? 104 : 84, { status: true }),
       c.text || c.emoji ? h("div.pf-bubble", { class: c.text ? "" : "only" }, c.emoji && h("span.pf-emoji", null, emojiNode(c.emoji)), c.text && h("span", null, c.text))
         : self && h("button.pf-bubble.add", { type: "button", onclick: leave(() => statusModal()) }, icon("plus", 14), "Durum ekle"));
@@ -80,7 +82,7 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
       p.birthday && isToday(p.birthday) && ["cake", "Bugün doğum günü"], p.created_at && Date.now() - p.created_at < 14 * 864e5 && !p.bot && ["sparkles", "SCORD'da yeni"],
     ].filter(Boolean);
     fill(head,
-      h("div.pf-name", null, h("h2", null, shown.name), botTag(p), badges.map(([ic, tip]) => h("span.pf-badge", { "data-tip": tip, role: "img", "aria-label": tip }, icon(ic, 15)))),
+      h("div.pf-name", null, h("h2", { ...named(shown), "data-text": shown.name }, shown.name), botTag(p), badges.map(([ic, tip]) => h("span.pf-badge", { "data-tip": tip, role: "img", "aria-label": tip }, icon(ic, 15)))),
       h("p.pf-user", { class: self ? "secret" : "" }, "@", p.username, m?.nick && m.nick !== p.name && ` · ${p.name}`, p.pronouns && ` · ${p.pronouns}`),
       p.bot && h("p.pf-bot", null, "Bu bir SCORD botu, gerçek bir kişi değil.", h("small", null, "Arkadaş eklenemez, özel mesaj ve arama almaz.")),
       p.status && h("span.sr-only", null, statusName(p.status)), p.quiet_until > Date.now() && h("p.pf-line", null, icon("moon-star", 15), `Odaklanıyor, bitiş ${timeOf(p.quiet_until)}`));
@@ -92,7 +94,7 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
   const drawTools = () => {
     const blocked = relation(id) === "blocked";
     if (p.bot) return fill(tools, iconButton("ellipsis", "Daha fazla", e => userMenu(e, id, sid)));
-    fill(tools, self ? button("Profili düzenle", leave(() => openSettings("profil")), { icon: "pencil", kind: full ? "" : "small" }) : [
+    fill(tools, self ? [button("Profili düzenle", leave(() => openSettings("profil")), { icon: "pencil", kind: full ? "" : "small" }), iconButton("sparkles", "Koleksiyon: çerçeve, ad ve kart süsleri", leave(() => go("koleksiyon")))] : [
       full && !blocked && button("Mesaj", busy(async () => { await startDM(id); close(); }), { icon: "message-circle", kind: "primary" }),
       full && friendButton(id),
       !blocked && iconButton("hand", "El salla", busy(async e => { e.currentTarget.classList.add("waving"); await wave(id); }), { onanimationend: e => e.currentTarget.classList.remove("waving") }),
@@ -183,7 +185,7 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
     on("member_update server_update server_refresh", d => { if ((d.server_id || d.id) === sid && loaded) { drawTop(); drawRoles(); } }));
   offs.push(on("streak", drawStreak));
   drawTop(); drawTools(); drawFriend(); drawStreak(); load();
-  const el = h("div.pf", { class: full ? "full" : "", onclick: e => { const t = e.target.closest("[data-profile]"); if (t) { close(); openProfile(+t.dataset.profile); } } }, cover, h("div.pf-top", null, face, tools), head, body);
+  const el = h("div.pf.fx-live", { class: full ? "full" : "", onclick: e => { const t = e.target.closest("[data-profile]"); if (t) { close(); openProfile(+t.dataset.profile); } } }, cover, h("div.pf-top", null, face, tools), head, body);
   return { el, destroy: () => offs.forEach(f => f()) };
 }
 

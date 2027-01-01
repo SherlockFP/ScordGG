@@ -18,10 +18,12 @@ _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 _EVERYONE = re.compile(r"(?<![\w@\\])@(everyone|here)\b")
 _CUSTOM_EMOJI = re.compile(r":([a-z0-9_]{2,24}):(\d{1,16}):")
 _PICTO = "\u00a9\u00ae\u203c\u2049\u20e3\u2122\u2139\u2194-\u2bff\u3030\u303d\u3297\u3299\U0001f000-\U0001faff"
+Effect = Literal["konfeti", "havai", "kalp", "kar", "balon", "simsek", "fisilti", "carpma", "dev"]  # static/js/fx.js ile aynı
 _EMOJI = re.compile(rf"(?=.*[{_PICTO}])[{_PICTO}0-9#*\u200d\ufe0f\U000e0020-\U000e007f]{{1,16}}")
 
 
 heard = []  # bir insan sunucuya mesaj yazınca çağrılır: fn(kanal, mesaj) (bkz. bots.py)
+WHISPER = "Fısıltı gönderdi"  # bildirimde ve yanıtta metin görünmez, kişi sohbette kendi açar
 
 
 # ── Ortak parçalar (dms, games, voice, community de kullanır) ─────────────
@@ -138,7 +140,7 @@ def create(ch, author_id, content, kind="text", meta=None, attachments=(), reply
     if author_id and not thread_id and human:
         _mark_read(ch["id"], author_id, mid)
     if ch["kind"] != "dm":  # birebir sohbette sayaç yeter, gelen kutusunu doldurmayalım
-        preview = content[:200] or ("Sesli mesaj" if kind == "voice" else "Dosya gönderdi")
+        preview = WHISPER if (meta or {}).get("effect") == "fisilti" else content[:200] or ("Sesli mesaj" if kind == "voice" else "Dosya gönderdi")
         data = {"server_id": ch["server_id"], "channel_id": ch["id"], "message_id": mid, "thread_id": thread_id, "text": preview,
                 "where": _where(ch) if pinged else ""}
         for uid in pinged.keys() & badge:
@@ -221,6 +223,7 @@ class NewMessage(BaseModel):
     attachments: list[Attachment] = Field([], max_length=10)
     nonce: str | int | None = None
     voice: Voice | None = None
+    effect: Effect | None = None
     draft: bool = False  # yazma kutusundan gidiyor: bekleyen taslağı da bitirir
 
 
@@ -251,7 +254,10 @@ async def send(channel_id: int, body: NewMessage, me: Me):
     if body.attachments and not p & ATTACH:
         fail(403, "Bu kanalda dosya gönderme yetkin yok.")
     files = _attachments(body.attachments, me["id"], ("audio/",) if body.voice else ("",))
-    msg = create(ch, me["id"], content, "voice" if body.voice else "text", body.voice and body.voice.model_dump(),
+    if body.effect:
+        limit(f"effect:{me['id']}", 6, 60)  # ekranı kaplayan efekt yağmuru olmasın
+    meta = (body.voice.model_dump() if body.voice else {}) | ({"effect": body.effect} if body.effect else {})
+    msg = create(ch, me["id"], content, "voice" if body.voice else "text", meta,
                  files, body.reply_to, body.thread_id, body.nonce)
     if body.nonce:
         db.run("INSERT OR REPLACE INTO sent VALUES(?,?)", key, msg["id"])

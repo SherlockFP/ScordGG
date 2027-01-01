@@ -26,7 +26,7 @@ function show({ title, body, who, tag, run, action, sound = "message" }) {
   return toast(body, { title, avatar: who, action: action || { whole: true, run }, ms: 6000 });
 }
 
-const summary = m => m.content.includes(`${location.origin}/#/gonderi/`) ? "Seninle bir gönderi paylaştı" : m.content.startsWith("<sticker:") ? "Çıkartma gönderdi" : plain(m.content)
+const summary = m => m.content.includes(`${location.origin}/#/gonderi/`) ? "Seninle bir gönderi paylaştı" : m.content.startsWith("<sticker:") ? "Çıkartma gönderdi" : m.meta?.effect === "fisilti" ? "Fısıltı gönderdi" : plain(m.content)
   || { voice: "Sesli mesaj", poll: "Anket başlattı", game: "Oyun başlattı", roll: "Zar attı" }[m.kind] || (m.attachments.length > 1 ? `${m.attachments.length} dosya gönderdi` : m.attachments[0]?.type.startsWith("image/") ? "Fotoğraf gönderdi" : "Dosya gönderdi");
 
 /** Özel sohbetin mesajları bildirilsin mi: sohbete özel "hepsi" genel ayarın önüne geçer. */
@@ -52,6 +52,7 @@ on("notification", n => {
   if (mention ? !pref("notifyMention") && !(ch?.server_id && levelOf(ch) === "all") || (ch && !ch.server_id && dmLoud(ch)) : ["friend_request", "friend_accept", "wave"].includes(n.kind) && !pref("notifyFriends")) return;
   if (n.kind === "post_like") return; // beğeniler yalnızca kutuda birikir
   if (n.kind === "game" && ch && !ch.server_id) return; // oyun mesajı zaten haber verdi
+  if (n.kind === "level" && !away()) return; // ekrandayken kutlama kartı söyler (fx.js)
   const t = describe(n);
   const action = n.kind === "friend_request" ? { label: "Kabul et", run: () => accept(n.actor.id).catch(oops) } : n.kind === "wave" ? { label: "Sen de salla", run: () => wave(n.actor.id).catch(oops) } : null;
   const close = show({ title: t.actor && named(t.actor) || { reminder: "Hatırlatıcı", schedule_failed: "Mesaj gönderilemedi", report: "Yeni rapor", report_done: "Raporun incelendi", warning: "Uyarı aldın" }[n.kind] || "SCORD", body: n.kind === "schedule_failed" ? `${d.reason} ${t.quote}` : n.kind === "reminder" ? t.quote || `${t.text[0].toLocaleUpperCase("tr")}${t.text.slice(1)}` : t.quote ? `${t.text}: ${t.quote}` : n.kind === "story_reaction" ? `${t.text} ${/^:/.test(d.reaction) ? "" : d.reaction}` : t.text, who: t.actor, tag: `n${n.id}`, run: () => openNotification(n), action, sound: mention || own ? "mention" : ["level", "badge"].includes(n.kind) ? "success" : { friend_request: "friend", friend_accept: "friendYes" }[n.kind] || "message" });

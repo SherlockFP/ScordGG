@@ -18,7 +18,7 @@ class Assets(ApiTest):
 
     def test_heavy_windows_are_not_in_the_first_load(self):
         links = re.findall(r'rel="modulepreload" href="(/v/[^"]+)"', self.http.get("/").text)
-        for name in ("settings", "server-settings", "feed", "discover", "word"):
+        for name in ("settings", "server-settings", "feed", "discover", "word", "tables", "chess", "tavla", "cup", "curcuna", "quests", "collection", "albums", "plan"):
             self.assertFalse([u for u in links if u.endswith(f"/views/{name}.js")], name)
             self.assertEqual(self.http.get(links[0].split("/js/")[0] + f"/js/views/{name}.js").status_code, 200)
 

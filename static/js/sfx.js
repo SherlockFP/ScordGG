@@ -76,6 +76,11 @@ const UI = {
   success: () => [523, 659, 784, 1047].forEach((f, i) => mallet(f, i * .075, .24, .4)),
   call: () => [[659, 0], [784, .16], [988, .32], [784, .48], [659, .9], [784, 1.06], [988, 1.22], [1319, 1.38]].forEach(([f, t]) => mallet(f, t, .3, .5)),
   ring: () => { for (const at of [0, .5]) { tone(440, { at, len: .42, gain: .1, attack: .03 }); tone(554, { at, len: .42, gain: .08, attack: .03 }); } },
+  place: () => { noise({ len: .03, freq: 900, q: 1.5, gain: .35, attack: .001 }); tone(210, { len: .07, to: 130, gain: .3, type: "triangle", attack: .001 }); },
+  capture: () => { noise({ len: .05, freq: 1500, q: 1, gain: .5, attack: .001 }); tone(260, { len: .09, to: 110, gain: .36, type: "triangle", attack: .001 }); noise({ at: .06, len: .03, freq: 800, gain: .3 }); },
+  check: () => { mallet(932, 0, .22, .16); mallet(698, .1, .24, .34); },
+  dice: () => { for (const at of [0, .09, .2, .34, .52]) noise({ at, len: .035, freq: 1700 - at * 1400, q: 2.2, gain: .5 - at * .5, attack: .001 }); tone(170, { at: .55, len: .08, to: 120, gain: .2, type: "triangle", attack: .001 }); },
+  card: () => noise({ len: .09, freq: 2600, to: 5200, q: .7, gain: .22, attack: .012 }),
   end: () => { tone(420, { len: .16, gain: .22 }); tone(310, { at: .17, len: .28, gain: .22 }); },
 };
 /** Arayüz sesi çalar. Bilinmeyen adlar sessizce geçilir. */

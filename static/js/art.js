@@ -18,9 +18,10 @@ const zed = (x, y, s, fill) => at(x, y, s, line("M-6-7H6L-6 7H6", fill, 4));
 
 const eye = (x, y, r = 6.5) => dot(x, y, r, INK) + dot(x - r * .32, y - r * .38, r * .34, WHITE);
 const pair = (fn, dx = 13.5) => fn(-dx) + fn(dx);
+const gaze = inner => `<g class="look">${inner}</g>`; // imleci izler, js/mascot.js
 const EYES = {
-  ok: ([x, y]) => anim("blink", pair(d => eye(d + x, y - 2)), (x + 20) % 4),
-  wide: ([x, y]) => pair(d => eye(d + x, y - 2, 8.5)),
+  ok: ([x, y]) => gaze(anim("blink", pair(d => eye(d + x, y - 2)), (x + 20) % 4)),
+  wide: ([x, y]) => gaze(pair(d => eye(d + x, y - 2, 8.5))),
   happy: () => pair(d => line(`M${d - 7} 1Q${d}-9 ${d + 7} 1`, INK, 4.5)),
   closed: () => pair(d => line(`M${d - 7}-3Q${d} 4 ${d + 7}-3`, INK, 4)),
   squint: () => line("M-20-8L-9-2L-20 4M20-8L9-2L20 4", INK, 4.5),
@@ -28,7 +29,7 @@ const EYES = {
   heart: () => pair(d => heart(d, -1, .92)),
   star: () => pair(d => star(d, -2, .95, "#e8a400")),
   angry: ([x, y]) => pair(d => eye(d + x, y + 1, 6)) + line("M-23-12L-7-6M23-12L7-6", INK, 5),
-  sad: ([x, y]) => pair(d => eye(d + x, y + 1)) + line("M-22-7Q-16-12-9-13M22-7Q16-12 9-13", INK, 3.5),
+  sad: ([x, y]) => gaze(pair(d => eye(d + x, y + 1))) + line("M-22-7Q-16-12-9-13M22-7Q16-12 9-13", INK, 3.5),
   sleepy: ([x]) => pair(d => shape(`M${d - 7 + x}-3H${d + 7 + x}A7 7 0 0 1 ${d - 7 + x}-3Z`, INK) + line(`M${d - 8.5 + x}-3H${d + 8.5 + x}`, INK, 3)),
 };
 const MOUTH = {
@@ -123,6 +124,11 @@ const SCENES = {
     at(93, 152, 1, box(-12, -11, 24, 22, 6, CORAL) + line("M13-5H22M13 5H22", PROP, 4), -24) + at(228, 152, 1, box(-13, -13, 25, 26, 6, TEAL) + box(-18, -9, 8, 18, 3, "#209681"), 22) +
     anim("twinkle", line("M110 122L104 108M122 118L122 102M98 130L84 124", AMBER, 5)) + anim("twinkle", line("M210 122L216 108M198 118L198 102M222 130L236 124", AMBER, 5), .5) + bubble(160, 46, 52, 44, CORAL, 0, line("M0-10V2M0 11V11.100", WHITE, 6)),
 
+  kayip: () => blob() + star(62, 58, .6) + star(112, 30, .4) + star(282, 92, .5) + star(44, 150, .35) + anim("twinkle", spark(250, 34, .9, CREAM)) +
+    at(246, 92, 1, dot(0, 0, 25, CORAL) + dot(-8, -7, 6, "#ffa287") + dot(9, 8, 4, "#de5b3c") + line("M-38 11C-20 22 24 4 38-12", CREAM, 5)) + ground(92, 220) +
+    at(92, 206, 1, line("M0 6V-76", PROP, 8) + shape("M-46-84H30L44-69L30-54H-46Z", AMBER) + line("M-32-76V-67H-20M-20-77V-61M-8-77H0V-61H-8ZM12-76V-67H24M24-77V-61", INK, 4) + shape("M46-44H-22L-36-31L-22-18H46Z", CREAM) + line("M-12-31H-11.900M4-31H4.100M20-31H20.100", INK, 6), -5) +
+    anim("float", bot({ x: 196, y: 154, s: 1, rot: 7, eyes: "wide", mouth: "wavy", arms: ["M42 16Q60 26 56 40"], front: hand("M-38 22Q-66 8-42-34") }) + line("M168 64Q170 54 178 56T176 70V74M176 83V83.100", "var(--accent-text)", 6)),
+
   oyun: () => blob() + ground(124) + at(160, 58, 1, box(-44, -40, 88, 88, 14, WHITE) + line("M-14-30V38M14-30V38M-34-10H34M-34 18H34", "#c9c4e6", 4) + line("M-31-27L-21-17M-21-27L-31-17M-5-1L5 9M5-1L-5 9M21 23L31 33M31 23L21 33", CORAL, 5) + `<circle cx="26" cy="-22" r="6" fill="none" stroke="${TEAL}" stroke-width="5"/><circle cx="-26" cy="4" r="6" fill="none" stroke="${TEAL}" stroke-width="5"/>`) +
     bot({ x: 92, y: 154, s: .98, mouth: "grin", look: [3, -2], rot: -4, arms: ["M-42 14Q-58 32-36 42", "M42 14Q58 32 36 42"], front: pad(0, 53, .74) + hand("M-46 30Q-44 42-35 42") + hand("M46 30Q44 42 35 42") }) +
     bot({ x: 230, y: 156, s: .94, c: "coral", eyes: "angry", mouth: "teeth", look: [-3, -2], rot: 4, arms: ["M-42 14Q-58 32-36 42", "M42 14Q58 32 36 42"], front: pad(0, 53, .74) + hand("M-46 30Q-44 42-35 42", "coral") + hand("M46 30Q44 42 35 42", "coral") }),
@@ -169,6 +175,12 @@ function build(key, viewBox, markup) {
 export function scene(name, size = 220) {
   const svg = build(`s:${name}`, "0 0 320 240", SCENES[name] || SCENES.hata);
   svg.setAttribute("class", "art"); svg.setAttribute("width", size); svg.setAttribute("height", size * .75); svg.setAttribute("aria-hidden", "true");
+  return svg;
+}
+/** Küçük maskot yüzü: happy, sad, ok… */
+export function face(eyes, size = 28) {
+  const svg = build(`f:${eyes}`, "-54 -54 108 112", () => bot({ x: 0, y: 0, eyes, mouth: eyes === "sad" ? "wavy" : "grin" }));
+  svg.setAttribute("class", "face"); svg.setAttribute("width", size); svg.setAttribute("height", size); svg.setAttribute("aria-hidden", "true");
   return svg;
 }
 /** Çıkartma; kenarındaki beyaz kesim payı aynı çizimin kalın beyaz kopyasıdır. Bilinmeyen kimlikte null. */

@@ -102,7 +102,7 @@ class Games(ApiTest):
         path = f"/channels/{self.ch}/games"
         self.a.post(path, {"game": "xox", "opponent": self.a.id}, 422)
         self.a.post(path, {"game": "xox", "opponent": User(self).id}, 422)
-        self.a.post(path, {"game": "satranc"}, 422)
+        self.a.post(path, {"game": "okey"}, 422)
         m = self.a.post(f"/channels/{self.ch}/messages", {"content": "x"})
         self.move(self.a, m, 0, 422)
         db.run("UPDATE members SET timeout_until=? WHERE user_id=?", 1 << 50, self.b.id)

@@ -59,3 +59,16 @@ export function burst(host, make, n = 6) {
     if (m) m.onfinish = m.oncancel = () => bit.remove(); else bit.remove();
   }
 }
+
+/** İskelet, yerini alan içeriğin üstünde eriyip gider. skeleton: sayfadan yeni çıkmış iskelet; host: konumlu kutu. */
+export function melt(skeleton, host, content) {
+  const a = animate(skeleton, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: "ease-out", fill: "forwards" }); if (!a) return;
+  skeleton.classList.add("melting"); skeleton.inert = true; host.append(skeleton); a.onfinish = a.oncancel = () => skeleton.remove();
+  animate(content, [{ opacity: 0 }, {}], { duration: 200 });
+}
+/** Değişen sayı: eskisinin yerine yenisi artıyorsa alttan, azalıyorsa üstten kayarak gelir. n: karşılaştırılan değer, text: yazılan. */
+export function roll(el, n, text = String(n)) {
+  const was = el.dataset.n; if (el.textContent === text) return;
+  el.dataset.n = n; el.textContent = text;
+  if (was !== undefined && +was !== +n) animate(el, [{ transform: `translateY(${+n > +was ? 70 : -70}%)`, opacity: 0 }, {}], { duration: 240 });
+}

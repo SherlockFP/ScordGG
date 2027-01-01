@@ -5,15 +5,17 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from . import core, db, hub, messages, progress, social, views
+from . import chess, core, db, hub, messages, progress, referee, social, tavla, views
 from .core import Me, fail, limit
 
 api = APIRouter(prefix="/api")
 
-NAMES = {"xox": "XOX", "connect4": "Dörtle", "rps": "Taş, kağıt, makas"}
+NAMES = {"xox": "XOX", "connect4": "Dörtle", "rps": "Taş, kağıt, makas", "satranc": "Satranç", "tavla": "Tavla"}
 GRID = {"xox": (3, 3, 3), "connect4": (7, 6, 4)}  # sütun, satır, yan yana gereken
 BEATS = {"tas": "makas", "kagit": "tas", "makas": "kagit"}
 RPS_TARGET = 3
+ENGINES = {"satranc": chess, "tavla": tavla}  # kendi dosyasında kuralı olanlar: begin, move, end, timeout
+finished = []  # oyun bitince çağrılır: fn(kanal, mesaj kimliği, meta)
 
 
 def winning_line(board: list, w: int, h: int, k: int, cell: int) -> list[int] | None:
@@ -31,19 +33,39 @@ def winning_line(board: list, w: int, h: int, k: int, cell: int) -> list[int] | 
     return None
 
 
-def _start(ch, me, game: str, players: list) -> dict:
-    ready = None not in players
-    meta = {"game": game, "players": players, "state": "playing" if ready else "waiting", "winner": None,
-            "turn": players[0] if ready and game in GRID else None}
+def _start(ch, me, game: str, players: list, options: dict | None = None, thread=None) -> dict:
+    """options: minutes (kişi başına saat), target (tavlada kaça oynanır), cup ve pace (turnuva maçı)."""
+    ready, options = None not in players, options or {}
+    meta = {"game": game, "players": players, "state": "playing" if ready else "waiting", "winner": None, "turn": None}
+    if "cup" in options:
+        meta["legacy_author"] = "Turnuva"  # yazarı yoktur: oyuncu kendi maçını silip sonucu bozamasın
     if game in GRID:
         w, h, _ = GRID[game]
         meta["board"] = [None] * (w * h)
-    else:
+    elif game == "rps":
         meta |= {"board": [], "chosen": [False, False], "score": [0, 0], "rounds": []}
-    msg = messages.create(ch, me["id"], f"{NAMES[game]} oyunu", "game", meta)
-    for p in players:
+    else:
+        meta |= {"options": {k: options[k] for k in (("minutes", "target") if game == "tavla" else ("minutes",)) if options.get(k)}, "pace": referee.IDLE}
+    meta |= {k: options[k] for k in ("cup", "pace") if k in options}
+    if ready:
+        _begin(meta)
+    msg = messages.create(ch, me["id"], f"{NAMES[game]} oyunu", "game", meta, thread_id=thread)
+    if meta.get("deadline"):
+        referee.due[msg["id"]] = meta["deadline"]
+    for p in players if "cup" not in meta else ():  # turnuva kendisi haber verir
         _notify(p, me["id"], msg["channel_id"], msg["id"], game)
     return msg
+
+
+def _begin(meta: dict, mid: int = 0):
+    """İki oyuncu da belli: taşlar dizilir, ilk sıra ve süre kurulur."""
+    if engine := ENGINES.get(meta["game"]):
+        if minutes := meta["options"].get("minutes"):
+            meta["clock"] = [minutes * referee.MINUTE] * 2
+        engine.begin(meta, meta["options"])
+    elif meta["game"] in GRID:
+        meta["turn"] = meta["players"][0]
+    referee.arm(mid, meta)
 
 
 def _notify(uid, actor: int, channel_id: int, message_id: int, game: str, joined=False):
@@ -60,13 +82,20 @@ def _load(message_id: int, uid: int):
 
 
 def _save(ch, m, meta) -> dict:
+    referee.arm(m["id"], meta)
+    return _write(ch, m, meta)
+
+
+def _write(ch, m, meta) -> dict:
     db.update("messages", m["id"], meta=json.dumps(meta, ensure_ascii=False))
     return messages.publish_update(ch, m["id"])
 
 
 class NewGame(BaseModel):
-    game: Literal["xox", "connect4", "rps"]
+    game: Literal["xox", "connect4", "rps", "satranc", "tavla"]
     opponent: int | None = None
+    minutes: Literal[0, 3, 5, 10] = 0
+    target: Literal[1, 3, 5] = 1
 
 
 @api.post("/channels/{channel_id}/games")
@@ -78,7 +107,7 @@ async def new_game(channel_id: int, body: NewGame, me: Me):
         fail(422, "Botlar oyun oynamıyor. Gerçek bir rakip seç ya da oyunu herkese açık kur.")
     if body.opponent and (not core.can_view(ch, body.opponent) or core.blocked_between(me["id"], body.opponent)):
         fail(422, "Bu kişi burada oynayamaz.")
-    return _start(ch, me, body.game, [me["id"], body.opponent or None])
+    return _start(ch, me, body.game, [me["id"], body.opponent or None], body.model_dump())
 
 
 @api.post("/messages/{message_id}/join")
@@ -91,7 +120,7 @@ async def join(message_id: int, me: Me):
         fail(409, "Bu oyuna başkası katıldı.")
     meta["players"][1] = me["id"]
     meta["state"] = "playing"
-    meta["turn"] = meta["players"][0] if meta["game"] in GRID else None
+    _begin(meta, m["id"])
     msg = _save(ch, m, meta)
     _notify(meta["players"][0], me["id"], ch["id"], m["id"], meta["game"], joined=True)
     return msg
@@ -110,11 +139,60 @@ async def move(message_id: int, body: Move, me: Me):
         fail(409, "Oyun henüz başlamadı." if meta["state"] == "waiting" else "Bu oyun bitti.")
     limit(f"move:{me['id']}", 30, 10)
     side = meta["players"].index(me["id"])
-    (_grid_move if meta["game"] in GRID else _rps_move)(meta, side, body.move)
+    if (meta.get("deadline") or core.now()) < core.now():  # hakem henüz uğramadı
+        expire(m["id"])
+        fail(409, "Süre doldu.")
+    referee.charge(meta)
+    if body.move == "pes" and (meta["game"] in ENGINES or meta.get("cup")):
+        meta |= _lost(meta, side, "pes")
+    elif engine := ENGINES.get(meta["game"]):
+        engine.move(meta, side, body.move)
+    else:
+        (_grid_move if meta["game"] in GRID else _rps_move)(meta, side, body.move)
+    return settle(ch, m, meta)
+
+
+def _lost(meta: dict, side: int, reason: str) -> dict:
+    return {"state": "done", "turn": None, "legal": [], "offer": None, "reason": reason, "winner": meta["players"][1 - side]}
+
+
+def forfeit(mid: int, uid: int | None = None):
+    """Turnuvadan çekilenin açık maçını bitirir; uid yoksa turnuva kapanmıştır, maç sonuçsuz kalır."""
+    m = db.one("SELECT * FROM messages WHERE id=?", mid)
+    meta = json.loads(m["meta"]) if m else {}
+    if meta.get("state") == "playing":
+        settle(db.one("SELECT * FROM channels WHERE id=?", m["channel_id"]), m, meta | (_lost(meta, meta["players"].index(uid), "terk") if uid else {"state": "cancelled", "turn": None, "legal": [], "reason": "terk"}))
+
+
+def settle(ch, m, meta: dict) -> dict:
+    """Yeni durumu yazar; oyun bittiyse rozete ve turnuvaya haber verir."""
     msg = _save(ch, m, meta)
-    if meta["state"] == "done" and meta["winner"] != "draw":
-        progress.check(meta["winner"], "galip")
+    if meta["state"] in ("done", "cancelled"):
+        if meta["state"] == "done" and meta["winner"] != "draw":
+            progress.check(meta["winner"], "galip")
+        for fn in finished:
+            fn(ch, m["id"], meta)
     return msg
+
+
+def expire(mid: int):
+    """Süresi dolan oyun: bekleten kaybeder. Hiç başlamamış dostluk oyunu ve iki tarafın da gelmediği maç sonuçsuz kapanır."""
+    found = referee.load(mid)
+    if not found or not (ch := db.one("SELECT * FROM channels WHERE id=?", found[0]["channel_id"])):
+        return
+    m, meta = found
+    late = referee.waiting(meta)
+    if len(late) > 1 or not meta.get("cup") and meta["ply"] < 2:
+        meta |= {"state": "cancelled", "turn": None, "legal": [], "reason": "terk"}
+    elif referee.running(meta):
+        meta["clock"][late[0]] = 0
+        ENGINES[meta["game"]].timeout(meta, late[0])
+    else:
+        meta |= _lost(meta, late[0], "terk")
+    settle(ch, m, meta)
+
+
+referee.expired = expire
 
 
 def _grid_move(meta: dict, side: int, at):
@@ -163,8 +241,10 @@ async def rematch(message_id: int, me: Me):
     m, ch, meta = _load(message_id, me["id"])
     if me["id"] not in meta["players"]:
         fail(403, "Bu oyunda değilsin.")
-    if meta["state"] != "done":
+    if meta["state"] not in ("done", "cancelled"):
         fail(409, "Oyun daha bitmedi.")
+    if meta.get("cup"):
+        fail(409, "Turnuva maçının rövanşı olmaz.")
     # İki oyuncu da rövanşa basarsa ikincisi ilk açılan oyuna gider
     if meta.get("rematch") and (existing := db.one("SELECT * FROM messages WHERE id=?", meta["rematch"])):
         return views.message(existing)
@@ -172,6 +252,6 @@ async def rematch(message_id: int, me: Me):
     if not all(core.can_view(ch, p) for p in players):
         fail(409, "Rakibin artık burada değil.")
     messages.gate(ch["id"], me["id"])
-    msg = _start(ch, me, meta["game"], players)
-    _save(ch, m, meta | {"rematch": msg["id"]})
+    msg = _start(ch, me, meta["game"], players, meta.get("options"))
+    _write(ch, m, meta | {"rematch": msg["id"]})
     return msg

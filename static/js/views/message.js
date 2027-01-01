@@ -2,7 +2,7 @@
 import * as api from "../api.js";
 import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, named, on, pref, relation, setPref, user } from "../store.js";
 import { avatar, botTag, button, busy, confirmBox, copy, copyLink, dayOf, duration, empty, fileSize, fill, fullTime, h, icon, iconButton, menu, modal, oops, popover, serverIcon, spinner, timed, timeOf, toast, setIcon } from "../ui.js";
-import { animate, burst, still } from "../motion.js";
+import { SPRING, animate, burst, roll, still } from "../motion.js";
 import { emojiNode, format, plain, urls, youtubeId } from "../format.js";
 import { fold, pickEmoji, quickEmojis, useEmoji } from "../emoji.js";
 import { confetti, scene, sticker } from "../art.js";
@@ -16,8 +16,11 @@ import { remindMenu, toggleSaved } from "./saved.js";
 import { playItems, playText } from "./music.js";
 import { reportModal } from "../lazy.js";
 import { translateMessage } from "./translate.js";
+import { bubbleOf, named as styled } from "../decor.js";
 import { CODE as THEME } from "../theme.js";
 import { themeCard } from "./theme-studio.js";
+import { albumItem, isLate, lateCard } from "../together.js";
+import { dress, watchEffect } from "../fx.js";
 
 const STICKER = /^<sticker:([a-z0-9_-]+)>$/, GIF = /^https:\/\/[\w.-]+\.giphy\.com\/\S+$/;
 const POST = new RegExp(`${location.origin.replaceAll(".", "\\.")}/#/gonderi/(\\d+)`); // akıştan paylaşılan gönderi
@@ -36,6 +39,7 @@ export const canReply = m => m.kind !== "system" && !m.pending && !m.failed && c
 export function summary(m) {
   if (STICKER.test(m.content)) return "Çıkartma";
   if (GIF.test(m.content)) return "GIF";
+  if (m.meta?.effect === "fisilti") return "Fısıltı";
   if (m.content) return plain(m.content.replace(POST, "")) || "Gönderi";
   if (m.kind === "voice") return "Sesli mesaj";
   const n = Array.isArray(m.attachments) ? m.attachments.length : m.attachments;
@@ -51,7 +55,7 @@ export function pinged(m) {
 
 /** Mesaj öğesi. el.m güncel mesajdır; değişiklik updateMessage ile işlenir. fresh: şu an geldi (zar yuvarlansın). */
 export function messageEl(m, { compact = false, thread = false, preview = false, fresh = false } = {}) {
-  const el = h("article.msg", { class: [`k-${m.kind}`, mine(m) && "own", compact && "compact", preview && "preview"].filter(Boolean).join(" "), tabIndex: preview ? null : -1, dataset: { id: m.id, author: m.author.id } });
+  const el = h("article.msg", { class: [`k-${m.kind}`, mine(m) && "own", compact && "compact", preview && "preview"].filter(Boolean).join(" "), tabIndex: preview ? null : -1, dataset: { id: m.id, author: m.author.id }, "data-bub": bubbleOf(user(m.author.id)) });
   Object.assign(el, { m, inThread: thread, isPreview: preview });
   if (m.kind === "system") return systemRow(el, m, fresh);
   if (relation(m.author.id) === "blocked" && !preview) {
@@ -64,7 +68,7 @@ export function messageEl(m, { compact = false, thread = false, preview = false,
 function build(el, fresh) {
   const { m } = el, who = m.author.id ? { type: "button", "data-profile": m.author.id, oncontextmenu: e => userMenu(e, m.author.id, serverId(m)) } : { type: "button", disabled: true };
   el.classList.toggle("pinged", pinged(m));
-  el.card = m.kind === "poll" ? pollCard(m) : m.kind === "roll" ? rollCard(m, fresh) : m.kind === "game" ? gameCard(m) : m.kind === "roles" ? roleCard(m) : null;
+  el.card = isLate(m) ? lateCard(m, fresh) : m.kind === "poll" ? pollCard(m) : m.kind === "roll" ? rollCard(m, fresh) : m.kind === "game" ? gameCard(m) : m.kind === "roles" ? roleCard(m) : null;
   el.content = h("div.msg-content"); el.reacts = h("div.reactions"); el.threadBox = h("div.thread-box"); el.flags = h("span.msg-flags");
   el.nameEl = h("button.msg-name.ellipsis", who);
   fill(el,
@@ -73,7 +77,7 @@ function build(el, fresh) {
     h("div.msg-main", null,
       h("header.msg-head", null, el.nameEl, botTag(m.author), h("time", { dateTime: new Date(m.created_at).toISOString(), ...timed(m.created_at) }, el.isPreview ? `${dayOf(m.created_at)} ${timeOf(m.created_at)}` : timeOf(m.created_at)), el.flags),
       el.content, el.card, el.reacts, el.threadBox));
-  paintName(el); paintContent(el); paintFlags(el); paintReactions(el); paintThread(el);
+  paintName(el); paintContent(el); paintFlags(el); paintReactions(el); paintThread(el); watchEffect(el, fresh);
   return el;
 }
 
@@ -81,16 +85,16 @@ function build(el, fresh) {
 export function updateMessage(el, m) {
   const old = el.m; el.m = m;
   if (m.kind === "system" || el.classList.contains("blocked")) return;
-  if (old.content !== m.content || old.edited_at !== m.edited_at) { if (!el.editor) paintContent(el); el.classList.toggle("pinged", pinged(m)); }
-  if (m.kind === "poll" || m.kind === "roles") el.card.update(m);
-  if (m.kind === "game" && JSON.stringify(old.meta) !== JSON.stringify(m.meta)) { const next = gameCard(m); el.card.replaceWith(next); el.card = next; }
-  if (old.pinned !== m.pinned) paintFlags(el);
+  if (old.content !== m.content || old.edited_at !== m.edited_at) { if (!el.editor) { paintContent(el); animate(el.content, [{ opacity: .2, transform: "translateX(-5px)" }, {}], { duration: 260 }); } el.classList.toggle("pinged", pinged(m)); }
+  if (m.kind === "poll" || m.kind === "roles" || isLate(m)) el.card.update(m);
+  if (m.kind === "game" && JSON.stringify(old.meta) !== JSON.stringify(m.meta)) { if (el.card.update) el.card.update(m); else { const next = gameCard(m); el.card.replaceWith(next); el.card = next; } }
+  if (old.pinned !== m.pinned) { paintFlags(el); if (m.pinned) animate(el.flags, [{ transform: "translateY(-16px) scale(2.2) rotate(28deg)", opacity: 0 }, {}], { duration: 420, easing: SPRING }); }
   paintReactions(el); paintThread(el);
 }
 export function paintName(el) {
   if (!el.nameEl) return;
   const { m } = el, d = m.author.id ? display(m.author, serverId(m)) : m.author;
-  el.nameEl.textContent = d.name; el.nameEl.style.color = d.color || "";
+  el.nameEl.textContent = d.name; el.nameEl.style.color = d.color || ""; el.nameEl.dataset.named = m.author.id; const fx = styled(d)["data-fx"]; fx ? el.nameEl.dataset.fx = fx : delete el.nameEl.dataset.fx;
 }
 function paintFlags(el) {
   fill(el.flags, el.m.pinned && h("span", { role: "img", "data-tip": "Sabitlenmiş", "aria-label": "Sabitlenmiş" }, icon("pin", 13)),
@@ -112,13 +116,13 @@ function streakRow(el, m, fresh) {
   if (fresh) requestAnimationFrame(() => confetti(card));
   return fill(el, h("div.msg-gutter"), h("div.msg-main", null, card));
 }
-const SYSTEM_ICONS = { join: "user-plus", leave: "log-out", pin: "pin", call: "phone", event: "calendar", level: "sparkles", rename: "pencil" };
+const SYSTEM_ICONS = { capsule: "hourglass", plan: "calendar-clock", join: "user-plus", leave: "log-out", pin: "pin", call: "phone", event: "calendar", level: "sparkles", rename: "pencil" };
 function systemRow(el, m, fresh) {
   const e = m.meta.event, other = m.author.id && !mine(m);
   if (e === "streak") return streakRow(el, m, fresh);
   let extra = null;
   if (e === "join" && serverId(m) && other && !m.author.bot) extra = button("El salla", busy(async b => { const t = b.currentTarget; await api.post(`/users/${m.author.id}/wave`); t.disabled = true; toast(`${m.author.name} kişisine el salladın.`, { kind: "ok" }); }), { kind: "small", icon: "hand" });
-  if (e === "pin") extra = h("button.linkish", { type: "button", onclick: () => emit("chat:jump", { id: m.meta.message_id, el }) }, "Mesaja git");
+  if (e === "pin" || e === "capsule" || e === "plan") extra = h("button.linkish", { type: "button", onclick: () => emit("chat:jump", { id: m.meta.message_id, el }) }, "Mesaja git");
   if (e === "event" && serverId(m)) extra = h("a", { href: `#/s/${serverId(m)}/etkinlikler` }, "Etkinliğe bak");
   if (e === "call" && !serverId(m) && m.meta.duration !== undefined) extra = button(other ? "Geri ara" : "Tekrar ara", () => startCall(m.channel_id), { kind: "small", icon: "phone" });
   const text = m.meta.missed ? h("span.missed", null, format(m.content, { channelId: m.channel_id })) : h("span", null, format(m.content, { channelId: m.channel_id }));
@@ -133,11 +137,12 @@ function paintContent(el) {
   if (theme) box.append(themeCard(theme[1], theme[2]));
   else if (art) box.append(h("div.msg-sticker", null, art));
   else if (gif) box.append(h("button.att-img.gif", { type: "button", "aria-label": "GIF'i büyüt", onclick: e => lightbox(e.currentTarget) }, h("img", { src: m.content, alt: "GIF", loading: "lazy" })));
-  else if (!el.card && (text || post && m.edited_at)) box.append(h("div.msg-text", null, format(text, { channelId: m.channel_id }), m.edited_at && [" ", h("button.edited", { type: "button", ...timed(m.edited_at), onclick: () => showHistory(m) }, "(düzenlendi)")]));
+  else if ((!el.card || m.kind === "capsule" && m.meta.opened) && (text || post && m.edited_at)) box.append(h("div.msg-text", null, format(text, { channelId: m.channel_id }), m.edited_at && [" ", h("button.edited", { type: "button", ...timed(m.edited_at), onclick: () => showHistory(m) }, "(düzenlendi)")]));
   if (post) box.append(postLink(+post[1]));
   if (m.kind === "voice" && m.attachments[0]) box.append(audioPlayer(m.attachments[0].url, m.meta));
   else if (m.attachments.length) box.append(attachments(m.attachments));
   if (pref("embeds") && !gif && m.kind === "text") box.append(...[...new Set(urls(m.content).map(youtubeId).filter(Boolean))].slice(0, 3).map(youtube), ...imageLinks(m.content).map(linkImage));
+  if (m.meta?.effect) dress(el);
 }
 
 function attachments(list) {
@@ -289,7 +294,7 @@ function pollCard(m) {
       const n = v[i]?.length || 0, pct = voters ? Math.round(n / voters * 100) : 0;
       r.disabled = closed || !canReact(m); r.setAttribute("aria-checked", String(!!v[i]?.includes(S.me.id))); r.setAttribute("aria-label", `${m.meta.options[i]}, ${n} oy`);
       r.style.setProperty("--p", pct / 100); r.classList.toggle("top", closed && n === top && n > 0);
-      fill(r.querySelector(".poll-pct"), `%${pct}`); fill(r.querySelector(".poll-faces"), (v[i] || []).slice(-3).map(id => avatar(user(id), 20)));
+      roll(r.querySelector(".poll-pct"), pct, `%${pct}`); fill(r.querySelector(".poll-faces"), (v[i] || []).slice(-3).map(id => avatar(user(id), 20)));
     });
     const clock = h("span"); if (!closed && m.meta.closes_at) { clock.className = "poll-clock"; clock.tick = () => { if (m.meta.closes_at <= Date.now()) el.update(m); else clock.textContent = `${timeLeft(m.meta.closes_at)} kaldı`; }; clock.tick(); } else if (closed) clock.textContent = "Anket kapandı";
     fill(foot, h("button.linkish", { type: "button", disabled: !voters, onclick: e => voterList(e.currentTarget, m) }, `${voters} kişi oy verdi`), multi && !closed && h("span", null, "Birden çok seçilebilir"), clock.textContent && clock,
@@ -403,7 +408,7 @@ export function messageMenu(e, el) {
     !sys && { label: S.saved.has(m.id) ? "Kaydı kaldır" : "Kaydet", icon: S.saved.has(m.id) ? "bookmark-check" : "bookmark", run: () => toggleSaved(m) },
     !sys && { label: "Bana hatırlat", icon: "alarm-clock", run: () => remindMenu(anchor.isConnected === false ? el : anchor, m) },
     m.kind === "text" && urls(m.content).some(youtubeId) && { label: "Ses kanalında çal", icon: "disc-3", run: () => playText(urls(m.content).find(youtubeId)).catch(oops) },
-    ["text", "voice"].includes(m.kind) && { label: "İlet", icon: "forward", run: () => forward(m) }, !sys && "-",
+    ["text", "voice"].includes(m.kind) && { label: "İlet", icon: "forward", run: () => forward(m) }, albumItem(m), !sys && "-",
     m.content && !STICKER.test(m.content) && { label: "Metni kopyala", icon: "copy", run: () => copy(picked || getSelection().toString() || m.content.replace(/<@&?\d+>|<#\d+>|<:\w+:\d+>/g, plain)) },
     m.kind === "text" && !STICKER.test(m.content) && /\p{L}/u.test(m.content.replace(/https?:\S+|<[^>]*>/g, "")) && { label: "Çevir", icon: "languages", run: () => translateMessage(el) },
     { label: "Bağlantıyı kopyala", icon: "link", run: () => copyLink(`k/${m.channel_id}/${m.id}`, "Mesajın bağlantısı") },

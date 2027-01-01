@@ -1,6 +1,7 @@
 // Küçük arayüz takımı: öğe kurma, ikon, avatar, modal, menü, balon, bildirim.
 import { S, on } from "./store.js";
 import { flip, slide, spot } from "./motion.js";
+import { dress } from "./decor.js";
 
 /** Öğe kurar. props: class, dataset, style (nesne), on* (dinleyici), html yoktur; metin her zaman güvenlidir. */
 export function h(tag, props, ...children) {
@@ -34,12 +35,12 @@ fetch(new URL("../icons.svg", import.meta.url)).then(r => r.text()).then(t => {
   sheet.style.display = "none";
   document.body.prepend(sheet);
 }).catch(console.error);
-export const setIcon = (el, name) => el.querySelector("use").setAttribute("href", xlink(name));
+export const setIcon = (el, name) => { const use = el.querySelector("use"); use.setAttribute("href", xlink(name)); use.parentElement.dataset.i = name; };
 
 /** static/icons.svg içindeki simge (Lucide adları). */
 export function icon(name, size = 20) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "icon"); svg.setAttribute("width", size); svg.setAttribute("height", size); svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "icon"); svg.setAttribute("width", size); svg.setAttribute("height", size); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("data-i", name); // data-i: simgenin kendi hareketi, css/motion.css
   const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
   use.setAttribute("href", xlink(name));
   svg.append(use);
@@ -63,6 +64,7 @@ export const statusName = s => STATUS[s] || STATUS.offline;
 export function avatar(u, size = 36, { status = false } = {}) {
   const el = h("span.avatar", { style: { "--size": `${size}px`, "--accent-user": u.accent || "#8a8f98" }, "data-user": u.id, "aria-hidden": "true" },
     u.avatar ? h("img", { alt: "", loading: "lazy", decoding: "async", draggable: false, src: u.avatar }) : h("b", null, initials(u.name)));
+  dress(el, u);
   if (status) el.append(h("i.status-dot", { class: u.status || "offline" }));
   return el;
 }
@@ -229,13 +231,13 @@ function usedFirst(key, items) {
   return (top.length ? [...top, "-", ...rest] : rest).filter((i, n, a) => i !== "-" || n && a[n - 1] !== "-" && n < a.length - 1);
 }
 function countUse(key, label) { const all = usage(); (all[key] ||= {})[label] = (all[key][label] || 0) + 1; localStorage.setItem(USED, JSON.stringify(all)); }
-/** items: [{label, icon, run, danger, checked, disabled} | "-" | {title}] ; anchor: öğe ya da fare olayı ; opts.key: menünün adı, sık kullanılan eylemleri öne alır */
+/** items: [{label, icon, run, danger, checked, disabled} | "-" | {title} | hazır öğe] ; anchor: öğe ya da fare olayı ; opts.key: menünün adı, sık kullanılan eylemleri öne alır */
 export function menu(anchor, items, opts = {}) {
   items = items.filter(Boolean); if (opts.key) items = usedFirst(opts.key, items);
   if (anchor instanceof Event) { anchor.preventDefault(); anchor.stopPropagation(); }
   const list = h("div.menu", { role: "menu" });
   let p;
-  add(list, items.map(i => i === "-" ? h("hr") : i.title ? h("div.menu-title", null, i.title)
+  add(list, items.map(i => i instanceof Node ? i : i === "-" ? h("hr") : i.title ? h("div.menu-title", null, i.title)
     : h("button", { type: "button", role: i.checked === undefined ? "menuitem" : "menuitemcheckbox", "aria-checked": i.checked === undefined ? null : String(i.checked),
         class: i.danger ? "danger" : "", disabled: i.disabled, onclick: () => { p.close(); if (opts.key) countUse(opts.key, i.label); i.run?.(); } }, i.icon && icon(i.icon, 17), h("span", null, i.label),
         i.checked !== undefined && h("i.check", null, i.checked && icon("check", 15)), i.hint && h("kbd", null, i.hint))));

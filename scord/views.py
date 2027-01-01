@@ -1,7 +1,7 @@
 """Satırları istemciye giden JSON'a çevirir. Biçimlerin tamamı docs/API.md içinde."""
 import json
 
-from . import db, focus, hub, progress, voice
+from . import cosmetics, db, focus, hub, progress, voice
 from .core import INVITE, MANAGE_MESSAGES, can_view, id_at, id_time, now, perms, site_admins
 
 
@@ -10,12 +10,12 @@ def user(uid_or_row) -> dict:
     u = uid_or_row if hasattr(uid_or_row, "keys") else db.one("SELECT * FROM users WHERE id=?", uid_or_row)
     if not u:
         return {"id": 0, "username": "silinmis", "name": "Silinmiş hesap", "avatar": None, "accent": "#8a8f98",
-                "status": "offline", "custom": {"emoji": "", "text": ""}, "activity": None}
+                "status": "offline", "custom": {"emoji": "", "text": ""}, "activity": None, "look": None}
     status = hub.presence(u["id"], u["status"])
     return {"id": u["id"], "username": u["username"], "name": u["name"], "avatar": u["avatar"], "accent": u["accent"],
             "status": status, "custom": {"emoji": u["custom_emoji"], "text": u["custom_text"]},
             "quiet_until": (focus.of(u["id"]) or {}).get("until") if status == "dnd" else None,
-            "activity": voice.activity(u["id"]) if status != "offline" else None} | ({"bot": True} if u["id"] in hub.bots else {})
+            "activity": voice.activity(u["id"]) if status != "offline" else None, "look": cosmetics.of(u["id"])} | ({"bot": True} if u["id"] in hub.bots else {})
 
 
 def me(u) -> dict:
@@ -139,7 +139,7 @@ def messages(rs) -> list[dict]:
         ref = replies.get(r["reply_to"])
         out.append({
             "id": r["id"], "channel_id": r["channel_id"], "author": who(r), "content": r["content"], "kind": r["kind"],
-            "reply_to": ({"id": ref["id"], "author": who(ref), "content": ref["content"][:200], "kind": ref["kind"],
+            "reply_to": ({"id": ref["id"], "author": who(ref), "content": "Fısıltı" if json.loads(ref["meta"]).get("effect") == "fisilti" else ref["content"][:200], "kind": ref["kind"],
                           "attachments": len(json.loads(ref["attachments"]))} if ref
                          else {"id": r["reply_to"], "deleted": True} if r["reply_to"] else None),
             "thread_id": r["thread_id"], "thread": threads.get(r["id"]), "attachments": json.loads(r["attachments"]), "meta": meta,

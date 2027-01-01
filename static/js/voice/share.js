@@ -68,7 +68,8 @@ export function screenOptions() {
     row("Görüntü kalitesi", Object.keys(SIZES).map(id => [id, sizeName(id)]), pref("screenSize"), v => setPref("screenSize", v)),
     row("Kare hızı (FPS)", SCREEN_FPS.map(n => [n, n]), pref("screenFps"), v => setPref("screenFps", +v)),
     h("div.share-row", null, row("Öncelik", [["oto", "Otomatik"], ["netlik", "Netlik"], ["akici", "Akıcılık"]], pref("screenMode"), v => setPref("screenMode", v)), mode),
-    rate, sound, toggle("Yayınımdan klip alınabilsin", pref("clipAllow"), v => setPref("clipAllow", v), "İzleyenler son 30 saniyeyi saklayabilir, kimin açtığını görürsün. Kapatınca tamponlar silinir."), note);
+    rate, sound, toggle("Yayınımdan klip alınabilsin", pref("clipAllow"), v => setPref("clipAllow", v), "İzleyenler son 30 saniyeyi saklayabilir, kimin açtığını görürsün. Kapatınca tamponlar silinir."),
+    row("Yayınıma kim çizebilir?", [["kapali", "Kimse"], ["arkadas", "Arkadaşlarım"], ["herkes", "İzleyen herkes"]], pref("streamDraw"), v => setPref("streamDraw", v)), note);
   if (!hz) measureHz().then(() => el.isConnected && drawNote());
   drawSound();
   return follow(el, key => {

@@ -5,9 +5,9 @@ import { CHARACTERS, PARTS, PRESETS, THEMES, character, isLight, onAccent, prese
 import { V } from "./voice/engine.js";
 
 /** Giriş ekranında da geçerli olsun diye tarayıcıda da saklananlar. */
-const KEPT = ["theme", "accent", "density", "fontSize", "motion", "background", "themes", "themeAuto", "themeDay", "themeNight", "dayFrom", "dayTo", "font", "zoom", "contrast", "chatStyle", "bubble", "emojiSize", "perfMode", "themeFont"];
+const KEPT = ["theme", "accent", "density", "fontSize", "motion", "background", "themes", "themeAuto", "themeDay", "themeNight", "dayFrom", "dayTo", "font", "zoom", "contrast", "chatStyle", "bubble", "emojiSize", "perfMode", "themeFont", "moveLevel", "msgFx"];
 /** "Görünümü sıfırla" bunları varsayılana döndürür; kullanıcının kendi temaları durur. */
-export const LOOK = [...KEPT.filter(k => k !== "themes"), "wall", "wallMove", "channelWalls", "streamer", "focusSide", "perfMeter", "themeSound"];
+export const LOOK = [...KEPT.filter(k => k !== "themes"), "wall", "wallMove", "channelWalls", "streamer", "focusSide", "perfMeter", "themeSound", "wordFx"];
 const dark = matchMedia("(prefers-color-scheme: dark)");
 let stored = {}; try { stored = JSON.parse(localStorage.getItem("scord_look")) || {}; } catch { /* bozuk kayıt varsayılana döner */ }
 const get = k => S.me ? pref(k) : stored[k] ?? DEFAULTS[k];
@@ -73,7 +73,7 @@ export function applyPrefs() {
   const shown = trial?.id || shownTheme, char = !trial?.colors && !!character(shown);
   if (char) loadCharacters();
   paintTheme(root, shown, trial?.colors);
-  Object.assign(root.dataset, { motion: get("motion"), density: get("density"), font: char && get("themeFont") && get("font") === "onest" ? "tema" : get("font"), chat: get("chatStyle"), bubble: get("bubble") });
+  Object.assign(root.dataset, { motion: get("motion"), move: get("moveLevel"), msgfx: get("msgFx") ? "" : "yok", density: get("density"), font: char && get("themeFont") && get("font") === "onest" ? "tema" : get("font"), chat: get("chatStyle"), bubble: get("bubble") });
   root.toggleAttribute("data-contrast", !!get("contrast"));
   set("--msg-size", `${get("fontSize")}px`);
   set("--emoji-k", { kucuk: ".82", buyuk: "1.45", dev: "2" }[get("emojiSize")]);

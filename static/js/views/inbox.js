@@ -26,7 +26,7 @@ const KINDS = {
   story_reaction: ["sparkles", () => "hikâyene tepki verdi"], wave: ["hand", () => "sana el salladı"],
   event: ["calendar", d => `${d.title} ${d.starts_at > Date.now() ? `${dayOf(d.starts_at).toLocaleLowerCase("tr")} ${timeOf(d.starts_at)} saatinde başlıyor` : "başladı"}`, d => server(d)],
   badge: ["medal", d => `${badgeName(d.badge)} rozetini kazandın`],
-  level: ["trophy", d => `${server(d)} sunucusunda ${d.level}. seviyeye ulaştın`], game: ["gamepad-2", d => d.joined ? "oyununa katıldı" : "seni oyuna davet etti"],
+  level: ["trophy", d => `${server(d)} sunucusunda ${d.level}. seviyeye ulaştın`], game: ["gamepad-2", d => d.cup ? "turnuva maçın hazır, rakibin bekliyor" : d.joined ? "oyununa katıldı" : "seni oyuna davet etti"],
   reminder: ["alarm-clock", d => d.lost ? "hatırlatmak istediğin mesaj artık yok ya da ona erişemiyorsun" : d.message_id ? `hatırlatma: ${d.where}` : "hatırlatma", d => d.text],
   report: ["flag", d => `${server(d)} sunucusunda ${d.channel ? `#${d.channel} kanalından ` : ""}bir mesaj raporlandı: ${reasonText(d.reason).toLocaleLowerCase("tr")}`, d => d.text],
   report_done: ["shield-check", d => `${server(d)} yetkilileri raporunu inceledi${d.resolved ? " ve gereğini yaptı" : ", kurallara aykırı bulmadı"}`],

@@ -77,7 +77,8 @@ def _progress(uid: int, badge: str) -> int:
 
 
 def award(uid: int, badge: str, tell=True):
-    if db.run("INSERT OR IGNORE INTO badges(user_id, id, at) VALUES(?,?,?)", uid, badge, now()).rowcount and tell:
+    # Silinmiş hesap da bir oyunu kazanmış sayılabilir; yabancı anahtar hatası oyunu yarıda bırakmasın
+    if db.run("INSERT OR IGNORE INTO badges(user_id, id, at) SELECT id, ?2, ?3 FROM users WHERE id=?1", uid, badge, now()).rowcount and tell:
         social.notify(uid, "badge", None, {"badge": badge})
 
 

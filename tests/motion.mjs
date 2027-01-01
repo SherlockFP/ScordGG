@@ -6,7 +6,7 @@ const dir = new URL("../static/css/", import.meta.url), css = readdirSync(dir).m
 const heavy = /^(all|width|height|top|left|right|bottom|inset|margin|padding|box-shadow|border-radius|border-width|font-size|max-height|flex)/;
 for (const [, list] of css.matchAll(/transition:([^;}]+)/g)) for (const part of list.split(/,(?![^(]*\))/)) assert(!heavy.test(part.trim()), `transition: ${part.trim()}`);
 // Yalnızca bir kez oynayan küçük öğeler: harf kutusunun dönerken renk değiştirmesi, uyarı çubuğunun kenarı, çizilen kazanma çizgisi
-const ONCE = { flip: ["background", "border-color", "color"], nudge: ["border-color"], draw: ["stroke-dashoffset"] };
+const ONCE = { "word-flip": ["background", "border-color", "color"], nudge: ["border-color"], draw: ["stroke-dashoffset"] };
 const frames = [...css.matchAll(/@keyframes ([\w-]+) \{((?:[^{}]*\{[^{}]*\})+)/g)];
 assert(frames.length > 40);
 for (const [, name, body] of frames) for (const [, prop] of body.matchAll(/[{;]\s*([\w-]+)\s*:/g)) {

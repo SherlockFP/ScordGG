@@ -7,8 +7,11 @@ import { confetti } from "../art.js";
 import { go, goChannel } from "../router.js";
 import { fold } from "../emoji.js";
 import { PARTY, partyCard } from "./party.js";
+import { tables } from "../lazy.js";
 
-const GAMES = { xox: ["XOX", "Üçünü yan yana getir"], connect4: ["Dörtle", "Dört taşı hizala"], rps: ["Taş, kağıt, makas", "Üç eli alan kazanır"] };
+const GAMES = { xox: ["XOX", "Üçünü yan yana getir"], connect4: ["Dörtle", "Dört taşı hizala"], rps: ["Taş, kağıt, makas", "Üç eli alan kazanır"], satranc: ["Satranç", "Saatli ya da saatsiz"], tavla: ["Tavla", "Zar at, pulları topla"] };
+export const GAME_NAMES = Object.fromEntries(Object.entries(GAMES).map(([k, v]) => [k, v[0]]));
+const HEAVY = { satranc: 1, tavla: 1, turnuva: 1 }; // tahtaları views/tables.js ile sonradan iner
 const HANDS = { tas: ["Taş", "hand-fist"], kagit: ["Kağıt", "hand"], makas: ["Makas", "scissors"] };
 const BEATS = { tas: ["makas", "Taş makası kırar"], kagit: ["tas", "Kağıt taşı sarar"], makas: ["kagit", "Makas kağıdı keser"] };
 const seen = new Map();  // mesaj id → son çizilen meta
@@ -25,7 +28,16 @@ function winLine(line, w, hgt, live, side) {
   return svg("svg", { viewBox: `0 0 ${w} ${hgt}`, class: `win-line p${side}${live ? " live" : ""}`, "aria-hidden": "true" }, svg("path", { d: `M${x1 - ex} ${y1 - ey}L${x2 + ex} ${y2 + ey}`, pathLength: 1 }));
 }
 
-export function gameCard(m) {
+/** Dosyası inene dek yerini tutan kart. Güncellemeleri el.update ile alır, baştan kurulmaz. */
+function tableCard(m, big) {
+  const el = h("section.game-card.late", { class: `${m.meta.game} table-card${big ? " big" : ""}`, dataset: { game: m.id }, "aria-label": "Oyun yükleniyor" });
+  el.update = x => { m = x; };
+  tables().then(t => t.mount(el, () => m)).catch(oops);
+  return el;
+}
+
+export function gameCard(m, big = false) {
+  if (HEAVY[m.meta.game]) return tableCard(m, big);
   if (PARTY[m.meta.game]) return partyCard(m);
   const g = m.meta, old = seen.get(m.id), sid = channel(m.channel_id)?.server_id, mine = g.players.indexOf(S.me.id);
   seen.set(m.id, structuredClone(g));
@@ -55,8 +67,9 @@ export function gameCard(m) {
   function status() {
     if (g.state === "waiting") return mine >= 0 ? [h("span.grow", { role: "status" }, "Rakip bekleniyor"), h("span.g-dots", { "aria-hidden": "true" }, h("i"), h("i"), h("i"))]
       : [h("span.grow", null, `${name(g.players[0])} rakip arıyor`), button("Oyuna katıl", busy(() => api.post(`/messages/${m.id}/join`)), { kind: "primary small", icon: "swords", "data-key": "join" })];
+    if (g.state === "cancelled") return h("span.grow", { role: "status" }, "Maç oynanmadı");
     if (g.state === "done") return [h("b.grow", { role: "status", class: g.winner === S.me.id ? "won" : "" }, g.winner === "draw" ? "Berabere bitti" : g.winner === S.me.id ? "Kazandın!" : `${name(g.winner)} kazandı`),
-      mine >= 0 && button(g.rematch ? "Rövanşa git" : "Rövanş", busy(async () => { const r = await api.post(`/messages/${m.id}/rematch`); goChannel(r.channel_id, r.id); }), { kind: "small", icon: "repeat", "data-key": "rematch" })];
+      mine >= 0 && !g.cup && button(g.rematch ? "Rövanşa git" : "Rövanş", busy(async () => { const r = await api.post(`/messages/${m.id}/rematch`); goChannel(r.channel_id, r.id); }), { kind: "small", icon: "repeat", "data-key": "rematch" })];
     const waiting = g.game === "rps" ? g.players.filter((_, i) => !g.chosen[i]) : [g.turn];
     return h("span.grow", { role: "status" }, myTurn ? (g.game === "rps" ? "Seçimini yap, rakibin görmez" : "Sıra sende") : waiting.length > 1 ? "İki oyuncu da seçiyor" : `${name(waiting[0])} ${g.game === "rps" ? "seçiyor" : "düşünüyor"}`);
   }
@@ -98,13 +111,13 @@ function rps(m, g, old, { myTurn, mine, move, name }) {
     g.state === "playing" && mine < 0 && !result && h("div.rps-hands", { "aria-hidden": "true" }, [0, 1].map(i => h("span.rps-hand", { class: `p${i}` }, icon(g.chosen[i] ? "check" : "circle-help", 28)))));
 }
 
-const CHOICES = { ...PARTY, ...GAMES, kelime: ["Günün kelimesi", "Tek başına, günde bir kez"] };
+const CHOICES = { ...PARTY, ...GAMES, turnuva: ["Turnuva", "4-16 kişi, yenilen elenir"], kelime: ["Günün kelimesi", "Tek başına, günde bir kez"] };
 /** Oyun ve rakip seçtirir. Özel sohbette rakip bellidir. want: "/oyun çiz" gibi yazılan ad. */
 export function startGameModal(channelId, opponentId, want = "") {
   const ch = channel(channelId); if (!ch) return;
   const s = serverOf(ch);
   const wanted = fold(want.trim()), named = wanted && Object.keys(CHOICES).find(k => fold(CHOICES[k][0]).startsWith(wanted) || fold(CHOICES[k][0]).includes(` ${wanted}`));
-  let game = opponentId ? "xox" : named || "ciz", rounds = 2, category = "", opponent = opponentId || (ch.kind === "dm" ? dmPeer(ch).id : null), people = null;
+  let game = opponentId ? "xox" : named || "ciz", rounds = 2, minutes = 0, target = 1, of = "satranc", category = "", opponent = opponentId || (ch.kind === "dm" ? dmPeer(ch).id : null), people = null;
   const list = h("div.sel-list.opponents", { role: "radiogroup", "aria-label": "Rakip" });
   const search = h("input.input", { type: "search", placeholder: "Rakip ara", "aria-label": "Rakip ara", oninput: () => draw() });
   const option = (id, face, title, text) => h("label.opponent", null, h("input", { type: "radio", name: "rakip", checked: opponent === id, onchange: () => { opponent = id; } }), face, h("span.grow", null, h("b.ellipsis", null, title), h("small.ellipsis", null, text)), icon("check", 17));
@@ -114,19 +127,22 @@ export function startGameModal(channelId, opponentId, want = "") {
     search.hidden = (people?.length || 0) < 7;
     fill(list, !q && option(null, h("span.game-seat", null, icon("users", 17)), "Herkese açık", "Kanaldan ilk katılan rakibin olur"), found.map(u => option(u.id, avatar(u, 34, { status: true }), display(u, s?.id).name, `@${u.username}`)), q && !found.length && h("p.muted.sel-none", null, "Kimse bulunamadı."));
   }
-  const cards = h("div.game-cards", { role: "radiogroup", "aria-label": "Oyun" }, Object.entries(opponentId ? GAMES : CHOICES).map(([k, [title, text]]) => h("label.game-choice", null, h("input", { type: "radio", name: "oyun", checked: k === game, onchange: () => { game = k; drawExtra(); } }), h("span.game-thumb", { class: k, "aria-hidden": "true" }, thumb(k)), h("b", null, title), h("small", null, text))));
+  const cards = h("div.game-cards", { role: "radiogroup", "aria-label": "Oyun" }, Object.entries(opponentId ? GAMES : CHOICES).filter(([k]) => k !== "turnuva" || s).map(([k, [title, text]]) => h("label.game-choice", null, h("input", { type: "radio", name: "oyun", checked: k === game, onchange: () => { game = k; drawExtra(); } }), h("span.game-thumb", { class: k, "aria-hidden": "true" }, thumb(k)), h("b", null, title), h("small", null, text))));
   const extra = h("div.col");
   const categories = select([["", "Karışık"]], "", v => { category = v; });
   api.get("/party/categories").then(list => add(categories, list.map(c => h("option", { value: c }, c)))).catch(console.error); // karışık yine oynanır
+  const pace = k => [["satranc", "tavla"].includes(k) && h("div.field", null, h("span.field-label", null, "Kişi başına süre"), segmented([[0, "Süresiz"], [3, "3 dk"], [5, "5 dk"], [10, "10 dk"]], minutes, v => { minutes = v; }, "Kişi başına süre")),
+    k === "tavla" && h("div.field", null, h("span.field-label", null, "Kaç sayıya"), segmented([[1, "1"], [3, "3"], [5, "5"]], target, v => { target = v; }, "Kaç sayıya"), h("small", null, "Mars iki sayıdır."))];
   function drawExtra() {
+    if (game === "turnuva") return fill(extra, field("Oyun", select(Object.entries(GAME_NAMES), of, v => { of = v; drawExtra(); })), pace(of), h("p.muted", null, "Kanala kayıt kartı düşer. En az 4 kişi olunca başlatırsın, maçlar sırayla kendiliğinden açılır."));
     if (game === "kelime") return fill(extra, h("p.muted", null, "Kendi sayfasında açılır. Bitirince sonucunu istediğin sohbette paylaşabilirsin."));
-    if (PARTY[game]) return fill(extra, game === "ciz" ? h("div.field", null, h("span.field-label", null, "Tur sayısı"), segmented([[1, "1"], [2, "2"], [3, "3"], [4, "4"]], rounds, v => { rounds = v; }, "Tur sayısı"), h("small", null, "Her turda herkes bir kez çizer.")) : field("Kategori", categories),
-      h("p.muted", null, `Kanala bir davet kartı düşer. ${game === "ciz" ? "2-10 kişiyle oynanır" : "En çok 30 kişi katılır, tek başına da oynanır"}. Herkes gelince sen başlatırsın.`));
-    fill(extra, ch.kind === "dm" ? h("p", null, `Rakibin: ${user(opponent).name}`) : [h("h3", null, "Rakip"), search, list]);
+    if (PARTY[game]) return fill(extra, game !== "bilgi" ? h("div.field", null, h("span.field-label", null, game === "ciz" ? "Tur sayısı" : "El sayısı"), segmented([[1, "1"], [2, "2"], [3, "3"], [4, "4"]], rounds, v => { rounds = v; }, "Tur sayısı"), h("small", null, game === "ciz" ? "Her turda herkes bir kez çizer." : "Eli bitiren 100 puan alır, ötekilerin puanı elinde kalan karta göredir.")) : field("Kategori", categories),
+      h("p.muted", null, `Kanala bir davet kartı düşer. ${game === "ciz" ? "2-10 kişiyle oynanır" : game === "curcuna" ? "2-8 kişiyle oynanır" : "En çok 30 kişi katılır, tek başına da oynanır"}. Herkes gelince sen başlatırsın.`));
+    fill(extra, pace(game), ch.kind === "dm" ? h("p", null, `Rakibin: ${user(opponent).name}`) : [h("h3", null, "Rakip"), search, list]);
   }
   drawExtra();
-  modal({ title: "Oyun başlat", body: [cards, extra],
-    actions: [{ label: "Vazgeç" }, { label: "Oyunu başlat", kind: "primary", icon: "swords", run: () => game === "kelime" ? go("kelime") : PARTY[game] ? api.post(`/channels/${channelId}/party`, { game, rounds, category: game === "bilgi" ? category : null }) : api.post(`/channels/${channelId}/games`, { game, opponent }) }] });
+  modal({ title: "Oyun başlat", size: "large", body: [cards, extra],
+    actions: [{ label: "Vazgeç" }, { label: "Oyunu başlat", kind: "primary", icon: "swords", run: () => game === "kelime" ? go("kelime") : game === "turnuva" ? api.post(`/channels/${channelId}/cup`, { game: of, minutes, target }) : PARTY[game] ? api.post(`/channels/${channelId}/party`, { game, rounds, category: game === "bilgi" ? category : null }) : api.post(`/channels/${channelId}/games`, { game, opponent, minutes, target }) }] });
   if (ch.kind === "dm") return;
   draw();
   const others = list => { people = list.filter(u => u.id !== S.me.id); draw(); };
@@ -136,6 +152,7 @@ export function startGameModal(channelId, opponentId, want = "") {
 }
 function thumb(kind) {
   if (PARTY[kind]) return icon(PARTY[kind][2], 34);
+  if (HEAVY[kind]) return icon({ satranc: "chess-knight", tavla: "dices", turnuva: "trophy" }[kind], 34);
   if (kind === "kelime") return [2, 0, 1, 1, 2, 0, 2, 2, 2].map(x => h("i", { class: ["none", "near", "hit"][x] }));
   if (kind === "xox") return [cross(), ring(), ring(), null, cross(), null, ring(), null, cross()].map(x => h("i", null, x));
   if (kind === "connect4") return [null, null, 0, null, 0, 1, 1, null, 0, 1, 0, 1].map(x => h("i", { class: x === null ? "" : `p${x}` }));

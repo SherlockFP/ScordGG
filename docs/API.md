@@ -6,7 +6,7 @@ Kimlik doğrulama: `scord_session` HttpOnly çerezi. JSON gövdesi en çok 1 MB.
 
 ## Biçimler
 
-- **User** `{id, username, name, avatar, accent, status: online|idle|dnd|offline, custom:{emoji,text}, activity: null | {type:"voice", name, channel_id} | {type:"game"|"listen"|..., name}}` (`activity` = içinde olduğu ses kanalı ya da kullanıcının elle girdiği etkinlik; `quiet_until`: odak saatinin bitişi (ms) ya da null; `bot:true` yalnızca demo botlarında bulunur, bkz. bots.py)
+- **User** `{id, username, name, avatar, accent, status: online|idle|dnd|offline, custom:{emoji,text}, activity: null | {type:"voice", name, channel_id} | {type:"game"|"listen"|..., name}, look: null | {frame?,name?,card?,enter?,bubble?}}` (`look` = koleksiyondan takılanların kimlikleri; `activity` = içinde olduğu ses kanalı ya da kullanıcının elle girdiği etkinlik; `quiet_until`: odak saatinin bitişi (ms) ya da null; `bot:true` yalnızca demo botlarında bulunur, bkz. bots.py)
 - **Me** = User + `{banner, bio, pronouns, birthday:"MM-DD"|"", dm_policy: everyone|friends, settings:{}, focus:null|{until,allow}}` (status burada seçilen değer; `invisible` olabilir)
 - **Profile** = User + `{banner,bio,pronouns,birthday,created_at,relation:kind|null,note,mutual_servers:[{id,name,icon}],mutual_friends:[User],posts:int,badges:[{id,at}]}`
 - **Role** `{id,name,color,position,perms,hoist,is_default}`
@@ -73,7 +73,7 @@ Paylaşım bağlantıları: `/i/KOD` sunucu daveti, `/u/kullanici` arkadaş ekle
 
 ### messages.py `/api`
 - `GET /channels/{id}/messages?before=&after=&around=&limit=50&thread=` → `{messages:[artan sırada], more_before, more_after}` (thread verilmezse konu içi mesajlar gelmez)
-- `POST /channels/{id}/messages {content,reply_to?,thread_id?,attachments?:[{url,w?,h?}],nonce?,voice?:{duration,wave},draft?:bool}` → Message (`draft`: yazma kutusundan gidiyor, bekleyen taslak da silinir)
+- `POST /channels/{id}/messages {content,reply_to?,thread_id?,attachments?:[{url,w?,h?}],nonce?,voice?:{duration,wave},effect?,draft?:bool}` → Message (`effect`: konfeti, havai, kalp, kar, balon, simsek, fisilti, carpma, dev; `meta.effect` olarak saklanır, kişi başına dakikada 6, aşılırsa 429. `fisilti` metni bildirimde, hatırlatıcıda ve yanıt önizlemesinde görünmez; mesajın kendisinde vardır, gizlilik değil nezakettir. `draft`: yazma kutusundan gidiyor, bekleyen taslak da silinir)
 - `PATCH /messages/{id} {content}` · `DELETE /messages/{id}` · `GET /messages/{id}/edits` → `[{content,at}]` · `PUT|DELETE /messages/{id}/reactions/{emoji}` (emoji URL-encoded) · `PUT|DELETE /messages/{id}/pin` · `GET /channels/{id}/pins`
 - `POST /channels/{id}/read {message_id}` · `POST /servers/{id}/read` (tümü) · `GET /search?q=&server_id=&channel_id=&from=&has=image|file|link|voice&before=` → `{messages,more}`
 - `POST /channels/{id}/polls {question,options,multi,hours?}` → Message · `PUT /messages/{id}/vote {options:[i]}` (boş=geri çek) · `POST /messages/{id}/close-poll`
@@ -125,6 +125,9 @@ Yer bilgisi `{channel_id, server_id, where, peer}`: `where` kişinin gözünden 
 - `GET /gifs?q=` → `[{url,preview,title}]`; `GET /config` → `{ice:[RTCIceServer], turn:bool, gifs:bool, max_upload:bayt}`
 
 ### progress.py `/api`
+- Görevler: `GET /me/quests` → `{day,next_at,now,stars,items:[{id,text,icon,path|null,goal,progress,done,minutes,reward}],fresh:[id]}`. Günde üç görev, Türkiye günüyle; ilerleme veritabanındaki olaylardan (ses süresi ve birkaç istek `day_counts` tablosundan) okunur. İlerleyince aynı biçimde `quests` olayı gelir, `fresh` o an bitenlerdir. Yeni görev: `scord/quests.py` `QUESTS`.
+- Koleksiyon: `GET /cosmetics` → `{stars,worn:{tür:kimlik},items:[{id,kind: frame|name|card|enter|bubble,name,price,badge|null,owned}]}` · `POST /cosmetics/{id}` yıldızla açar · `PUT /me/look {tür: kimlik|null}` takar, çıkarır (yalnızca gönderilen türler değişir) → takılanlar. Yıldız yalnızca görevlerden gelir.
+- `GET /me/recap?period=YYYY|YYYY-MM` → yalnızca isteyenin kendi verisinden özet: `{period,periods,until,messages,active_days,top_day,hours:[24],people:[{user,count}],places:[{name,server,count}],loved,reactions_got,emojis,games,words,voice_minutes,badges,quests,friends}`. Artık göremediği kanallar çıkmaz.
 - `GET /me/badges` → `[{id,at|null,goal,progress}]`. Kimlikler: `sunucu, gonderi, etkinlik, galip, mesaj100, mesaj1000, seri7, seri30, seri100, gece, eski`. Hepsi veritabanındaki olaylardan türetilir; hak edilen rozet olay anında bildirimle, eskiden hak edilmiş olan profil açılınca sessizce verilir.
 - Seri uçları yoktur: `ready.streaks` ve `streak` olayı yeter. 7, 30, 100, 200, 365, 500 ve 1000. günde sohbete `system` mesajı (`meta={event:"streak",count}`) düşer.
 
@@ -141,11 +144,20 @@ Yer bilgisi `{channel_id, server_id, where, peer}`: `where` kişinin gözünden 
 - xox: board 9 hücre `null|0|1` (players dizini), move 0–8. connect4: 42 hücre (6 satır × 7 sütun, satır satır yukarıdan), move sütun 0–6. İkisinde de bitince `line:[hücre]`.
 - rps: move `tas|kagit|makas`; iki taraf seçene dek `meta.chosen=[bool,bool]`, sonra `meta.moves=[a,b]`. 3'e ulaşan kazanır: `score:[n,n]`, `rounds:[[a,b]]`.
 
+**Satranç ve tavla** aynı uçları kullanır. Kurulurken `minutes: 0|3|5|10` (kişi başına), tavlada `target: 1|3|5`. Yapılabilecek hamleler `meta.legal` içindedir, istemci kural bilmez. Ortak alanlar: `options, clock:[ms,ms]?, at` (yazıldığı an, sunucu saati)`, deadline, ply, reason` (`mat|pat|tekrar|elli|malzeme|anlasma|pes|sure|terk|mars|toplama`); saatsiz oyunda beraberlik teklifi ve hamleyi geri alma `deadline`ı uzatmaz; hiç başlamadan süresi dolan oyun `state: cancelled`. Saat iki taraf da ilk hamlesini yapınca işler, süresiz oyunda hamle başına 24 saat vardır (`referee.py`).
+- Satranç (`chess.py`, `players[0]` beyaz): `move: "e2e4"|"e7e8q"|"berabere"` (teklif ya da kabul)`|"ret"|"pes"`; `meta={fen, moves:[uci], san:[..], check, offer: taraf|null}`. Üç tekrar, elli hamle ve yetersiz taş kendiliğinden berabere biter.
+- Tavla (`tavla.py`, 24 hane; `players[0]` artı sayılar, 23'ten 0'a): `move: "zar"|"12/7"|"bar/20"|"3/off"|"geri"|"pes"`; `meta={points, bar, off, dice, left, steps:[[nereden,nereye,zar,kırdı]], roller, stuck, opening, score, target, hands}`. Mars iki sayıdır.
+
+### cup.py `/api`: turnuva
+`POST /channels/{id}/cup {game: xox|connect4|rps|satranc|tavla, minutes?, target?}` (yalnızca sunucu kanalı) · `POST /messages/{id}/cup/join|leave|start|cancel` (`start` ve `cancel`: kuran ya da MANAGE_MESSAGES; sürerken `leave` çekilmektir) · `GET /messages/{id}/game` → `{message, now}` herhangi bir oyun mesajı ve sunucu saati.
+`meta={game:"turnuva", of, options, host, players, gone, state, winner, rounds:[[{a,b,winner,message,draws}]]}`; kişi yerine `0` boş ya da gelmemiş, `null` daha belli değil. Maçlar turnuva mesajının konusunda `meta.cup` taşıyan sıradan oyunlardır (yazarı yoktur, rövanşı olmaz, hamle başına 10 dakika). Berabere biten maç taraflar değişerek yinelenir, ikinci beraberlikten sonra taş kağıt makas oynanır. Maçı açılana `game {cup:true, match}` bildirimi gider.
+
 ### party.py `/api`: topluca oynananlar
 Lobi ve sonuç mesajda (`kind=game`), süren oyun sunucunun belleğindedir; sunucu yeniden başlarsa süren oyun `cancelled` olur.
-`meta={game: ciz|bilgi, players:[id] (ilki kuran), state: waiting|playing|done|cancelled, rounds (ciz) | category|null (bilgi), results?:[{id,score,rank}], rematch?}`.
+`meta={game: ciz|bilgi|curcuna, players:[id] (ilki kuran), state: waiting|playing|done|cancelled, rounds (ciz, curcuna) | category|null (bilgi), results?:[{id,score,rank}], rematch?}`.
 - `GET /party/categories` → [ad] · `POST /channels/{id}/party {game, rounds?:1-5, category?}` → Message · `POST /messages/{id}/party/join` (oyun sürerken de olur) · `/leave` (kuran ayrılırsa sıradaki kurucu sayılır) · `/start` (yalnızca kuran; ciz en az 2, bilgi 1 kişi) · `/again` → aynı ayarlarla yeni lobi, başkası açtıysa o. En çok ciz 10, bilgi 30 kişi.
 - Canlı kısım WebSocket'tedir: istemci `party_open {message_id}` gönderir, `party` durumunu alır; `party_close` ya da kopunca "bağlı değil" sayılır ama oyundan çıkmaz. Kopan çizeni 12 saniye bekler.
+- **Curcuna** (`curcuna.py`, 2-8 kişi, başlayınca katılınmaz): istemci `curcuna_play {message_id, card, suit?}`, `curcuna_take`, `curcuna_pass`, `curcuna_call`, `curcuna_catch` gönderir. Kart: takım (`n c y a`, takımsız `*`) + değer (`1-9`, `d` dur, `o` dön, `i` +2, `h` takım seç, `k` takım seç +4). `party` durumu `{hand, can, drawn, counts, up, top, suit, pending, way, deck, called, risk, event, shown?}` taşır; `hand` ve `can` yalnızca kişinin kendisinindir. Tur 30 saniye, bağlı olmayanınki 6 saniyedir.
 - Puan: doğruya `100 + 200 × kalan süre oranı`; çizene en çok 150, bilenlerin oranınca.
 
 ### daily.py `/api`: Günün Kelimesi
@@ -164,6 +176,24 @@ Durum bellektedir, ses sunucudan geçmez: tarayıcılar YouTube'u kendi oynatıc
 - `PUT /channels/{id}/scene {scene: kafe|kamp|toplanti|uzay|balkon|null}` (MANAGE_CHANNELS, yalnızca ses kanalı) → Channel. Masa görünümünün odadaki sahnesi, `Channel.scene` alanında durur; kişi `tableScene` tercihiyle kendinde başkasını seçebilir.
 - `PUT /servers/{id}/voice-rules {replay,own_sounds}` (MANAGE_SERVER ya da TIMEOUT) → aynısı. Satır yoksa ikisi de açıktır. `replay:false` açık olan herkeste "Ne dedi?" bayrağını hemen söndürür, istemci tamponunu siler.
 
+### availability.py `/api`: müsaitlik bulucu
+Mesaj `kind=plan`, `meta={title, days:[ms] (her günün ilk saati, en çok 7), hours:1-24, picked: null|{start,event_id|null}}`. Saatler mutlak zamandır. `cells` gün gün, saat saat `"0101..."`.
+- `POST /channels/{id}/availability {title,days,hours}` → Message · `GET /messages/{id}/availability` → `{people:[{user,cells}]}` · `PUT /messages/{id}/availability {cells}` (hepsi 0 ise siler; seçildiyse ya da günleri geçtiyse 409)
+- `POST /messages/{id}/availability/pick {start}` → Message: tabloyu açan ya da MANAGE_MESSAGES/MANAGE_EVENTS. Seçende MANAGE_EVENTS varsa etkinlik de açılır.
+
+### capsules.py `/api`: zaman kapsülü
+- `POST /channels/{id}/capsules {content,attachments?:[{url,w?,h?}] (4, görsel ya da video),open_at}` → Message (`kind=capsule`, `meta={open_at,opened}`; 1 dakika - 5 yıl, kişi başı 50 kapalı) · `DELETE /capsules/{mesaj}` yalnızca yazan, açılmadan.
+- İçerik açılana dek yalnızca `capsules` tablosundadır; yazana bile hiçbir yanıtta gitmez. Zamanı gelince üç saniye içinde `message_update` (içerik, ekler) ve `system` mesajı (`event:"capsule"`) gelir.
+
+### albums.py `/api`: ortak albümler
+Albüm bir sohbete bağlıdır: kanalı gören görür, SEND ve ATTACH yetkisi olan ekler. Sohbette 50 albüm, albümde 500 fotoğraf; dosyalar yükleyenin kotasındadır.
+- `GET /channels/{id}/albums` → `[{id,channel_id,name,by,covers:[url],count,editable}]` (sunucuda görülebilen öteki kanallarınki de) · `POST /channels/{id}/albums {name}` · `PATCH|DELETE /albums/{id}` (açan ya da MANAGE_MESSAGES)
+- `GET /albums/{id}` → albüm + `items:[{id,url,w,h,caption,by,created_at,editable}]` · `POST /albums/{id}/items {items:[{url,w?,h?}] (20), message_id?}` → `{added}`. `message_id` ile o mesajın fotoğrafı eklenir; albümü görenlerin hepsi mesajı da görebilmelidir (fotoğrafın sahibi serbest). Başkasınınki mesajla birlikte silinir.
+- `PATCH /album-items/{id} {caption}` · `DELETE /album-items/{id}`: ekleyen, dosyanın sahibi ya da MANAGE_MESSAGES.
+
+### decide.py `/api`
+`POST /channels/{id}/decide {type: wheel|who, title?, options?:[2-24], users?:[2-24]}` → Message (`kind=roll`, `meta={type,title,options,users,result: dizin}`). Sonucu sunucu `secrets` ile seçer.
+
 ### media.py
 `POST /api/uploads` ham gövde, başlıklar `Content-Type`, `X-Filename` (encodeURIComponent) → `{url,name,size,type}` (en çok 25 MB) · `DELETE /api/uploads/{id}` (vazgeçilen ya da düzenlenip değiştirilen dosya; yalnızca yükleyen, kullanılıyorsa durur) · `GET /uploads/{id}` (Range destekli; görsel/ses/video dışındakiler indirme olarak)
 
@@ -177,6 +207,7 @@ Bağlanınca `ready {config,me,servers:[Server],dms:[Channel],relations:[{kind:f
 - `server_add Server` · `server_update {id, ...değişen alanlar}` · `server_remove {id,reason: left|kicked|banned|deleted}` · `server_refresh Server` (rol/yetki/kanal görünürlüğü değişince kişiye özel tam hal)
 - `channel_create Channel` · `channel_update Channel` · `channel_delete {id,server_id}` (özel sohbetler için de; oluşturma kişiye özel haldedir) · `channels_order {server_id,items:[{id,category,position}]}`
 - `member_add {server_id,member}` · `member_update {server_id,member}` · `member_remove {server_id,user_id}` · `emojis {server_id,emojis}`
+- `availability {message_id,user,cells}` · `album {channel_id,server_id,id}` (albüm değişti, yeniden alın) · `ambience {channel_id,state:null|{levels:{yagmur|somine|kafe|tren|deniz:0-100},by:User}}` (oda havası; odadakilere ve yeni katılana). İstemci `ambience {levels|null}` gönderir: odada olmalı; başkasının ayarını o odadayken yalnızca MUSIC ya da MOVE değiştirir, oda boşalınca silinir
 - `event_update {server_id,event}` · `event_delete {server_id,id}` · `story Story` · `story_delete {id}` · `post Post` (arkadaşlara; akışta "yeni gönderi" için) · `post_update {id,likes,comments}` · `post_delete {id}`
 - `dm_rtc {from,channel_id,sid,data}` (doğrudan dosya gönderimi, bkz. Kişiden kişiye)
 - Ses: `voice {channel_id,states:[VoiceState]}` · `voice_joined {channel_id,peers:[userId],session}` (yalnızca katılana) · `voice_kicked {reason: moved|elsewhere|removed, channel_id, by?:User|null}` (`by` taşıyan ya da çıkaran yetkili) · `voice_muted {channel_id,muted,by:User}` (yalnızca susturulana: bir yetkili mikrofonunu kapattı ya da açtı) · `voice_stop {channel_id,what:screen|video,by:User}` (yetkili yayını ya da kamerayı durdurdu; istemci yakalamayı bırakır) · `rtc {from,channel_id,data}` · `sound {channel_id,user_id,sound,url?,name?}` (`sound` hazır sesin adı ya da yüklenmiş ses için `c<id>`; ikincisinde `url` ve `name` da gelir) · `sounds {server_id|null}` (liste değişti, yeniden alın) · `call {channel_id,from:User}` (özel sohbette arama başladı) · `call_end {channel_id}` · `call_busy {channel_id,user}` (arayana: aranan başka bir seste, telefonu yine çalıyor) · `watch {channel_id,state|null,now}` · `voice_emoji {channel_id,user_id,emoji}`

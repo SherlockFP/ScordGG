@@ -1,4 +1,5 @@
 // Ses sahnesi: kutucuklar, ekran odağı, denetim çubuğu, tepkiler.
+import { entrance, named } from "../decor.js";
 import { PERM, S, can, channel, channelName, emit, on, pref, relation, setPref, user, display } from "../store.js";
 import { reconnect, send } from "../socket.js";
 import { GLIDE, animate } from "../motion.js";
@@ -18,6 +19,7 @@ import { mic } from "./mic.js";
 import { board as drawing, boardView, toggleBoard } from "./board.js";
 import { watchPlayer, watchQueue, watching } from "./watch.js";
 import { botOf } from "../music.js";
+import { openAmbience } from "../together.js";
 import { botTile, openMusic } from "../views/music.js";
 import { beginScreen, joinVoice, leaveVoice, ringing, setUserVolume, toggleCamera, toggleDeaf, toggleMute, toggleScreen } from "../views/voice.js";
 
@@ -114,7 +116,7 @@ export function voiceStage(ch) {
     watch: control("vs-wide", e => watchQueue(e.currentTarget)), music: control("vs-wide", () => openMusic("ekle")), replay: control("vs-wide", e => replayPop(e.currentTarget)), mini: control("vs-wide vs-mid", () => toggleMini()), draw: control("vs-wide", () => toggleBoard()), size: control("vs-wide", () => resize()), full: control("vs-wide", () => fullscreen()),
     more: control("vs-narrow", e => { const at = e.currentTarget; menu(at, [
       { label: V.deaf ? "Sesi aç" : "Sağırlaştır", icon: V.deaf ? "headphones" : "headphone-off", run: toggleDeaf }, { label: "Ses efektleri", icon: "music", run: () => soundboard(at) },
-      { label: "Birlikte izle", icon: "tv", run: () => watchQueue(at) }, { label: "Müzik çal", icon: "disc-3", run: () => openMusic("ekle") }, { label: V.replay ? "Ne dedi? Tekrar dinle" : "Ne dedi?", icon: "history", run: () => replayPop(at) }, { label: drawing.open ? "Tahtayı kapat" : "Çizim tahtası", icon: "brush", run: toggleBoard }, { label: el.classList.contains("expanded") ? "Sohbeti göster" : "Sahneyi büyüt", icon: "message-square-text", run: resize }, canMini && { label: "Mini pencere", icon: "picture-in-picture-2", run: toggleMini },
+      { label: "Birlikte izle", icon: "tv", run: () => watchQueue(at) }, { label: "Müzik çal", icon: "disc-3", run: () => openMusic("ekle") }, { label: "Ortam sesleri", icon: "waves", run: () => openAmbience() }, { label: V.replay ? "Ne dedi? Tekrar dinle" : "Ne dedi?", icon: "history", run: () => replayPop(at) }, { label: drawing.open ? "Tahtayı kapat" : "Çizim tahtası", icon: "brush", run: toggleBoard }, { label: el.classList.contains("expanded") ? "Sohbeti göster" : "Sahneyi büyüt", icon: "message-square-text", run: resize }, canMini && { label: "Mini pencere", icon: "picture-in-picture-2", run: toggleMini },
       document.fullscreenEnabled && { label: "Tam ekran", icon: "maximize", run: fullscreen }], { side: "top" }); }),
     leave: control("vc-leave", () => leaveVoice()),
   };
@@ -194,6 +196,7 @@ export function voiceStage(ch) {
       onclick: e => { if (table?.click(t, node, e)) return; if (t.kind !== "ring" && !e.target.closest("button")) { focus = focus === t.key || focus === null && auto === t.key && !table ? "" : t.key; layout(); } },
       onkeydown: e => { if (e.target === node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); node.click(); } },
       oncontextmenu: e => { if (!me) userMenu(e, t.id, ch.server_id); } }, avatar(user(t.id), 88), video || null, label, meta || null, tools);
+    if (screen) emit("voice:tile", { node, id: t.id });
     return node;
   }
   function paintTile(t, node) {
@@ -202,7 +205,7 @@ export function voiceStage(ch) {
     const u = display(user(t.id), ch.server_id), me = t.id === S.me.id, name = node.querySelector(".tile-name"), video = node.querySelector("video"), s = t.s;
     const marks = t.kind === "user" ? [s.force_muted ? "shield" : s.muted ? "mic-off" : null, s.deaf && "headphone-off", !me && pref("localMuted")[t.id] && "volume-x", s.lean && "ear", s.replay && "history"].filter(Boolean) : t.kind === "screen" ? ["monitor-up"] : [];
     const text = t.kind === "screen" ? (me ? "Senin yayının" : `${u.name} yayında`) : t.kind === "ring" ? `${u.name} aranıyor…` : u.name, sig = text + marks;
-    if (node.dataset.sig !== sig) { node.dataset.sig = sig; node.setAttribute("aria-label", text); fill(name, marks.map(m => { const i = icon(m, 14); if (m === "history" || m === "ear") i.classList.add("calm"); return i; }), h("span.ellipsis", null, text)); }
+    if (node.dataset.sig !== sig) { node.dataset.sig = sig; node.setAttribute("aria-label", text); fill(name, marks.map(m => { const i = icon(m, 14); if (m === "history" || m === "ear") i.classList.add("calm"); return i; }), h("span.ellipsis", t.kind === "user" && named(u), text)); }
     if (t.kind === "screen") { const b = node.querySelector('[aria-label="Klip"]'); b?.classList.toggle("on", V.clip === t.id); if (b) b.hidden = !clipAllowed(t.id); }
     if (video && video.srcObject !== (t.stream || null)) { video.srcObject = t.stream || null; video.hidden = !t.stream; if (t.stream) video.play().catch(() => {}); }
     node.classList.toggle("has-video", !!t.stream); node.classList.toggle("mirror", me && t.kind === "user" && t.stream?.getVideoTracks()[0]?.getSettings().facingMode !== "environment");
@@ -238,7 +241,7 @@ export function voiceStage(ch) {
     for (const [key, node] of tiles) if (!keys.has(key)) { if (key === "watch") { player.destroy(); player = null; } if (key === "board") { canvas.destroy(); canvas = null; } tiles.delete(key); if (focus === key) focus = null; leave(node); }
     for (const t of list) {
       let node = tiles.get(t.key);
-      if (!node) { node = makeTile(t); node.classList.add("enter"); tiles.set(t.key, node); board.append(node); if (t.kind === "screen" && focus === "") focus = null; }
+      if (!node) { node = makeTile(t); node.classList.add("enter"); tiles.set(t.key, node); board.append(node); if (t.kind === "user" && (order.length ? t.id !== S.me.id : t.id === S.me.id && Date.now() - V.since < 4000)) entrance(node, user(t.id)); if (t.kind === "screen" && focus === "") focus = null; }
       paintTile(t, node);
     }
     order = list; layout();
@@ -304,7 +307,7 @@ export function voiceStage(ch) {
   function pop({ message: m, server_id }) {
     if (m.channel_id !== ch.id || !server_id || view !== "live" || m.author.id === S.me.id || m.kind === "system" || relation(m.author.id) === "blocked") return;
     if (!el.classList.contains("expanded") && document.fullscreenElement !== el) return;
-    const text = [...(plain(m.content) || "Bir ek gönderdi")], b = h("button.vs-pop", { type: "button", onclick: async () => {
+    const text = [...(m.meta?.effect === "fisilti" ? "Fısıltı gönderdi" : plain(m.content) || "Bir ek gönderdi")], b = h("button.vs-pop", { type: "button", onclick: async () => {
       if (document.fullscreenElement) await document.exitFullscreen();
       if (el.classList.contains("expanded")) resize();
       pops.replaceChildren(); emit("chat:focus", {});

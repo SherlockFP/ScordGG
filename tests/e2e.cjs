@@ -184,6 +184,26 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     await berk.fill(".party-guess input", word); await berk.press(".party-guess input", "Enter"); await ayse.locator(".party-answer", { hasText: word }).waitFor();
     for (const p of [ayse, berk]) { await p.keyboard.press("Escape"); await p.locator(".party").waitFor({ state: "detached" }); }
   });
+  await step("mesaj efekti iki tarafta oynar, bitince tuvali kalkar", async () => {
+    await berk.goto(`${URL}/#/k/${text}`); await berk.bringToFront(); await berk.waitForSelector(".composer textarea"); await berk.waitForTimeout(600);
+    await ayse.api("POST", `/channels/${text}/messages`, { content: "Kazandık", effect: "konfeti" });
+    await berk.locator(".fx-canvas").waitFor({ state: "attached" }); await berk.locator(".fx-canvas").waitFor({ state: "detached", timeout: 12000 });
+  });
+  await step("satranç: tıklanan hamle karşıda görünür, kurala uymayan gitmez, pes eden kaybeder", async () => {
+    const other = (await berk.api("GET", "/auth/me")).id, { id } = await ayse.api("POST", `/channels/${text}/games`, { game: "satranc", opponent: other, minutes: 5 }), card = p => p.locator(`.game-card[data-game="${id}"]`);
+    await ayse.bringToFront(); await card(ayse).locator('[data-sq="52"]').click(); await ayse.waitForTimeout(150); await card(ayse).locator('[data-sq="36"]').click(); await card(berk).locator("footer", { hasText: "Sıra sende" }).waitFor();
+    assert.equal((await ayse.api("GET", `/messages/${id}/game`)).message.meta.moves.join(), "e2e4"); assert.ok((await berk.evaluate(id => fetch(`/api/messages/${id}/move`, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"move":"e7e4"}' }).then(r => r.status), id)) === 422);
+    await ayse.shot("satranc"); await berk.api("POST", `/messages/${id}/move`, { move: "pes" }); await card(ayse).locator("footer", { hasText: "Kazandın" }).waitFor(); errors.splice(0, errors.length, ...errors.filter(e => !/^berk:.*422/.test(e)));
+  });
+  await step("görevler ve koleksiyon: üç görev gelir, takılan çerçeve karşıda görünür", async () => {
+    await ayse.goto(`${URL}/#/gorevler`); await ayse.locator(".qs-card").nth(2).waitFor(); await ayse.goto(`${URL}/#/koleksiyon`); await ayse.locator('.kol-item[data-id="yaprak"]').click(); await ayse.getByRole("button", { name: "Tak", exact: true }).click();
+    await berk.bringToFront(); await berk.locator('.msg .avatar .fr[data-fr="yaprak"]').first().waitFor({ state: "attached" }); await ayse.api("PUT", "/me/look", { frame: null });
+  });
+  await step("hızlı karar artı menüsünden açılır, çark iki tarafta aynı seçenekte durur", async () => {
+    await ayse.goto(`${URL}/#/k/${text}`); await ayse.bringToFront(); await ayse.locator(".composer .plus").click(); await ayse.locator(".menu button", { hasText: "Çark, plan" }).click(); await ayse.locator(".menu button", { hasText: "Hızlı karar ver" }).click();
+    await ayse.fill("dialog textarea", "Pizza\nDöner\nMantı"); await ayse.locator("dialog footer .primary").click(); for (const p of [ayse, berk]) await p.locator(".kr-card.done").waitFor({ timeout: 15000 });
+    assert.equal(await ayse.locator(".kr-result").textContent(), await berk.locator(".kr-result").textContent());
+  });
   await step("günün kelimesi, rozetler, rol paneli ve otomatik koruma", async () => {
     await ayse.goto(`${URL}/#/kelime`); await ayse.locator(".word-board").waitFor(); await ayse.keyboard.type("kalem"); await ayse.keyboard.press("Enter");
     await ayse.waitForFunction(() => document.querySelectorAll(".word-row:first-child .word-tile:is(.hit, .near, .none)").length === 5); await ayse.shot("gunun-kelimesi");
@@ -263,7 +283,7 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
   await step("kaçırdıkların, odakta özel arama, klip izni ve tercihler yenilemede kalır", async () => {
     const mod = (p, file, body) => p.evaluate(`import(document.querySelector("script[type=module]").src.replace("main.js", "") + "${file}").then(m => ${body})`), ids = { ayse: (await ayse.api("GET", "/auth/me")).id, berk: (await berk.api("GET", "/auth/me")).id };
     await ayse.goto(`${URL}/#/arkadaslar`); await berk.goto(`${URL}/#/k/${text}`); await berk.waitForSelector(".composer textarea"); await berk.api("POST", `/channels/${text}/messages`, { content: `<@${ids.ayse}> saat kaçta?` });
-    await ayse.evaluate(() => localStorage.setItem("scord_here_at", Date.now() - 5 * 36e5)); await ayse.bringToFront(); await ayse.reload(); await ayse.locator(".toast button", { hasText: "Özeti aç" }).click();
+    await ayse.bringToFront(); await ayse.evaluate(() => localStorage.setItem("scord_here_at", Date.now() - 5 * 36e5)); await ayse.reload(); await ayse.locator(".toast button", { hasText: "Özeti aç" }).click();
     await ayse.locator(".cu-item", { hasText: "saat kaçta?" }).click(); await ayse.locator(".msg", { hasText: "saat kaçta?" }).waitFor();
     await ayse.goto(`${URL}/#/`); await ayse.api("PUT", "/me/focus", { minutes: 30, allow: [`u${ids.berk}`] }); await ayse.locator(".me-row .focus-line").waitFor();
     await mod(berk, "views/voice.js", `void m.startCall(${dm})`); await ayse.locator("button", { hasText: "Yanıtla" }).click(); // özel arama: mikrofon kontrolü sorulmaz

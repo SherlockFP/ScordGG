@@ -56,7 +56,7 @@ export function askTime({ title, ok, at = Date.now() + 36e5, note, text = "", re
 }
 /** Hazır seçenekli menü. presets: [[etiket, ms]]; run(ms), other(): kendi zamanını seçmek isteyen için. */
 function timeMenu(anchor, title, presets, run, other, opts) {
-  menu(anchor, [{ title }, ...presets.map(([label, at]) => ({ label, hint: /\d:\d/.test(label) ? "" : timeOf(at), run: () => run(at) })), { label: "Başka bir zaman…", icon: "calendar", run: other }], opts);
+  menu(anchor, [...opts?.first || [], { title }, ...presets.map(([label, at]) => ({ label, hint: /\d:\d/.test(label) ? "" : timeOf(at), run: () => run(at) })), { label: "Başka bir zaman…", icon: "calendar", run: other }], opts);
 }
 
 // ── Hatırlatıcılar ──
@@ -77,10 +77,10 @@ export async function remindText(parsed, text) {
 
 // ── Zamanlama ──
 /** Mesajı ne zaman göndereceğini sorar; run(ms). */
-export function scheduleMenu(anchor, run) {
+export function scheduleMenu(anchor, run, first) {
   const evening = atHour(20);
   timeMenu(anchor, "Mesajı zamanla", [["1 saat sonra", Date.now() + 36e5], ...(evening > Date.now() + 36e5 ? [["Bu akşam 20:00", evening]] : []), ["Yarın 09:00", atHour(9, 1)]],
-    run, async () => { const r = await askTime({ title: "Mesajı zamanla", ok: "Zamanla" }); if (r) run(r.at); }, { side: "top" });
+    run, async () => { const r = await askTime({ title: "Mesajı zamanla", ok: "Zamanla" }); if (r) run(r.at); }, { side: "top", first });
 }
 function editScheduled(s) {
   const time = h("input.input", { type: "datetime-local", value: localInput(Math.max(s.at, Date.now() + 6e5)), min: localInput(Date.now()), required: true });

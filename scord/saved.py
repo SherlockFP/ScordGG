@@ -122,6 +122,8 @@ async def cancel(reminder_id: int, me: Me):
 def preview(m) -> str:
     if m["content"].startswith("<sticker:"):
         return "Çıkartma"
+    if json.loads(m["meta"]).get("effect") == "fisilti":
+        return "Fısıltı"
     return m["content"][:200] or ("Sesli mesaj" if m["kind"] == "voice" else "Dosya")
 
 
