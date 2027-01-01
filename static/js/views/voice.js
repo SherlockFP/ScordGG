@@ -48,6 +48,7 @@ export function toggleDeaf() {
 }
 const captureError = (e, what) => {
   if (e.name === "NotAllowedError") { if (what === "Kamera") toast("Kamera izni kapalı. Adres çubuğundaki site izinlerinden açabilirsin.", { kind: "error" }); return; } // ekran seçiminden vazgeçmek hata değildir
+  if (e.name === "OverconstrainedError") return toast("Seçtiğin yayın kaynağı açık değil. OBS'te Sanal Kamerayı başlat ya da kaynağı değiştir.", { kind: "error" });
   toast(e.name === "NotFoundError" ? `${what} bulunamadı.` : `${what} başlatılamadı. Başka bir uygulama kullanıyor olabilir.`, { kind: "error" });
 };
 const mayStream = () => {

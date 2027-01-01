@@ -359,8 +359,8 @@ export async function startCamera(facingMode) {
 }
 export function stopCamera() { stopCapture("cam"); publish(); }
 export async function startScreen() {
-  const room = V.channelId, fast = pref("screenFps") > 60;
-  const stream = await navigator.mediaDevices.getDisplayMedia({
+  const room = V.channelId, device = pref("screenDevice"), fast = !device && pref("screenFps") > 60;
+  const stream = device ? await navigator.mediaDevices.getUserMedia({ video: { ...shape("screen"), deviceId: { exact: device } } }) : await navigator.mediaDevices.getDisplayMedia({
     video: { ...shape("screen"), ...(fast && { frameRate: { ideal: Math.min(pref("screenFps"), CAPTURE_MAX) - 1 } }), cursor: "always" },
     audio: pref("screenAudio") && { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true }, // kendi sekmemizin sesi yankı yapmasın
     systemAudio: pref("screenAudio") ? "include" : "exclude", selfBrowserSurface: "exclude", surfaceSwitching: "include",

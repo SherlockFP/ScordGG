@@ -91,7 +91,7 @@ export const DEFAULTS = {
   voiceMode: "ses", pttKey: "Backquote", sensitivity: 35, quality: "yuksek", latency: "dusuk", userVolumes: {}, screenFps: 30,
   musicVolume: 50, musicDuck: false, duckAmount: 70, musicEq: { bass: 0, mid: 0, treble: 0 },
   emoticons: true, autoImages: false, translateOk: false, translateRead: "tr", translateTo: "en", voiceKeys: false, friendRequests: "everyone", // sonuncuyu sunucu da okur
-  screenSize: "1080p", screenMode: "oto", screenKbps: 0, screenAudio: true, screenQuick: false, camSize: "720p", camFps: 30, camQuick: false, // 0 kbps = otomatik; "Quick" pencereyi atlar
+  screenSize: "1080p", screenMode: "oto", screenKbps: 0, screenAudio: true, screenQuick: false, screenDevice: "", camSize: "720p", camFps: 30, camQuick: false, // 0 kbps = otomatik; "Quick" pencereyi atlar
   voiceFilter: "yok", selfPreview: true,
   leveling: false, replay: false, replayRate: 1, clipAllow: true, micChecked: false, miniCompact: false, localMuted: {}, hiddenCams: {}, // replay: "Ne dedi?"; localMuted, hiddenCams: {kişi: true}, yalnızca bende
   boardVolume: 100, soundLevels: {}, hotkeys: {}, // soundLevels: {ses: 0-100}; hotkeys: {eylem: "Ctrl+Shift+M"}, bkz. hotkeys.js

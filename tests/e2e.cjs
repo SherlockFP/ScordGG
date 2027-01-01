@@ -148,6 +148,11 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     await berk.bringToFront(); await berk.goto(`${URL}/#/k/${text}`); await berk.locator(".self-view:visible").waitFor(); await berk.locator(".self-open").click(); await berk.locator(".self-view").waitFor({ state: "hidden" });
     await ayse.bringToFront(); await ayse.locator(".tile.t-screen").click({ button: "right" }); await ayse.locator(".menu button", { hasText: "Yayınını durdur" }).click();
     await berk.locator(".toast", { hasText: "tarafından durduruldu" }).waitFor(); await ayse.locator(".tile.t-screen").waitFor({ state: "detached" });
+    // OBS gibi kamera olarak görünen kaynaktan yayın
+    await berk.bringToFront(); await berk.goto(`${URL}/#/k/${room}`); await berk.locator('.vc[aria-label="Ekranını paylaş"]').click(); await dlg.locator('[data-value="obs"]').click();
+    const src = dlg.locator(".share-source select"); await src.selectOption({ index: 1 }); await berk.shot("yayin-obs"); await dlg.locator("footer .primary").click();
+    await ayse.bringToFront(); await until(v => v.w > 0); await ayse.locator(".tile.t-screen").waitFor();
+    await berk.bringToFront(); await voice(berk, "m => m.toggleScreen()"); await ayse.locator(".tile.t-screen").waitFor({ state: "detached" });
     await voice(berk, "m => m.leaveVoice()");
     await ayse.locator(".vs-info", { hasText: "Tek başınasın" }).waitFor(); assert.doesNotMatch(await ayse.locator(".vs-info").textContent() + await ayse.locator(".vd-status").textContent(), / ms/);
     await ayse.locator(".vd-status").click(); await ayse.locator(".ping-list", { hasText: "ms (mesajlar için)" }).waitFor(); await ayse.keyboard.press("Escape");

@@ -22,6 +22,27 @@ const row = (label, options, value, onchange) => h("div.share-row", null, h("spa
 const follow = (el, fn) => { fn(); const off = on("prefs", key => el.isConnected ? fn(key) : off()); return el; };
 const autoRate = () => { const [w, h] = SIZES[pref("screenSize")] || [screen.width * devicePixelRatio, screen.height * devicePixelRatio]; return Math.round(videoBitrate(w, h, pref("screenFps")) / 1000); };
 
+/** Görüntü nereden gelsin: tarayıcının ekran seçicisi ya da OBS Sanal Kamera / yakalama kartı gibi kamera olarak görünen bir kaynak. */
+function sourceRow() {
+  const box = h("div.share-source");
+  const draw = async ask => {
+    const device = pref("screenDevice");
+    let list = [], problem = "";
+    if (device || ask) try {
+      if (ask) (await navigator.mediaDevices.getUserMedia({ video: true })).getTracks().forEach(t => t.stop()); // izin verilmeden adlar boş gelir
+      list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && d.deviceId);
+      const obs = ask && !device && list.find(d => /obs|virtual|sanal/i.test(d.label));
+      if (obs) return setPref("screenDevice", obs.deviceId), draw();
+      if (!list.some(d => d.deviceId === device)) list.unshift({ deviceId: device, label: "Kaynak seç" }); // gerçek kamera kendiliğinden seçilmez, yanlışlıkla yayınlanmasın
+    } catch (e) { problem = e.name === "NotAllowedError" ? "Kamera izni kapalı. Adres çubuğundan açabilirsin." : "Kaynak bulunamadı. OBS'te Sanal Kamerayı başlatıp tekrar dene."; }
+    fill(box, row("Kaynak", [["", "Ekran ya da pencere"], ["obs", "OBS veya yakalama kartı"]], device || ask ? "obs" : "", v => v ? draw(true) : (setPref("screenDevice", ""), draw())),
+      list.length > 0 && select(list.map((d, i) => [d.deviceId, d.label || `Kaynak ${i + 1}`]), device, v => setPref("screenDevice", v)),
+      device || ask ? h("p.share-note", null, icon("info", 16), h("span", null, problem || "60 fps üstü için: OBS'te Ayarlar, Görüntü bölümünden FPS'i 120 yap, sonra Sanal Kamerayı Başlat. Bu kaynaktan ses gelmez.")) : null);
+  };
+  draw();
+  return box;
+}
+
 /** Yayının bütün seçenekleri. Değişiklik anında saklanır, süren yayına da anında uygulanır. */
 export function screenOptions() {
   const mode = h("small"), rate = h("div.share-rate"), note = h("p.share-note"), sound = h("div");
@@ -41,7 +62,7 @@ export function screenOptions() {
     const stuck = V.screen && !screenHasSound();
     fill(sound, toggle("Sistem sesini de paylaş", pref("screenAudio"), v => setPref("screenAudio", v), stuck ? "Bu yayının kaynağı sesle seçilmedi. Açarsan bir sonraki yayında geçerli olur." : "Tarayıcının kaynak penceresinde de ses kutusu işaretli olmalı."));
   };
-  const el = h("div.share-opts", null,
+  const el = h("div.share-opts", null, V.screen ? null : sourceRow(),
     row("Görüntü kalitesi", Object.keys(SIZES).map(id => [id, sizeName(id)]), pref("screenSize"), v => setPref("screenSize", v)),
     row("Kare hızı (FPS)", SCREEN_FPS.map(n => [n, n]), pref("screenFps"), v => setPref("screenFps", +v)),
     h("div.share-row", null, row("Öncelik", [["oto", "Otomatik"], ["netlik", "Netlik"], ["akici", "Akıcılık"]], pref("screenMode"), v => setPref("screenMode", v)), mode),
@@ -115,13 +136,15 @@ export function measured(id, role) {
 export const metaParts = v => v && v.w ? [`${v.w}×${v.h}`, v.fps !== null && `${v.fps} fps`, v.kbps && `${mbps(v.kbps)} Mbps`, v.codec].filter(Boolean) : [];
 export function streamInfo(anchor, id, role) {
   const box = h("div.share-info"), me = id === S.me.id, line = (label, text) => h("div", null, h("dt", null, label), h("dd", null, text));
+  if (me && role === "screen" && !hz) measureHz();
   const draw = () => {
     const got = measured(id, role), cap = V.stats.capture?.[role], list = me ? outs(role) : [], kbps = role === "screen" && pref("screenKbps");
     fill(box, h("h3", null, me ? role === "screen" ? "Yayının" : "Kameran" : role === "screen" ? `${user(id).name} yayında` : user(id).name),
-      h("dl", null, me ? [line("Seçtiğin", `${sizeName(pref(`${role}Size`))}, ${pref(`${role}Fps`)} fps${kbps ? `, en çok ${mbps(kbps)} Mbps` : ""}`), cap && line("Yakalanan", metaParts(cap).join(", ")),
+      h("dl", null, me ? [line("Seçtiğin", `${sizeName(pref(`${role}Size`))}, ${pref(`${role}Fps`)} fps${kbps ? `, en çok ${mbps(kbps)} Mbps` : ""}`), cap && line("Yakalanan", metaParts(cap).join(", ")), role === "screen" && hz ? line("Monitörün", `yaklaşık ${hz} Hz`) : null,
         list.map(([uid, v]) => h("div", null, h("dt", null, avatar(user(uid), 20), h("span.ellipsis", null, user(uid).name)), h("dd", null, v.kbps ? metaParts(v).join(", ") : "şu an izlemiyor", v.kbps > 0 && LIMIT[v.limit] ? h("small", null, LIMIT[v.limit]) : null))), !list.length && line("Giden", "henüz izleyen yok")]
         : line("Sana gelen", got ? metaParts(got).join(", ") || "ilk kare bekleniyor" : "ölçülüyor")),
-      h("p.share-note", null, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcı ve ${me ? "monitörünün" : "yayıncının monitörünün"} yenileme hızı sınırlar. ${role === "screen" ? "Ekran hareketsizken yeni kare üretilmez, sayı düşer." : ""}`)));
+      h("p.share-note", null, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcı ve ${me ? "monitörünün" : "yayıncının monitörünün"} yenileme hızı sınırlar. ${role === "screen" ? "Ekran hareketsizken yeni kare üretilmez, sayı düşer." : ""}`)),
+      me && role === "screen" && !pref("screenDevice") && pref("screenFps") > 60 && hz > 75 && cap?.fps > 40 && cap.fps <= 63 ? h("p.share-note", null, icon("info", 16), h("span", null, "Chrome'un yeni sürümleri Windows 11'de ekranı 60 karede yakalıyor. Fazlası için yayını durdur, başlatırken kaynak olarak OBS'i seç.")) : null);
   };
   draw();
   const off = on("voice:stats", draw);

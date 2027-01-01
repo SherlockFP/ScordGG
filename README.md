@@ -78,6 +78,7 @@ Değişiklikler yaklaşık dakikada bir kaydedilir, düzgün kapanışta kayıp 
 
 ## Sınırlar
 
+- Chrome'un yeni sürümleri Windows 11'de (24H2 ve sonrası) ekranı en çok 60 karede yakalar. Fazlası için yayın penceresinde kaynak olarak OBS Sanal Kamera seçilebilir; bu kaynaktan ses gelmez.
 - Ses ve görüntü kişiden kişiye gider: gecikme düşüktür, ama yaklaşık 8 kişiden (kamerayla daha azından) sonra bağlantıyı zorlar.
 - Doğrudan dosya gönderimi için iki kişinin de açık olması ve ağlarının doğrudan bağlantıya izin vermesi gerekir (TURN bilerek kullanılmaz). Chrome ve Edge masaüstünde doğrudan diske yazar; diğer tarayıcılar en çok 512 MB alabilir.
 - Mesajlar sunucuda şifresiz durur; sunucuyu işleten okuyabilir. Ses ve görüntü WebRTC ile şifrelidir.
