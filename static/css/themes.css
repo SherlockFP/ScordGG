@@ -38,7 +38,7 @@
 [data-char] :is(.btn, .icon-btn, .input, .side-link, .side-title, .menu button, .segmented, .segmented button, .rail-item > button, .me-card, .voice-person, .vc, .vc-split, .poll-opt, .reaction, .thread-link, .set-hit, .sw-row, .person, .mention, .tip, .tab, .ppl, .fr-main, .member > button, .role-row, .quick-react > button, .sfx, .word-key, .vd-status, .inbox-main) { border-radius: var(--ctl); }
 [data-char] .segmented [aria-checked="true"]::before { border-radius: max(0px, var(--ctl) - 2px); } [data-char] .vc-split .vc { border-start-end-radius: 3px; border-end-end-radius: 3px; } [data-char] .vc-more { border-radius: 3px var(--ctl) var(--ctl) 3px; }
 [data-char] :is(.modal-card, .popover, .toast, .set-card, .composer-box, .poll, .file-card, .audio, .yt, .roll, .theme-card, .tile, .mp, .game-card, .home-card, .home-server, .pulse, .post, .post-new, .kept-card, .event-card, .server-card, .hl, .now-card, .streak-card, .role-card, .stat-card, .stat-tile, .template, .kind-card, .choice, .srv-boxed, .invite-share, .ss-save, .save-bar, .incoming, .auth-form, .msg-tools, .notice, .meter-box, .msg-preview, .att-img, .bdg, .word-card, .vs-pop, .self-view, .sel-button, .wall-view, .opponent, .dt, .rp, .quote-pop) { border-radius: var(--card); }
-[data-char] :is(.badge, .chip, .jump-pill, .conn-bar, .new-line span, .live-tag) { border-radius: var(--pill); }
+[data-char] :is(.badge, .bot-tag, .demo-tag, .chip, .jump-pill, .conn-bar, .new-line span, .live-tag) { border-radius: var(--pill); }
 [data-char]:not([data-tone]) { --love: #ff8fb0; } [data-char][data-tone] { --love: #b3174b; } [data-char][data-tone] .streak.done { --flame: #933705; } [data-char] .side-banner { mask: linear-gradient(#000 20%, #0000 86%); } [data-char] .poll-bar { background: color-mix(in oklab, var(--text) 15%, transparent); } [data-char] .poll-opt[aria-checked="true"] .poll-bar { background: color-mix(in oklab, var(--accent) 26%, transparent); }
 @media (max-width: 860px) { [data-char] .modal.full .modal-card { border-radius: 0; } } [data-char] .lightbox .modal-card { border-radius: 0; }
 [data-char] img[src$="/logo.svg"] { content: var(--mascot); }
@@ -51,7 +51,7 @@
 /* Sahne: görünen sohbet sütununun arkasında durur, genişliğini look.js verir */
 body[data-scene].in-app .wall { display: block; background: var(--bg-main); } body[data-scene] .main { background: none; }
 body[data-scene] .wall::before, body[data-scene] .wall::after { content: none; }
-.scene { position: absolute; inset: 0; overflow: hidden; } .scene > i { position: absolute; background-repeat: no-repeat; }
+.scene { position: absolute; inset: 0; overflow: hidden; } body:not([data-scene]) .scene { display: none; } .scene > i { position: absolute; background-repeat: no-repeat; }
 body:where([data-scene]) .topbar { background: color-mix(in oklab, var(--bg-main) 72%, transparent); } body[data-scene] .chat.voice .chat-col { background: var(--bg-main); } body[data-scene] .voice-stage { background: color-mix(in oklab, var(--bg) 42%, transparent); } body[data-scene] .vs-faces .avatar { box-shadow: 0 0 0 3px var(--bg-main); }
 
 /* Başlığı renkli bant olan temalarda sunucu kapağı bandın üstünde durur */
@@ -86,7 +86,7 @@ body:where([data-scene]) .topbar { background: color-mix(in oklab, var(--bg-main
 [data-char="cay"] .scene i:is(:nth-child(3), :nth-child(4)) { right: 118px; bottom: 246px; width: 112px; height: 120px; background: url(/static/art/cay-buhar.svg) 0 0 / 100%; opacity: 0; animation: steam calc(6s * var(--speed)) ease-in-out infinite; } [data-char="cay"] .scene i:nth-child(4) { animation-delay: calc(-3s * var(--speed)); transform: scaleX(-1); }
 @keyframes steam { 0% { transform: translateY(26px) scaleY(.7); opacity: 0; } 35% { opacity: .9; } 100% { transform: translateY(-34px) scaleY(1.15); opacity: 0; } } @keyframes breeze { to { transform: rotate(-2.2deg); } }
 [data-char="cay"] .side-link.active { color: #7c1510; } [data-char="cay"] :is(.side-link.active, .set-group .side-link[aria-current])::after { background: #fffaf0; box-shadow: inset 0 0 0 1.5px #b3261e66, 0 2px 0 #b3261e33; }
-[data-char="cay"] .side-head { background: #b3261e; } [data-char="cay"] .side-head :is(h1, .icon, .icon-btn) { color: #fff6e6; } [data-char="cay"] .side-head .icon-btn:hover { background: #ffffff2e; }
+[data-char="cay"] .side-head { background: #b3261e; } [data-char="cay"] .side-head :is(h1, small, .demo-tag, .icon, .icon-btn) { color: #fff6e6; } [data-char="cay"] .side-head .icon-btn:hover { background: #ffffff2e; }
 [data-char="cay"] :is(.modal-card, .set-card, .popover, .auth-form) { border-color: #b3261e4d; } [data-char="cay"] .modal-card { border-top: 6px solid #b3261e; } [data-char="cay"] .composer-box { background: #fffaf0; border: 1.5px solid #b3261e59; }
 [data-char="cay"] .btn.primary { box-shadow: inset 0 -3px #0002; } [data-char="cay"] .new-line span { background: #b3261e; color: #fff; }
 [data-char="cay"] .spinner { border: 0; border-radius: 0; width: 34px; height: 44px; background: url(/static/art/cay-bardak.svg) 50% / contain no-repeat; animation: stir calc(1.6s * max(var(--speed), 1)) ease-in-out infinite; }

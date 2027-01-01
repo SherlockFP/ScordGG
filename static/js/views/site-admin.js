@@ -1,6 +1,6 @@
 // Ayarlar > Site yönetimi: yalnızca SCORD_ADMINS'teki hesaplarda görünür, yetkiyi sunucu denetler (scord/admin.py).
 import * as api from "../api.js";
-import { S } from "../store.js";
+import { S, crowd } from "../store.js";
 import { add, button, busy, confirmBox, dayOf, fileSize, fill, fullTime, h, icon, iconButton, oops, serverIcon, spinner, toast } from "../ui.js";
 import { enterServer, loadError } from "./server-modals.js";
 
@@ -11,7 +11,7 @@ export function siteAdmin(el, { card, close }) {
   const overview = () => api.get("/admin/overview").then(d => fill(tiles, tile("Hesap", num(d.users)), tile("Çevrimiçi", num(d.online)), tile("Mesaj", num(d.messages)), tile("Dosyalar", fileSize(d.storage)))).catch(e => fill(tiles, loadError(e, overview)));
   let timer, turn = 0;
   const search = h("input.input", { type: "search", placeholder: "Sunucu ya da sahibinin kullanıcı adı", "aria-label": "Sunucu ara", oninput: () => { clearTimeout(timer); timer = setTimeout(load, 250); } });
-  const row = s => h("div.set-item", null, serverIcon(s, 38), h("div.grow", null, h("b.ellipsis", null, s.name), h("small.ellipsis", null, `${s.owner ? `@${s.owner.username}` : "Sahipsiz"}, ${num(s.member_count)} üye${s.public ? ", keşfette" : ""}`)),
+  const row = s => h("div.set-item", null, serverIcon(s, 38), h("div.grow", null, h("b.ellipsis", null, s.name), h("small.ellipsis", null, `${s.owner ? `@${s.owner.username}` : "Sahipsiz"}, ${crowd(s)}${s.public ? ", keşfette" : ""}`)),
     button(s.joined ? "Aç" : "Gir", busy(async () => {
       if (!s.joined) { if (!await confirmBox({ title: `${s.name} sunucusuna gir`, body: "Üye olarak görünürsün ve bütün yetkilerin olur. Girişin ve yaptıkların denetim kaydına “site yöneticisi” olarak yazılır.", label: "Gir" })) return; await api.post(`/admin/servers/${s.id}/join`); }
       close(); enterServer(s.id);

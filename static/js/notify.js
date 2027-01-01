@@ -1,5 +1,5 @@
 // Bildirimlerin dışa dönük yüzü: ses, masaüstü bildirimi, uygulama içi balon, sekme başlığı ve simge sayacı.
-import { S, channel, channelName, hushed, isMuted, levelOf, on, ownLevel, pref, relation, user } from "./store.js";
+import { S, channel, channelName, hushed, isMuted, levelOf, named, on, ownLevel, pref, relation, user } from "./store.js";
 import { oops, toast } from "./ui.js";
 import { plain } from "./format.js";
 import { goChannel } from "./router.js";
@@ -33,7 +33,8 @@ const summary = m => m.content.includes(`${location.origin}/#/gonderi/`) ? "Seni
 const dmLoud = ch => pref("notifyDm") || ownLevel(ch.id) === "all";
 on("message", ({ message: m, server_id }) => {
   const ch = channel(m.channel_id), level = ch && levelOf(ch);
-  if (!ch || level === "none" || m.author.id === S.me.id || m.kind === "system" || hushed(m.author.id, server_id) || viewing(ch.id) || relation(m.author.id) === "blocked") return;
+  if (!ch || level === "none" || m.author.id === S.me.id || m.author.bot || // bot yalnızca benden bahsederse ya da beni yanıtlarsa duyulur, o da "notification" ile gelir
+    m.kind === "system" || hushed(m.author.id, server_id) || viewing(ch.id) || relation(m.author.id) === "blocked") return;
   // Sunuculardaki bahsetmeler "notification" olayıyla gelir; burada özel sohbetler ve "hepsi" seçilmiş kanallar var.
   if (server_id ? level !== "all" || pinged(m) : !dmLoud(ch) || level === "mentions" && !pinged(m)) return;
   show({ title: ch.kind === "dm" ? m.author.name : `${m.author.name}, ${server_id ? "#" : ""}${channelName(ch)}`, body: summary(m), who: m.author, tag: `c${ch.id}`, sound: server_id ? "message" : "dm", run: () => goChannel(ch.id, m.id) });
@@ -45,6 +46,7 @@ on("direct:done", t => { if (!hushed(t.peer) && !viewing(t.channelId)) show({ ..
 
 on("notification", n => {
   const mention = n.kind === "mention" || n.kind === "reply", d = n.data, ch = channel(d.channel_id);
+  if (n.actor?.bot && !mention) return;
   const own = ["reminder", "schedule_failed", "warning"].includes(n.kind); // kendi istediği haber, sessize alınmış sohbette de gelir
   if (hushed(n.actor?.id, d.server_id) || !own && (ch ? levelOf(ch) === "none" : isMuted(d.channel_id) || isMuted(d.server_id)) || !own && viewing(d.channel_id) && (!d.thread_id || document.querySelector(".thread-panel")) || (!away() && S.route.name === "inbox")) return;
   if (mention ? !pref("notifyMention") && !(ch?.server_id && levelOf(ch) === "all") || (ch && !ch.server_id && dmLoud(ch)) : ["friend_request", "friend_accept", "wave"].includes(n.kind) && !pref("notifyFriends")) return;
@@ -52,7 +54,7 @@ on("notification", n => {
   if (n.kind === "game" && ch && !ch.server_id) return; // oyun mesajı zaten haber verdi
   const t = describe(n);
   const action = n.kind === "friend_request" ? { label: "Kabul et", run: () => accept(n.actor.id).catch(oops) } : n.kind === "wave" ? { label: "Sen de salla", run: () => wave(n.actor.id).catch(oops) } : null;
-  const close = show({ title: t.actor?.name || { reminder: "Hatırlatıcı", schedule_failed: "Mesaj gönderilemedi", report: "Yeni rapor", report_done: "Raporun incelendi", warning: "Uyarı aldın" }[n.kind] || "SCORD", body: n.kind === "schedule_failed" ? `${d.reason} ${t.quote}` : n.kind === "reminder" ? t.quote || `${t.text[0].toLocaleUpperCase("tr")}${t.text.slice(1)}` : t.quote ? `${t.text}: ${t.quote}` : n.kind === "story_reaction" ? `${t.text} ${/^:/.test(d.reaction) ? "" : d.reaction}` : t.text, who: t.actor, tag: `n${n.id}`, run: () => openNotification(n), action, sound: mention || own ? "mention" : ["level", "badge"].includes(n.kind) ? "success" : { friend_request: "friend", friend_accept: "friendYes" }[n.kind] || "message" });
+  const close = show({ title: t.actor && named(t.actor) || { reminder: "Hatırlatıcı", schedule_failed: "Mesaj gönderilemedi", report: "Yeni rapor", report_done: "Raporun incelendi", warning: "Uyarı aldın" }[n.kind] || "SCORD", body: n.kind === "schedule_failed" ? `${d.reason} ${t.quote}` : n.kind === "reminder" ? t.quote || `${t.text[0].toLocaleUpperCase("tr")}${t.text.slice(1)}` : t.quote ? `${t.text}: ${t.quote}` : n.kind === "story_reaction" ? `${t.text} ${/^:/.test(d.reaction) ? "" : d.reaction}` : t.text, who: t.actor, tag: `n${n.id}`, run: () => openNotification(n), action, sound: mention || own ? "mention" : ["level", "badge"].includes(n.kind) ? "success" : { friend_request: "friend", friend_accept: "friendYes" }[n.kind] || "message" });
   if (n.kind === "friend_request" && close) requests.set(n.actor.id, close);
 });
 

@@ -1,8 +1,8 @@
 // Kanal görünümü: üst çubuk, mesaj listesi (iki yöne sayfalama, kaydırma sabitleme, okundu), yan paneller.
 import * as api from "../api.js";
-import { PERM, S, can, channel, channelName, dmPeer, emit, isUnread, on, pref, relation, serverOf, setPref, user } from "../store.js";
+import { PERM, S, can, channel, channelName, dmPeer, emit, isUnread, on, pref, relation, serverOf, setPref, user, named } from "../store.js";
 import { loadMembers } from "../socket.js";
-import { add, avatar, button, dayOf, empty, fill, h, icon, iconButton, modal, oops, popover, segmented, select, spinner, toast } from "../ui.js";
+import { add, avatar, button, channelIcon, dayOf, empty, fill, h, icon, iconButton, modal, oops, popover, segmented, select, spinner, toast } from "../ui.js";
 import { format } from "../format.js";
 import { go, goChannel, registerView } from "../router.js";
 import { topbar } from "../shell.js";
@@ -14,7 +14,7 @@ import { newDmModal, startDM } from "./friends.js";
 import { directDock } from "./direct.js";
 import { gallery } from "./gallery.js";
 import { flame } from "../streaks.js";
-import { focusMode, setFocusMode } from "../look.js";
+import { dress, focusMode, setFocusMode } from "../look.js";
 import { resizer } from "../resize.js";
 import { animate, flip, still } from "../motion.js";
 import { gestures } from "../gestures.js";
@@ -360,7 +360,7 @@ function chatView(id) {
 
   function intro(bare) {
     const c = ch(); if (!c) return null;
-    const peer = c.kind === "dm" && user(dmPeer(c).id), art = bare ? scene("bos-kanal", 200) : peer ? avatar(peer, 72) : h("span.intro-icon", null, icon(c.kind === "voice" ? "volume-2" : c.kind === "group" ? "users" : c.view_roles?.length ? "lock" : c.send_roles?.length ? "megaphone" : "hash", 30));
+    const peer = c.kind === "dm" && user(dmPeer(c).id), art = bare ? scene("bos-kanal", 200) : peer ? avatar(peer, 72) : h("span.intro-icon", null, channelIcon(c, c.kind === "voice" ? "volume-2" : c.kind === "group" ? "users" : c.view_roles?.length ? "lock" : c.send_roles?.length ? "megaphone" : "hash", 30));
     return h("div.chat-intro", { class: bare ? "chat-empty" : "" }, art, h("h2", null, peer ? peer.name : c.kind === "group" ? channelName(c) : `${c.kind === "voice" ? "" : "#"}${c.name}`),
       h("p", null, peer ? `${peer.name} ile sohbetinin başlangıcı.` : c.kind === "group" ? "Grubun başlangıcı. İlk mesaj senden gelsin." : c.topic || (c.expire ? `Buraya yazılanlar ${c.expire % 60 ? `${c.expire} dakika` : `${c.expire / 60} saat`} sonra kendiliğinden silinir.` : "Kanalın başlangıcı. Söze ilk sen başla.")));
   }
@@ -376,13 +376,14 @@ function chatView(id) {
       iconButton("messages-square", "Konular", e => pinsPop(e.currentTarget, "threads"), { class: "wide-only" }), iconButton("images", "Medya", () => panel?.kind === "media" ? closePanel() : openGallery(), { class: "wide-only", "aria-pressed": String(panel?.kind === "media") }), iconButton("pin", "Sabitlenenler", e => pinsPop(e.currentTarget, "pins")),
       membersBtn, iconButton(focusMode() ? "minimize" : "focus", focusMode() ? "Odak modundan çık" : "Odak modu", () => setFocusMode(!focusMode()), { class: "wide-only", "aria-pressed": String(focusMode()) }), iconButton("search", "Ara", () => panel?.kind === "search" ? closePanel() : openSearch(), { "aria-pressed": String(panel?.kind === "search") }));
     const title = bar.querySelector("h1");
+    if (!isDm && c.icon) bar.querySelector(":scope > .icon").replaceWith(channelIcon(c, ic, 22));
     if (peer) { title.before(avatar(peer, 28, { status: true })); title.replaceWith(h("button.dm-title.ellipsis", { type: "button", "data-profile": peer.id }, h("h1.ellipsis", null, peer.name)), flame(peer.id, { label: true }) || ""); }
     else if (c.kind === "group") title.before(c.icon ? h("img.group-icon", { src: c.icon, alt: "" }) : icon("users"));
     if (c.topic) title.after(h("button.topic.ellipsis", { type: "button", onclick: () => modal({ title: `#${c.name}`, body: h("p.topic-full", null, format(c.topic, { channelId: id })) }) }, c.topic));
     fill(head, bar);
     root.classList.toggle("voice", c.kind === "voice");
     col.classList.toggle("pictured", !!c.background);
-    col.style.setProperty("--ch-bg", c.background ? `url("${c.background.url}")` : "none"); col.style.setProperty("--ch-dim", `${c.background?.dim || 88}%`);
+    col.style.setProperty("--ch-bg", !dress(col, c.background) && c.background ? `url("${c.background.url}")` : "none"); col.style.setProperty("--ch-dim", `${c.background?.dim || 88}%`);
   }
 
   // ── Ses sahnesi ──
@@ -449,7 +450,7 @@ function chatView(id) {
     q.onkeydown = e => { if (e.key === "Enter") { clearTimeout(timer); run(); } if (e.key === "Escape") { closePanel(true); restoreMembers(); } };
     const chips = h("div.chips", { role: "group", "aria-label": "İçerik türü" }, [["image", "Görsel", "image"], ["file", "Dosya", "file"], ["link", "Bağlantı", "link"], ["voice", "Ses", "mic"]].map(([v, l, ic]) => h("button.chip", { type: "button", "aria-pressed": "false", onclick: e => { has = has === v ? "" : v; [...chips.children].forEach(b => { const on = b === e.currentTarget && !!has; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }); run(); } }, icon(ic, 14), l)));
     const el = h("aside.search-panel", { "aria-label": "Arama" }, panelHead("Ara"), h("div.search-form", null, q, s && segmented([["channel", "Bu kanal"], ["server", "Bütün sunucu"]], scope, v => { scope = v; run(); }, "Arama yeri"), chips,
-      select([["", "Herkesten"], ...who.map(u => [u.id, user(u.id).name]).sort((a, b) => a[1].localeCompare(b[1], "tr"))], "", v => { from = v; run(); })), results);
+      select([["", "Herkesten"], ...who.map(u => [u.id, named(user(u.id))]).sort((a, b) => a[1].localeCompare(b[1], "tr"))], "", v => { from = v; run(); })), results);
     el.querySelector("select").setAttribute("aria-label", "Gönderen");
     openPanel({ kind: "search", el, destroy() { turn++; clearTimeout(timer); CSS.highlights?.delete("arama"); } });
     hint(); q.focus();

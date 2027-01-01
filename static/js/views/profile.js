@@ -2,7 +2,7 @@
 import * as api from "../api.js";
 import { PERM, S, can, canSend, channel, display, memberOf, on, pref, relation, user } from "../store.js";
 import { loadMembers, send } from "../socket.js";
-import { add, ago, avatar, button, busy, confirmBox, copy, fill, h, icon, iconButton, menu, modal, oops, popover, promptBox, range, segmented, serverIcon, spinner, statusName, timeOf, toast, toggle } from "../ui.js";
+import { add, ago, avatar, botTag, button, busy, confirmBox, copy, fill, h, icon, iconButton, menu, modal, oops, popover, promptBox, range, segmented, serverIcon, spinner, statusName, timeOf, toast, toggle } from "../ui.js";
 import { emojiNode, format } from "../format.js";
 import { go, goChannel } from "../router.js";
 import { openServer, subline } from "../shell.js";
@@ -46,6 +46,7 @@ export async function accept(id, from) { confetti(from); await api.put(`/friends
 
 /** İlişkinin şu anki haline göre tek düğme: ekle, iptal et, kabul et, arkadaşsınız, engeli kaldır. */
 export function friendButton(id, { small = false } = {}) {
+  if (user(id).bot) return h("small.muted", null, "Bot, arkadaş eklenemez");
   const [label, ic, kind, run, tip] = {
     friend: ["Arkadaşsınız", "user-check", "", e => { menu(e.currentTarget, [{ label: "Arkadaşlıktan çıkar", icon: "user-minus", danger: true, run: () => unfriend(id).catch(oops) }]); }],
     out: ["İstek gönderildi", "clock", "", () => api.del(`/friends/${id}`), "İsteği geri çek"],
@@ -76,11 +77,12 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
         : self && h("button.pf-bubble.add", { type: "button", onclick: leave(() => statusModal()) }, icon("plus", 14), "Durum ekle"));
     const badges = [
       s?.owner_id === id && ["crown", "Sunucu sahibi"], relation(id) === "friend" && ["heart-handshake", `${date(S.relations.get(id).since)} tarihinden beri arkadaşsınız`],
-      p.birthday && isToday(p.birthday) && ["cake", "Bugün doğum günü"], p.created_at && Date.now() - p.created_at < 14 * 864e5 && ["sparkles", "SCORD'da yeni"],
+      p.birthday && isToday(p.birthday) && ["cake", "Bugün doğum günü"], p.created_at && Date.now() - p.created_at < 14 * 864e5 && !p.bot && ["sparkles", "SCORD'da yeni"],
     ].filter(Boolean);
     fill(head,
-      h("div.pf-name", null, h("h2", null, shown.name), badges.map(([ic, tip]) => h("span.pf-badge", { "data-tip": tip, role: "img", "aria-label": tip }, icon(ic, 15)))),
+      h("div.pf-name", null, h("h2", null, shown.name), botTag(p), badges.map(([ic, tip]) => h("span.pf-badge", { "data-tip": tip, role: "img", "aria-label": tip }, icon(ic, 15)))),
       h("p.pf-user", { class: self ? "secret" : "" }, "@", p.username, m?.nick && m.nick !== p.name && ` · ${p.name}`, p.pronouns && ` · ${p.pronouns}`),
+      p.bot && h("p.pf-bot", null, "Bu bir SCORD botu, gerçek bir kişi değil.", h("small", null, "Arkadaş eklenemez, özel mesaj ve arama almaz.")),
       p.status && h("span.sr-only", null, statusName(p.status)), p.quiet_until > Date.now() && h("p.pf-line", null, icon("moon-star", 15), `Odaklanıyor, bitiş ${timeOf(p.quiet_until)}`));
     const a = p.activity, ch = a?.type === "voice" && channel(a.channel_id);
     fill(live, a && h("div.pf-activity", null, h("span.pf-act-icon", null, icon(activityMeta(a)[0], 20)),
@@ -89,6 +91,7 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
   };
   const drawTools = () => {
     const blocked = relation(id) === "blocked";
+    if (p.bot) return fill(tools, iconButton("ellipsis", "Daha fazla", e => userMenu(e, id, sid)));
     fill(tools, self ? button("Profili düzenle", leave(() => openSettings("profil")), { icon: "pencil", kind: full ? "" : "small" }) : [
       full && !blocked && button("Mesaj", busy(async () => { await startDM(id); close(); }), { icon: "message-circle", kind: "primary" }),
       full && friendButton(id),
@@ -146,12 +149,12 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
       return fill(body, about(),
         !self && (f.length || n) ? h("button.pf-mutual", { type: "button", onclick: leave(() => fullProfile(id, "ortak")) }, f.length ? h("span.faces", null, f.slice(0, 3).map(u => avatar(u, 24))) : icon("users", 17),
           [f.length && `${f.length} ortak arkadaş`, n && `${n} ortak sunucu`].filter(Boolean).join(", ")) : null,
-        relation(id) !== "blocked" && !self && h("form.pf-send", { onsubmit: async e => {
+        relation(id) !== "blocked" && !self && !p.bot && h("form.pf-send", { onsubmit: async e => {
           e.preventDefault(); const text = box.value.trim(); if (!text) return;
           box.disabled = true;
           try { const ch = await openDM(id); await api.post(`/channels/${ch.id}/messages`, { content: text }); close(); goChannel(ch.id); } catch (err) { oops(err); box.disabled = false; box.focus(); }
         } }, box, h("button.icon-btn", { type: "submit", "aria-label": "Gönder" }, icon("send", 18))),
-        h("div.pf-foot", null, !self && friend, button("Profilin tamamı", leave(() => fullProfile(id)), { kind: self ? "wide" : "" })));
+        h("div.pf-foot", null, !self && !p.bot && friend, button("Profilin tamamı", leave(() => fullProfile(id)), { kind: self || p.bot ? "wide" : "" })));
     }
     const pane = h("div.pf-pane");
     let posts, turn = 0;
@@ -237,7 +240,7 @@ export async function userMenu(event, id, serverId = null) {
   const at = event instanceof Element ? event : event.type === "click" ? event.currentTarget : event;
   if (!id) return;
   if (serverId && !S.members.has(serverId)) await loadMembers(serverId).catch(() => {});
-  const s = S.servers.get(serverId), m = serverId && memberOf(serverId, id), self = id === S.me.id, rel = relation(id), u = user(id);
+  const s = S.servers.get(serverId), m = serverId && memberOf(serverId, id), self = id === S.me.id, rel = relation(id), u = user(id), human = !self && !u.bot;
   const run = fn => () => Promise.resolve(fn()).catch(oops), patch = body => api.patch(`/servers/${serverId}/members/${id}`, body);
   const over = outranks(serverId, id), may = bit => over && can(serverId, bit);
   const room = [...S.voice].find(([, list]) => list.some(v => v.user.id === id)), roomCh = room && channel(room[0]), vs = room?.[1].find(v => v.user.id === id);
@@ -259,17 +262,18 @@ export async function userMenu(event, id, serverId = null) {
     may(PERM.BAN) && { label: "Yasakla", icon: "gavel", danger: true, run: run(async () => { const reason = await promptBox({ title: `${u.name} yasaklansın mı?`, body: "Yasak kaldırılana kadar bu sunucuya giremez.", label: "Sebep (isteğe bağlı)", max: 300, ok: "Yasakla" }); if (reason !== null) await api.put(`/servers/${serverId}/bans/${id}`, { reason }); }) },
   ].filter(Boolean);
   const pop = menu(at, [
+    u.bot && { title: "Bot: arkadaşlık, mesaj ve arama kapalı" },
     { label: "Profili aç", icon: "user", run: () => fullProfile(id) },
-    !self && rel !== "blocked" && { label: "Mesaj gönder", icon: "message-circle", run: run(() => startDM(id)) },
-    !self && rel !== "blocked" && { label: "Ara", icon: "phone", run: run(() => callUser(id)) },
-    !self && rel !== "blocked" && { label: "El salla", icon: "hand", run: run(() => wave(id)) },
+    human && rel !== "blocked" && { label: "Mesaj gönder", icon: "message-circle", run: run(() => startDM(id)) },
+    human && rel !== "blocked" && { label: "Ara", icon: "phone", run: run(() => callUser(id)) },
+    human && rel !== "blocked" && { label: "El salla", icon: "hand", run: run(() => wave(id)) },
     view && canSend(view) && (!view.server_id || m) && { label: "Bahset", icon: "at-sign", run: () => insertMention(id) },
-    !self && rel !== "blocked" && favItem(`u${id}`),
+    human && rel !== "blocked" && favItem(`u${id}`),
     { label: "Kullanıcı adını kopyala", icon: "copy", run: run(() => copy(u.username, "Kullanıcı adı kopyalandı")) },
     !self && "-",
     !self && { friend: { label: "Arkadaşlıktan çıkar", icon: "user-minus", danger: true, run: run(() => unfriend(id)) }, out: { label: "Arkadaşlık isteğini geri çek", icon: "user-x", run: run(() => api.del(`/friends/${id}`)) },
       in: { label: "Arkadaşlık isteğini kabul et", icon: "user-check", run: run(() => accept(id)) } }[rel],
-    !self && !rel && { label: "Arkadaş ekle", icon: "user-plus", run: run(async () => { await api.post("/friends", { user_id: id }); toast("Arkadaşlık isteği gönderildi.", { kind: "ok" }); }) },
+    human && !rel && { label: "Arkadaş ekle", icon: "user-plus", run: run(async () => { await api.post("/friends", { user_id: id }); toast("Arkadaşlık isteği gönderildi.", { kind: "ok" }); }) },
     !self && (rel === "blocked" ? { label: "Engeli kaldır", icon: "ban", run: run(() => api.del(`/blocks/${id}`)) } : { label: "Engelle", icon: "ban", danger: true, run: run(() => block(id)) }),
     mod.length && "-", ...mod,
   ], { key: "user" });

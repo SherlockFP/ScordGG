@@ -32,7 +32,10 @@ KEEP = 6        # saklanan görüntü sayısı
 me = ""         # bu sürecin kilit adı
 problem: str | None = "Açılıyor"  # doluysa uygulama kapalıdır (bkz. app.guard); metin ziyaretçiye gösterilir
 failing = False  # son kayıt denemesi başarısız (bkz. /healthz)
-_saved = -1
+QUIET = 3600    # yalnızca botlar konuştuysa bu kadar sıklıkta kaydedilir
+_saved = -1     # son kayıttaki önemli değişiklik sayısı (bot sohbeti sayılmaz)
+_total = -1     # son kayıttaki bütün değişiklikler
+_saved_at = 0.0
 _release: dict = {}
 _writing = threading.Lock()  # her dosya bir commit: aynı anda iki commit dalda çakışır
 
@@ -151,13 +154,18 @@ def _upload():
     _drop(assets("db-")[:-KEEP])
 
 
-async def save():
-    """Son kayıttan beri değişiklik varsa yükler."""
-    global _saved
-    mark = db.con.total_changes
-    if mark != _saved:
-        await asyncio.to_thread(_upload)
-        _saved = mark
+def _marks() -> tuple[int, int]:
+    return db.con.total_changes - db.quiet_changes, db.con.total_changes
+
+
+async def save(last=False):
+    """Son kayıttan beri değişiklik varsa yükler. Bot sohbeti tek başına saatte bir ve kapanırken (last) kaydedilir."""
+    global _saved, _total, _saved_at
+    mark, total = _marks()
+    if mark != _saved or total != _total and (last or time.monotonic() - _saved_at >= QUIET):
+        if not me or me in dict(await asyncio.to_thread(assets, "kilit-")):  # kilidimiz silindiyse yeni sunucu devralmış: eski hâli üstüne yazılmaz
+            await asyncio.to_thread(_upload)
+        _saved, _total, _saved_at = mark, total, time.monotonic()
 
 
 def _restore():
@@ -215,14 +223,14 @@ def _why(e: Exception) -> str:
 
 async def start(open_app):
     """Veriyi geri alıp uygulamayı açar. Olmazsa boş veritabanıyla devam ETMEZ: sebebi gösterir, arka planda yeniden dener."""
-    global problem, _saved
+    global problem, _saved, _total, _saved_at
     while True:
         try:
             if enabled():
                 await asyncio.to_thread(_claim)
                 await asyncio.to_thread(_restore)
             open_app()
-            _saved = db.con.total_changes if enabled() and await asyncio.to_thread(assets, "db-") else -1
+            (_saved, _total), _saved_at = _marks() if enabled() and await asyncio.to_thread(assets, "db-") else (-1, -1), time.monotonic()
             problem = None
             return
         except Exception as e:
@@ -235,18 +243,16 @@ async def start(open_app):
 
 async def keeper():
     """Kaydeder ve yeni bir sunucu devralmak isterse çekilir."""
-    global problem, failing, _saved
+    global problem, failing
     from . import hub
     at = -EVERY
     while enabled():
         await asyncio.sleep(POLL)
-        if pgstore.url() and not hub.conns and db.con.total_changes == _saved:
+        if pgstore.url() and not hub.conns and _marks()[0] == _saved:
             continue  # kimse yokken sorulmaz: ücretsiz veritabanı uyusun, aylık süresi bitmesin
         try:
             newer = any(n > me for n, _ in await asyncio.to_thread(assets, "kilit-"))
-            if newer and pgstore.url() and me not in dict(await asyncio.to_thread(assets, "kilit-")):
-                _saved = db.con.total_changes  # yenisi beklemeyip devralmış: eski hâli üstüne yazılmaz
-            elif time.monotonic() - at >= EVERY:
+            if time.monotonic() - at >= EVERY:
                 at = time.monotonic()
                 await save()
                 failing = False
@@ -270,7 +276,7 @@ async def stop():
     await asyncio.gather(*(c.close(1012) for s in list(hub.conns.values()) for c in list(s)))
     for _ in range(3):
         try:
-            await save()
+            await save(last=True)
             await asyncio.to_thread(lambda: _drop([a for a in assets("kilit-") if a[0] == me]))
             me = ""
             return

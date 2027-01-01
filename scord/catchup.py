@@ -65,12 +65,15 @@ class _Pings:
 
 
 def _unread(uid: int, ch, blocked: set[int]):
-    """(okunmuş son mesaj, okunmamış sayısı, en yeni SCAN okunmamış mesaj: yeniden eskiye). Konu içindekiler yalnızca listededir."""
+    """(okunmuş son mesaj, okunmamış sayısı, en yeni SCAN okunmamış mesaj: yeniden eskiye). Konu içindekiler yalnızca listededir.
+    Demo botlarının mesajları ancak kişiye yönelikse sayılır: aralarındaki sohbet kaçırılmış sayılmaz."""
     last = views._read_state(ch, uid)["last_read_id"]
     skip = json.dumps(list(blocked | {uid}))
-    where = "channel_id=? AND id>? AND kind<>'system' AND coalesce(author_id, 0) NOT IN (SELECT value FROM json_each(?))"
-    n = db.val(f"SELECT count(*) FROM messages WHERE {where} AND thread_id IS NULL", ch["id"], last, skip)
-    return last, n, db.rows(f"SELECT * FROM messages WHERE {where} ORDER BY id DESC LIMIT ?", ch["id"], last, skip, SCAN)
+    where = "channel_id=? AND id>? AND kind<>'system' AND coalesce(author_id, 0) NOT IN (SELECT value FROM json_each(?)) \
+        AND (coalesce(author_id, 0) NOT IN (SELECT user_id FROM bots) OR content LIKE ? OR EXISTS(SELECT 1 FROM messages r WHERE r.id=messages.reply_to AND r.author_id=?))"
+    args = (ch["id"], last, skip, f"%<@{uid}>%", uid)
+    n = db.val(f"SELECT count(*) FROM messages WHERE {where} AND thread_id IS NULL", *args)
+    return last, n, db.rows(f"SELECT * FROM messages WHERE {where} ORDER BY id DESC LIMIT ?", *args, SCAN)
 
 
 def _reply_ids(uid: int, rows) -> set[int]:
@@ -186,7 +189,8 @@ async def waiting(me: Me):
     since, blocked = core.id_at(now() - WAIT_MS), _blocked(uid)
     channels = {c["id"]: c for c in messages._visible(uid)}
     ids = json.dumps(list(channels))
-    gone = "AND m.id NOT IN (SELECT message_id FROM dismissed WHERE user_id=?) AND coalesce(m.author_id, 0)<>? AND m.kind<>'system' ORDER BY m.id DESC LIMIT 200"
+    # botlar cevap beklemez
+    gone = "AND coalesce(m.author_id, 0) NOT IN (SELECT user_id FROM bots) AND m.id NOT IN (SELECT message_id FROM dismissed WHERE user_id=?) AND coalesce(m.author_id, 0)<>? AND m.kind<>'system' ORDER BY m.id DESC LIMIT 200"
     rows = {}
     for m in db.rows(f"""SELECT m.* FROM messages_fts f CROSS JOIN messages m ON m.id=f.rowid WHERE messages_fts MATCH ? AND f.rowid>?
                          AND m.channel_id IN (SELECT value FROM json_each(?)) {gone}""", f'"{uid}"', since, ids, uid, uid):

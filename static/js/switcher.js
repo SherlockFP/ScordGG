@@ -1,6 +1,6 @@
 // Ctrl+K paleti ve genel klavye kısayolları.
 import * as api from "./api.js";
-import { PERM, S, can, channel, channelName, dmPeer, focusHour, isMuted, isUnread, on, pref, relation, serverOf, user } from "./store.js";
+import { PERM, S, can, channel, channelName, dmPeer, focusHour, isMuted, isUnread, on, pref, relation, serverOf, user, named } from "./store.js";
 import { add, avatar, fill, h, icon, modal, oops, serverIcon, statusName, toast } from "./ui.js";
 import { fold } from "./emoji.js";
 import { go, goChannel } from "./router.js";
@@ -64,7 +64,7 @@ function places() {
   const seen = new Set([...S.dms.values()].filter(c => c.kind === "dm").map(c => dmPeer(c).id));
   for (const u of S.users.values()) if (u.id !== S.me.id && !seen.has(u.id) && u.username && relation(u.id) !== "blocked") {
     const friend = relation(u.id) === "friend";
-    out.push({ key: `u${u.id}`, type: "@", label: u.name, sub: `@${u.username}`, art: () => avatar(u, 32, { status: true }), boost: friend ? 4 : -4, run: () => friend ? startDM(u.id) : openProfile(u.id) });
+    out.push({ key: `u${u.id}`, type: "@", label: u.name, sub: `${u.bot ? "Bot, " : ""}@${u.username}`, art: () => avatar(u, 32, { status: true }), boost: friend ? 4 : -4, run: () => friend ? startDM(u.id) : openProfile(u.id) });
   }
   return out;
 }
@@ -103,7 +103,7 @@ async function findMessages(q) {
   const { messages } = await api.get("/search", { q });
   return messages.map(m => { const c = channel(m.channel_id), where = !c ? "Sohbet" : c.server_id ? `${serverOf(c).name} / #${c.name}` : channelName(c), text = summary(m);
     const i = fold(text).indexOf(fold(q)), from = i > 40 ? i - 30 : 0, label = (from ? "…" : "") + text.slice(from, from + 90);
-    return { key: `?${m.id}`, type: "?", label, at: null, sub: `${where}, ${m.author.name}`, art: () => m.author.id ? avatar(user(m.author.id).username === "?" ? m.author : user(m.author.id), 32) : tile("message-circle"), run: () => goMessage(m.channel_id, m.id, m.thread_id) }; });
+    return { key: `?${m.id}`, type: "?", label, at: null, sub: `${where}, ${named(m.author)}`, art: () => m.author.id ? avatar(user(m.author.id).username === "?" ? m.author : user(m.author.id), 32) : tile("message-circle"), run: () => goMessage(m.channel_id, m.id, m.thread_id) }; });
 }
 export function openSwitcher(start = "") {
   if (pal) return pal.close();

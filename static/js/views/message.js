@@ -1,7 +1,7 @@
 // Tek mesajın çizimi, yerinde güncellenmesi, araç çubuğu ve menüsü. Liste ve kaydırma chat.js'tedir.
 import * as api from "../api.js";
-import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, on, pref, relation, setPref, user } from "../store.js";
-import { avatar, button, busy, confirmBox, copy, copyLink, dayOf, duration, empty, fileSize, fill, fullTime, h, icon, iconButton, menu, modal, oops, popover, serverIcon, spinner, timed, timeOf, toast, setIcon } from "../ui.js";
+import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, named, on, pref, relation, setPref, user } from "../store.js";
+import { avatar, botTag, button, busy, confirmBox, copy, copyLink, dayOf, duration, empty, fileSize, fill, fullTime, h, icon, iconButton, menu, modal, oops, popover, serverIcon, spinner, timed, timeOf, toast, setIcon } from "../ui.js";
 import { animate, burst, still } from "../motion.js";
 import { emojiNode, format, plain, urls, youtubeId } from "../format.js";
 import { fold, pickEmoji, quickEmojis, useEmoji } from "../emoji.js";
@@ -71,7 +71,7 @@ function build(el, fresh) {
     m.reply_to && replyRow(m.reply_to),
     h("div.msg-gutter", null, h("button.msg-avatar", { ...who, tabIndex: -1, "aria-hidden": "true" }, avatar(user(m.author.id).username === "?" ? m.author : user(m.author.id), 40)), h("time", { ...timed(m.created_at) }, timeOf(m.created_at))),
     h("div.msg-main", null,
-      h("header.msg-head", null, el.nameEl, h("time", { dateTime: new Date(m.created_at).toISOString(), ...timed(m.created_at) }, el.isPreview ? `${dayOf(m.created_at)} ${timeOf(m.created_at)}` : timeOf(m.created_at)), el.flags),
+      h("header.msg-head", null, el.nameEl, botTag(m.author), h("time", { dateTime: new Date(m.created_at).toISOString(), ...timed(m.created_at) }, el.isPreview ? `${dayOf(m.created_at)} ${timeOf(m.created_at)}` : timeOf(m.created_at)), el.flags),
       el.content, el.card, el.reacts, el.threadBox));
   paintName(el); paintContent(el); paintFlags(el); paintReactions(el); paintThread(el);
   return el;
@@ -101,7 +101,7 @@ on("saved", d => document.querySelectorAll(`.msg[data-id="${d.message_id}"]`).fo
 function replyRow(r) {
   const gone = r.deleted, who = !gone && display(r.author);
   return h("button.msg-reply", { type: "button", dataset: { reply: r.id }, disabled: gone, onclick: e => { const el = e.currentTarget.closest(".msg"); emit("chat:jump", { id: r.id, el }); } },
-    h("i.reply-line", { "aria-hidden": "true" }), gone ? h("span.ellipsis", null, "Yanıtlanan mesaj silinmiş.") : [avatar(who, 18), h("b", null, who.name), h("span.ellipsis", null, summary(r))]);
+    h("i.reply-line", { "aria-hidden": "true" }), gone ? h("span.ellipsis", null, "Yanıtlanan mesaj silinmiş.") : [avatar(who, 18), h("b", null, who.name), botTag(who), h("span.ellipsis", null, summary(r))]);
 }
 /** Yanıtlanan mesaj değişince ya da silinince önizlemeyi tazeler. */
 export function refreshReply(el, ref) { el.m.reply_to = ref; el.querySelector(":scope > .msg-reply")?.replaceWith(replyRow(ref)); }
@@ -117,7 +117,7 @@ function systemRow(el, m, fresh) {
   const e = m.meta.event, other = m.author.id && !mine(m);
   if (e === "streak") return streakRow(el, m, fresh);
   let extra = null;
-  if (e === "join" && serverId(m) && other) extra = button("El salla", busy(async b => { const t = b.currentTarget; await api.post(`/users/${m.author.id}/wave`); t.disabled = true; toast(`${m.author.name} kişisine el salladın.`, { kind: "ok" }); }), { kind: "small", icon: "hand" });
+  if (e === "join" && serverId(m) && other && !m.author.bot) extra = button("El salla", busy(async b => { const t = b.currentTarget; await api.post(`/users/${m.author.id}/wave`); t.disabled = true; toast(`${m.author.name} kişisine el salladın.`, { kind: "ok" }); }), { kind: "small", icon: "hand" });
   if (e === "pin") extra = h("button.linkish", { type: "button", onclick: () => emit("chat:jump", { id: m.meta.message_id, el }) }, "Mesaja git");
   if (e === "event" && serverId(m)) extra = h("a", { href: `#/s/${serverId(m)}/etkinlikler` }, "Etkinliğe bak");
   if (e === "call" && !serverId(m) && m.meta.duration !== undefined) extra = button(other ? "Geri ara" : "Tekrar ara", () => startCall(m.channel_id), { kind: "small", icon: "phone" });
@@ -165,7 +165,7 @@ export function lightbox(from, go) {
     if (!all[n]) return;
     const dir = Math.sign(n - i); i = n;
     const src = all[i].querySelector("img").src, msg = all[i].m || all[i].closest(".msg").m; // galeride mesajın kendisi değil, özeti vardır
-    stage.classList.remove("zoom"); img.src = src; name.textContent = display(msg.author, serverId(msg)).name;
+    stage.classList.remove("zoom"); img.src = src; name.textContent = named(display(msg.author, serverId(msg)));
     info.textContent = [fullTime(msg.created_at), all.length > 1 && `${i + 1}/${all.length}`].filter(Boolean).join(", ");
     down.href = open.href = src; down.download = all[i].dataset.name || "gorsel";
     prev.disabled = !i; next.disabled = i === all.length - 1;
@@ -299,7 +299,7 @@ function pollCard(m) {
   el.update(m);
   return el;
 }
-const people = ids => ids.map(id => h("button.person", { type: "button", "data-profile": id }, avatar(user(id), 26), h("span.ellipsis", null, user(id).name)));
+const people = ids => ids.map(id => h("button.person", { type: "button", "data-profile": id }, avatar(user(id), 26), h("span.ellipsis", null, user(id).name), botTag(user(id))));
 function voterList(anchor, m) {
   popover(anchor, h("div.people-pop", null, m.meta.options.map((o, i) => m.meta.votes[i]?.length ? h("section", null, h("h4", null, o), people(m.meta.votes[i])) : null)));
 }
@@ -322,7 +322,7 @@ function rollCard(m, fresh) {
 }
 
 // ── Tepkiler ──
-const names = ids => { const n = ids.map(id => id === S.me.id ? "Sen" : user(id).username === "?" ? null : display({ id }, channel(S.route.channelId)?.server_id).name).filter(Boolean).slice(0, 8), more = ids.length - n.length; return (n.length ? n.join(", ") + (more ? ` ve ${more} kişi daha` : "") : `${ids.length} kişi`); };
+const names = ids => { const n = ids.map(id => id === S.me.id ? "Sen" : user(id).username === "?" ? null : named(display({ id }, channel(S.route.channelId)?.server_id))).filter(Boolean).slice(0, 8), more = ids.length - n.length; return (n.length ? n.join(", ") + (more ? ` ve ${more} kişi daha` : "") : `${ids.length} kişi`); };
 const sparkle = (b, emoji) => { const box = b.parentElement, at = h("span.burst-at", { style: { left: `${b.offsetLeft + 16}px`, top: `${b.offsetTop + 14}px` } }); box.append(at); burst(at, () => emojiNode(emoji)); if (at.childElementCount) setTimeout(() => at.remove(), 600); else at.remove(); };
 export function paintReactions(el) {
   const { m, reacts: box } = el;

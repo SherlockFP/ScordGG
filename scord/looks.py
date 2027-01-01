@@ -1,9 +1,11 @@
 """Kanalın herkese görünen arka plan görseli (channel_looks) ve sunucunun önerdiği tema (server_themes). Üye ikisini de kendi ayarından kapatır; tema ancak üye kabul edince uygulanır."""
+from typing import Literal
+
 from fastapi import APIRouter
 from pydantic import BaseModel, Field, model_validator
 
 from . import db, hub, storage, views
-from .core import MANAGE_CHANNELS, MANAGE_SERVER, Me, asset, audit, limit, need, text
+from .core import MANAGE_CHANNELS, MANAGE_SERVER, Me, asset, audit, fail, limit, need, text
 from .core import channel as open_channel
 from .social import Id
 
@@ -12,7 +14,7 @@ api = APIRouter(prefix="/api")
 
 class Look(BaseModel):
     url: str | None = None
-    dim: int = Field(88, ge=60, le=95)  # görselin üstündeki tema renginin yüzdesi: yazı okunur kalsın
+    dim: int = Field(88, ge=30, le=95)  # görselin üstündeki tema renginin yüzdesi: yazı okunur kalsın. Hazır zeminde alt sınırı temaya göre istemci yükseltir
 
 
 @api.put("/channels/{channel_id}/background")
@@ -20,7 +22,7 @@ async def set_background(channel_id: Id, body: Look, me: Me):
     ch, _ = open_channel(channel_id, me["id"], MANAGE_CHANNELS)
     limit(f"look:{me['id']}", 30, 60)
     old = db.val("SELECT url FROM channel_looks WHERE channel_id=?", channel_id)
-    url = body.url if body.url and body.url == old else asset(body.url, me["id"])  # perdeyi başka yönetici de değiştirebilir
+    url = body.url if body.url and body.url == old else asset(body.url, me["id"], ready="zemin")  # perdeyi başka yönetici de değiştirebilir
     if url:
         db.run("INSERT OR REPLACE INTO channel_looks(channel_id, url, dim) VALUES(?,?,?)", channel_id, url, body.dim)
     else:
@@ -29,6 +31,30 @@ async def set_background(channel_id: Id, body: Look, me: Me):
         storage.release(old)
     audit(ch["server_id"], me["id"], "Kanal arka planını değiştirdi" if url else "Kanal arka planını kaldırdı", ch["name"])
     hub.push(hub.channel_users(ch), "channel_update", views.channel(ch))
+    return views.channel(ch, me["id"])
+
+
+Scene = Literal["kafe", "kamp", "toplanti", "uzay", "balkon"]  # js/voice/table-art.js ile aynı
+
+
+class SceneIn(BaseModel):
+    scene: Scene | None
+
+
+@api.put("/channels/{channel_id}/scene")
+async def set_scene(channel_id: Id, body: SceneIn, me: Me):
+    """Masa görünümünün odadaki varsayılan sahnesi; isteyen kendinde başkasını seçer."""
+    ch, _ = open_channel(channel_id, me["id"], MANAGE_CHANNELS)
+    if ch["kind"] != "voice":
+        fail(422, "Masa yalnızca ses kanallarında vardır.")
+    limit(f"look:{me['id']}", 30, 60)
+    if body.scene != views.channel(ch)["scene"]:
+        if body.scene:
+            db.run("INSERT OR REPLACE INTO table_scenes(channel_id, scene) VALUES(?,?)", channel_id, body.scene)
+        else:
+            db.run("DELETE FROM table_scenes WHERE channel_id=?", channel_id)
+        audit(ch["server_id"], me["id"], "Masanın sahnesini değiştirdi", ch["name"])
+        hub.push(hub.channel_users(ch), "channel_update", views.channel(ch))
     return views.channel(ch, me["id"])
 
 

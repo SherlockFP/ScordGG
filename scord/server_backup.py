@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field
 
 from . import automod, db, hub, messages, servers, views
 from .automod import Rules
-from .core import ALL_PERMS, DEFAULT_PERMS, Me, audit, color, fail, id_at, limit, new_id, now, text
-from .looks import Look, Theme, save_theme
+from .core import ALL_PERMS, DEFAULT_PERMS, READY, Me, audit, color, fail, id_at, limit, new_id, now, text
+from .looks import Look, Scene, Theme, save_theme
 from .social import Id
 
 api = APIRouter(prefix="/api")
@@ -38,7 +38,7 @@ async def export(server_id: Id, me: Me):
     s = _owner(server_id, me["id"])
     limit(f"backup:{me['id']}", 5, 600)
     chans = db.rows("SELECT * FROM channels WHERE server_id=? ORDER BY position, id", server_id)
-    keep = ("id", "kind", "name", "topic", "category", "slowmode", "bitrate", "view_roles", "send_roles", "expire", "background")
+    keep = ("id", "kind", "name", "icon", "topic", "category", "slowmode", "bitrate", "view_roles", "send_roles", "expire", "background", "scene")
     names = {r["user_id"]: r["username"] for r in db.rows("SELECT m.user_id, u.username FROM members m JOIN users u ON u.id=m.user_id WHERE m.server_id=?", server_id)}
     head = {"version": 2, "exported_at": now(), "server": {k: s[k] for k in ("name", "icon", "banner", "description", "welcome", "welcome_channel")} | {"theme": views.server_theme(server_id)},
             "roles": [views.role(r) for r in db.rows("SELECT * FROM roles WHERE server_id=? ORDER BY position DESC, id", server_id)],
@@ -85,6 +85,7 @@ class ChannelIn(BaseModel):
     id: Num
     kind: Literal["text", "voice"]
     name: str
+    icon: str | None = None
     topic: str = ""
     category: str = ""
     slowmode: int = Field(0, ge=0, le=21600)
@@ -93,6 +94,7 @@ class ChannelIn(BaseModel):
     send_roles: list[int] = Field([], max_length=50)
     expire: int = Field(0, ge=0, le=1440)
     background: Look | None = None
+    scene: Scene | None = None
 
 
 class ServerIn(BaseModel):
@@ -133,12 +135,12 @@ async def restore(body: Backup, me: Me):
     """Yeni sunucuyu kurar. → {server, channels: {eski kimlik: yeni kimlik}}; mesajlar ardından parça parça gönderilir."""
     limit(f"server:{me['id']}", 10, 3600)
     src, sid, roles, chans = body.server, new_id(), {}, {}
-    image = lambda url: (_file(url, "image/") or {}).get("url")  # noqa: E731
+    image = lambda url, ready="": url if url in READY.get(ready, ()) else (_file(url, "image/") or {}).get("url")  # noqa: E731
     base = next((r for r in body.roles if r.is_default), None)
     others = [r for r in body.roles if not r.is_default]
     with db.tx():
-        db.insert("servers", id=sid, name=text(src.name, 50, "Sunucu adı"), owner_id=me["id"], invite=servers.new_invite(), icon=image(src.icon),
-                  banner=image(src.banner), description=_cut(src.description, 300), welcome=_cut(src.welcome, 300))
+        db.insert("servers", id=sid, name=text(src.name, 50, "Sunucu adı"), owner_id=me["id"], invite=servers.new_invite(), icon=image(src.icon, "sunucu"),
+                  banner=image(src.banner, "kapak"), description=_cut(src.description, 300), welcome=_cut(src.welcome, 300))
         servers._add_member(sid, me["id"])
         db.insert("roles", id=new_id(), server_id=sid, name=_cut(base.name if base else "", 32, "herkes"), perms=base.perms & ALL_PERMS if base else DEFAULT_PERMS, is_default=1)
         for i, r in enumerate(others):
@@ -149,12 +151,14 @@ async def restore(body: Backup, me: Me):
             chans[c.id] = cid = new_id()
             # Rolü yedekte olmayan kısıt boşalıp kanalı herkese açmasın: karşılıksız kimlik durur, yalnızca yöneticiler görür
             limits = {k: json.dumps(sorted({roles.get(r, r) for r in getattr(c, k)})) for k in ("view_roles", "send_roles")}
-            db.insert("channels", id=cid, server_id=sid, kind=c.kind, name=_cut(c.name, 40, "kanal"), topic=_cut(c.topic, 300), category=_cut(c.category, 40),
+            db.insert("channels", id=cid, server_id=sid, kind=c.kind, icon=c.icon if c.icon in READY["kanal"] else None, name=_cut(c.name, 40, "kanal"), topic=_cut(c.topic, 300), category=_cut(c.category, 40),
                       position=i, slowmode=c.slowmode, bitrate=c.bitrate, **limits)
             if c.kind == "voice" and c.expire:
                 messages.set_expire(cid, c.expire)
-            if c.background and (url := image(c.background.url)):
+            if c.background and (url := image(c.background.url, "zemin")):
                 db.insert("channel_looks", channel_id=cid, url=url, dim=c.background.dim)
+            if c.kind == "voice" and c.scene:
+                db.insert("table_scenes", channel_id=cid, scene=c.scene)
         save_theme(sid, src.theme)
         if src.welcome_channel in chans:
             db.update("servers", sid, welcome_channel=chans[src.welcome_channel])

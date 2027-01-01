@@ -1,8 +1,8 @@
 // Mesaj yazma alanı: metin girişi ve otomatik tamamlama, komutlar, dosyalar, ses kaydı, ifadeler, gönderme kuyruğu.
 import * as api from "../api.js";
-import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, memberOf, on, pref, relation, user } from "../store.js";
+import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, memberOf, on, pref, relation, user, named } from "../store.js";
 import { loadMembers, send } from "../socket.js";
-import { avatar, busy, button, duration, field, fileSize, fill, h, icon, iconButton, menu, modal, oops, pickFile, popover, promptBox, segmented, select, timeOf, toast, toggle } from "../ui.js";
+import { avatar, busy, button, duration, field, fileSize, fill, h, icon, iconButton, menu, modal, oops, pickFile, popover, promptBox, segmented, select, timeOf, toast, toggle, botTag } from "../ui.js";
 import { go } from "../router.js";
 import { emojiByCode, emojiPanel, fold, loadEmoji, searchEmoji, useEmoji } from "../emoji.js";
 import { STICKERS, sticker } from "../art.js";
@@ -104,7 +104,7 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
     else if ((m = /(?:^|[\s(]):([\p{L}\p{N}_+-]{2,})$/u.exec(before))) found = searchEmoji(m[1]).slice(0, 8).map(e => ({ node: e.url ? h("img.emoji", { src: e.url, alt: "" }) : h("span.ac-emoji", null, e.value), title: `:${e.name}:`, hint: e.url ? "" : e.label, emoji: e }));
     if (!found.length) return close();
     items = found; sel = 0; from = m.index + m[0].search(/[@#:/!;]/);
-    fill(list, items.map((x, i) => h("button.ac-item", { type: "button", role: "option", id: `ac-${i}`, tabIndex: -1, onpointerdown: e => { e.preventDefault(); accept(i); }, onpointermove: () => mark(i) }, x.node, h("b.ellipsis", null, x.title), x.hint && h("span.ellipsis", null, x.hint))));
+    fill(list, items.map((x, i) => h("button.ac-item", { type: "button", role: "option", id: `ac-${i}`, tabIndex: -1, onpointerdown: e => { e.preventDefault(); accept(i); }, onpointermove: () => mark(i) }, x.node, h("b.ellipsis", null, x.title), botTag(x.user), x.hint && h("span.ellipsis", null, x.hint))));
     if (!list.matches(":popover-open")) list.showPopover();
     const r = (el.closest(".composer-box") || el).getBoundingClientRect(), high = list.offsetHeight;
     list.style.left = `${r.left}px`; list.style.width = `${Math.min(r.width, 480)}px`; list.style.top = `${r.top - high - 8 > 4 ? r.top - high - 8 : r.bottom + 8}px`;
@@ -499,14 +499,14 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   }
   function setReply(m) {
     reply = m; replyBar.hidden = !m;
-    if (m) { fill(replyBar, icon("reply", 16), h("span.ellipsis", null, h("b", null, display(m.author, ch().server_id).name), " ", summary(m)), iconButton("x", "Yanıtlamayı bırak", () => { setReply(null); text.focus(); }, { class: "small" })); text.focus(); }
+    if (m) { fill(replyBar, icon("reply", 16), h("span.ellipsis", null, h("b", null, display(m.author, ch().server_id).name), " ", botTag(m.author), " ", summary(m)), iconButton("x", "Yanıtlamayı bırak", () => { setReply(null); text.focus(); }, { class: "small" })); text.focus(); }
   }
   function slow(until) {
     slowUntil = until; clearInterval(slowTimer); sync();
     slowTimer = setInterval(() => { sync(); if (slowUntil <= Date.now()) clearInterval(slowTimer); }, 500);
   }
   function paintTyping() {
-    const n = [...typing.keys()].map(u => display(user(u), ch().server_id).name);
+    const n = [...typing.keys()].map(u => named(display(user(u), ch().server_id)));
     typingEl.classList.toggle("on", n.length > 0);
     fill(typingEl, n.length ? [h("i.dots", { "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span.ellipsis", null, n.length > 3 ? "Birkaç kişi yazıyor" : `${n.length > 1 ? `${n.slice(0, -1).join(", ")} ve ${n.at(-1)}` : n[0]} yazıyor`)] : null);
   }

@@ -1,6 +1,6 @@
 // Bütün sesler WebAudio ile üretilir; dosya yoktur.
 import { S, on, pref } from "./store.js";
-import { ac } from "./voice/ctx.js";
+import { ac, panner } from "./voice/ctx.js";
 
 let bus, hiss, target = null; // target: ses panosunda çalınan sesin kendi düzeyi
 function output() {
@@ -106,12 +106,12 @@ async function decoded(url) {
   if (files.size > 30) files.delete(files.keys().next().value);
   return kept;
 }
-/** Ses panosundan çalar. url verilirse yüklenmiş sestir ve en çok 10 saniye sürer. */
-export async function playSound(id, url) {
+/** Ses panosundan çalar. url verilirse yüklenmiş sestir ve en çok 10 saniye sürer. at: masada çalanın yönü. */
+export async function playSound(id, url, at) {
   const level = soundLevel(id) / 100 * pref("boardVolume") / 100;
   if (!pref("sounds") || !pref("soundVolume") || !level || !url && !BOARD[id]) return;
   const buffer = url && await decoded(url), ctx = output(), mix = new GainNode(ctx, { gain: level ** 1.5 });
-  mix.connect(bus);
+  if (at) mix.connect(panner(at)).connect(bus); else mix.connect(bus);
   if (!buffer) { target = mix; try { BOARD[id][2](); } finally { target = null; } return; }
   const src = new AudioBufferSourceNode(ctx, { buffer });
   src.connect(mix); src.start(0, 0, 10);

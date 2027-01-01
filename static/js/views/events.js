@@ -108,7 +108,7 @@ function eventModal(serverId, e) {
   const about = h("textarea.input", { value: e?.description || "", maxLength: 1000, rows: 4, placeholder: "Ne yapılacak, kim ne getirecek?" });
   let cover = e?.cover || null;
   modal({ title: e ? "Etkinliği düzenle" : "Etkinlik oluştur", body: [
-    imagePick("Kapak görseli seç", cover, { max: 1280, class: "wide", onchange: v => { cover = v; }, draw: url => url ? h("img", { src: url, alt: "" }) : h("span.img-empty", null, icon("image", 20), "Kapak ekle") }),
+    imagePick("Kapak görseli seç", cover, { ready: "kapak", max: 1280, class: "wide", onchange: v => { cover = v; }, draw: url => url ? h("img", { src: url, alt: "" }) : h("span.img-empty", null, icon("image", 20), "Kapak ekle") }),
     field("Etkinlik adı", title), h("div.two-up", null, field("Başlangıç", at), field("Konum", place)), field("Açıklama", about)],
     actions: [{ label: "Vazgeç" }, { label: e ? "Kaydet" : "Etkinliği oluştur", kind: "primary", run: async () => {
       if (!title.value.trim()) { title.focus(); return false; }

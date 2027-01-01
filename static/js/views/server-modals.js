@@ -2,7 +2,7 @@
 import * as api from "../api.js";
 import { PERM, S, can, channel, on, relation, serverOf, user } from "../store.js";
 import { loadMembers } from "../socket.js";
-import { add, avatar, busy, button, confirmBox, copy, empty, field, fill, h, icon, iconButton, modal, oops, pickFile, range, select, serverIcon, spinner, toast, toggle } from "../ui.js";
+import { add, avatar, busy, button, channelIcon, confirmBox, copy, empty, field, fill, h, icon, iconButton, modal, oops, pickFile, range, select, serverIcon, spinner, toast, toggle } from "../ui.js";
 import { go, goChannel } from "../router.js";
 import { openServer } from "../shell.js";
 import { inviteCode } from "../format.js";
@@ -42,10 +42,10 @@ export function dropFiles(el, fn) {
   el.addEventListener("drop", e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); el.classList.remove("dropping"); fn([...e.dataTransfer.files]); });
 }
 /** Tıklayarak ya da sürükleyerek görsel seçilen alan. draw(url) içeriği verir, onchange(url|null) sonucu bildirir. */
-export function imagePick(label, url, { max, draw, onchange, class: cls = "" }) {
+export function imagePick(label, url, { max, draw, onchange, class: cls = "", ready }) { // ready: static/hazir türü, yüklemenin yanında hazır çizim de seçtirir
   const face = h("button.img-pick-face", { type: "button", "aria-label": label });
   const clear = iconButton("trash-2", "Görseli kaldır", () => set(null), { class: "small img-pick-clear" });
-  const el = h("div.img-pick", { class: cls }, face, clear);
+  const el = h("div.img-pick", { class: cls }, face, clear, ready && button("Hazırlar", async () => { const { pickReady } = await import("./hazir.js"), v = await pickReady(ready, url); if (v) set(v); }, { kind: "small img-pick-ready", icon: "sparkles" }));
   const paint = () => { fill(face, draw(url), h("span.img-pick-hint", { "aria-hidden": "true" }, icon("camera", 18))); clear.hidden = !url; };
   const set = v => { url = v; paint(); onchange(v); };
   const load = async file => {
@@ -55,7 +55,7 @@ export function imagePick(label, url, { max, draw, onchange, class: cls = "" }) 
   };
   face.onclick = async () => load(await pickFile("image/png,image/jpeg,image/webp,image/gif,image/avif"));
   dropFiles(el, files => load(files[0]));
-  paint();
+  paint(); el.setUrl = set;
   return el;
 }
 
@@ -91,7 +91,7 @@ export function createServerFlow() {
   }
   function details(t) {
     const input = h("input.input", { value: name, maxLength: 50, placeholder: `${S.me.name} ve arkadaşları`, required: true, autocomplete: "off", oninput: () => { name = input.value; pic.querySelector(".server-icon b")?.replaceWith(serverIcon({ id: t[5], name: name || "?" }).firstChild); } });
-    const pic = imagePick("Sunucu simgesi seç", image, { max: 512, class: "round", onchange: v => { image = v; }, draw: url => serverIcon({ id: t[5], name: name || "?", icon: url }, 88) });
+    const pic = imagePick("Sunucu simgesi seç", image, { ready: "sunucu", max: 512, class: "round", onchange: v => { image = v; }, draw: url => serverIcon({ id: t[5], name: name || "?", icon: url }, 88) });
     const submit = button("Sunucuyu oluştur", null, { kind: "primary wide" });
     submit.type = "submit";
     const create = busy(async () => {
@@ -216,17 +216,21 @@ export function channelSettings(id) {
   const name = h("input.input", { value: ch.name, maxLength: 40, onchange: () => { name.value = fix(name.value.trim()); } });
   const topic = h("textarea.input", { value: ch.topic, maxLength: 300, rows: 2, placeholder: "Bu kanalda ne konuşuluyor?" });
   const cat = categoryField(s, ch.category);
-  let slowmode = ch.slowmode, bitrate = ch.bitrate, back = ch.background?.url || null, dim = ch.background?.dim || 88;
+  let slowmode = ch.slowmode, bitrate = ch.bitrate, chIcon = ch.icon, back = ch.background?.url || null, dim = ch.background?.dim || 88;
+  const iconRow = h("div.ch-face"), drawIcon = () => fill(iconRow, h("span", null, channelIcon({ server_id: 1, icon: chIcon }, voice ? "volume-2" : "hash", 22)),
+    button("Simge seç", async () => { const v = await (await import("./hazir.js")).pickReady("kanal", chIcon); if (v) { chIcon = v; drawIcon(); } }, { kind: "small", icon: "sparkles" }), chIcon && button("Kaldır", () => { chIcon = null; drawIcon(); }, { kind: "small ghost" }));
+  drawIcon();
   const dimmer = range("Perde", dim, { min: 60, max: 95, oninput: v => { dim = v; face.style.setProperty("--ch-dim", `${v}%`); } });
-  const face = imagePick("Arka plan görseli seç", back, { max: 2048, class: "wall-pick", onchange: v => { back = v; dimmer.hidden = !v; }, draw: url => url ? [h("img", { src: url, alt: "" }), h("span.wall-pick-text", null, h("b", null, `#${ch.name}`), "Yazılar böyle görünür.")] : h("span.wall-pick-none", null, "Görsel seç ya da buraya bırak") });
-  face.style.setProperty("--ch-dim", `${dim}%`); dimmer.hidden = !back;
+  const face = imagePick("Arka plan görseli seç", back, { max: 2048, class: "wall-pick", onchange: v => { back = v; paintDim(); }, draw: url => url ? [h("img", { src: url, alt: "" }), h("span.wall-pick-text", null, h("b", null, `#${ch.name}`), "Yazılar böyle görünür.")] : h("span.wall-pick-none", null, "Görsel seç ya da buraya bırak") });
+  const paintDim = () => { dimmer.hidden = !back || back.startsWith("/static/hazir/"); face.style.setProperty("--ch-dim", `${Math.max(dim, 60)}%`); }; // hazır zeminin perdesi kendi penceresinde seçilir
+  paintDim();
   const hint = h("small", null, qualityHint(bitrate));
   let expire = ch.expire || 0;
   const view = roleLimit(s, "Özel kanal", "Yalnızca seçtiğin roller görebilir. Yöneticiler her zaman görür.", ch.view_roles);
   const write = roleLimit(s, "Yazmayı sınırla", "Herkes okur, yalnızca seçtiğin roller yazar.", ch.send_roles);
   const save = async () => {
     for (const r of [view, write]) if (!r.valid()) { toast("Kanalı kısıtlamak için en az bir rol seç.", { kind: "error" }); return false; }
-    const next = { name: name.value, topic: topic.value, category: cat.input.value, slowmode, bitrate, ...(voice && { expire }), view_roles: view.value(), send_roles: write.value() };
+    const next = { name: name.value, icon: chIcon, topic: topic.value, category: cat.input.value, slowmode, bitrate, ...(voice && { expire }), view_roles: view.value(), send_roles: write.value() };
     const same = (a, b) => JSON.stringify([a].flat().sort()) === JSON.stringify([b].flat().sort());
     const changed = Object.fromEntries(Object.entries(next).filter(([k, v]) => !same(v, ch[k])));
     const look = back !== (ch.background?.url || null) || back && dim !== ch.background.dim;
@@ -236,10 +240,10 @@ export function channelSettings(id) {
   };
   const offs = [on("channel_delete", d => { if (d.id === id) box.close(); }), on("server_remove server_refresh", d => { if (d.id === s.id && !channel(id)) box.close(); })];
   const box = modal({ title: voice ? ch.name : `#${ch.name}`, subtitle: voice ? "Ses kanalı ayarları" : "Yazı kanalı ayarları", onclose: () => offs.forEach(f => f()),
-    body: [field("Kanal adı", name), !voice && field("Konu", topic), cat.el,
+    body: [field("Kanal adı", name), h("div.field", { role: "group", "aria-label": "Kanal simgesi" }, h("span.field-label", null, "Simge"), iconRow), !voice && field("Konu", topic), cat.el,
       voice && h("div", null, range("Ses kalitesi", bitrate, { min: 32, max: 256, step: 16, unit: " kbps", oninput: v => { hint.textContent = qualityHint(v); }, onchange: v => { bitrate = v; } }), hint),
       field("Yavaş mod", select([...new Set([...SLOW, slowmode])].sort((a, b) => a - b).map(v => [v, slowLabel(v)]), slowmode, v => { slowmode = +v; }), "Bir kişinin iki mesajı arasında beklemesi gereken süre."),
-      h("div.field", { role: "group", "aria-label": "Kanal arka planı" }, h("span.field-label", null, "Arka plan"), face, dimmer, h("small", null, "Kanaldaki herkes görür. İsteyen kendi görünüm ayarından kapatabilir.")),
+      h("div.field", { role: "group", "aria-label": "Kanal arka planı" }, h("span.field-label", null, "Arka plan"), face, button("Hazır zeminler", async () => { const look = await (await import("./hazir.js")).pickBackdrop({ url: back, dim }, `#${ch.name} için zemin`); if (look) { dim = look.dim; face.setUrl(look.url); } }, { kind: "small", icon: "wallpaper" }), dimmer, h("small", null, "Kanaldaki herkes görür. İsteyen kendi görünüm ayarından kapatabilir.")),
       voice && field("Sohbet kendini silsin", select([[0, "Kapalı"], [60, "1 saat sonra"], [360, "6 saat sonra"], [1440, "1 gün sonra"], ...([0, 60, 360, 1440].includes(expire) ? [] : [[expire, `${expire} dakika sonra`]])], expire, v => { expire = +v; }), "Bundan sonra yazılan mesajlar süresi dolunca herkes için silinir. Sabitlenenler ve eski mesajlar kalır."),
       h("div.srv-boxed", null, view.el, write.el)],
     actions: [{ label: "Kanalı sil", kind: "ghost danger-text push", icon: "trash-2", run: async () => {

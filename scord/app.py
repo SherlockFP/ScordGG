@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import (assets, auth, automod, catchup, cloud, community, daily, db, dms, drafts, focus, gallery, games, legacy, looks, media, messages, moderation, music, p2p, party, progress, role_panels, saved, scheduled, server_backup, servers, social, sounds, storage, voice, ws)
+from . import (assets, auth, automod, bots, catchup, cloud, community, daily, db, dms, drafts, focus, gallery, games, legacy, looks, media, messages, moderation, music, p2p, party, progress, role_panels, saved, scheduled, server_backup, servers, social, sounds, storage, voice, ws)
 from . import admin  # servers, automod yüklendikten sonra içe aktarılabilir (döngü)
 from .core import same_origin
 
@@ -22,9 +22,10 @@ async def lifespan(_):
 
     def open_app():
         db.connect()
+        bots.start()
         legacy.import_rooms()
         party.recover()
-        tasks.extend(asyncio.create_task(job()) for job in (community.ticker, scheduled.ticker, storage.sweeper, cloud.keeper))
+        tasks.extend(asyncio.create_task(job()) for job in (community.ticker, scheduled.ticker, storage.sweeper, cloud.keeper, bots.ticker))
     starting = asyncio.create_task(cloud.start(open_app))
     if not cloud.enabled():
         await starting
@@ -82,9 +83,9 @@ async def guard(request: Request, call_next):
     # eski sürümü isteyen açık sekme güncel dosyayı alır ama saklamaz
     if (path.startswith("/static/fonts/") or path.startswith("/v/") and path.split("/")[2] == assets.page()[0]) and r.status_code < 400:
         r.headers["Cache-Control"] = assets.FOREVER
-    elif path == "/static/logo.svg":
+    elif path == "/static/logo.svg" or path.startswith("/static/hazir/"):
         r.headers["Cache-Control"] = "public, max-age=86400"
-    elif not path.startswith("/uploads/"):
+    elif not path.startswith(("/uploads/", "/bots/")):
         r.headers["Cache-Control"] = "no-cache"  # ETag ile doğrulanır, sürüm numarası gerekmez
     return r
 
@@ -104,7 +105,7 @@ async def not_text(_, exc):  # tek kalmış UTF-16 yarısı (\ud800) ne kaydedil
     return JSONResponse({"detail": "Metinde geçersiz bir karakter var."}, 422)
 
 
-for module in (auth, servers, messages, moderation, admin, server_backup, dms, social, community, automod, progress, role_panels, games, party, daily, media, music, voice, ws, saved, scheduled, gallery, storage, looks, catchup, drafts, focus, sounds):
+for module in (auth, servers, messages, moderation, admin, server_backup, dms, social, community, automod, progress, role_panels, games, party, daily, media, music, voice, ws, saved, scheduled, gallery, storage, looks, catchup, drafts, focus, sounds, bots):
     app.include_router(module.api)
 
 

@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import time
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
@@ -231,10 +232,16 @@ def color(value: str) -> str:
 touched: dict[str, int] = {}  # dosya → son kullanımın sıra numarası: temizlik, tararken yeni kullanılmaya başlanan dosyayı silmesin
 
 
-def asset(url: str | None, user_id: int, kinds=("image/",)) -> str | None:
-    """Yalnızca kullanıcının kendi yüklediği dosyaya izin verir; boş değer None olur."""
+# Hazır çizimler (static/hazir/<tür>/): yalnızca gerçekten var olan dosyaların adresi kabul edilir
+READY = {d.name: frozenset(f"/static/hazir/{d.name}/{f.name}" for f in d.glob("*.svg")) for d in (Path(__file__).parent.parent / "static" / "hazir").iterdir() if d.is_dir()}
+
+
+def asset(url: str | None, user_id: int, kinds=("image/",), ready: str = "") -> str | None:
+    """Yalnızca kullanıcının kendi yüklediği dosyaya, ready verilirse o türün hazır çizimlerine de izin verir; boş değer None olur."""
     if not url:
         return None
+    if url in READY.get(ready, ()):
+        return url
     m = _UPLOAD.fullmatch(url)
     up = m and db.one("SELECT * FROM uploads WHERE id=? AND user_id=?", m[1], user_id)
     if not up or not up["type"].startswith(tuple(kinds)):

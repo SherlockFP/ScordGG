@@ -16,6 +16,16 @@ Derleme adımı yok: `static/js` içindeki ES modülleri doğrudan yüklenir. `s
 
 Sahibi SCORD'un önceki görünümünü şablon olarak istiyor: gece laciverti zemin, indigo vurgu, mor yuvarlak maskeli logo (`static/logo.svg`), solda ray, yanında kenar çubuğu, sağda düz sohbet alanı, 14–18 px köşeli ince kenarlıklı kartlar. Amaç onu tanınır biçimde koruyup daha temiz, tutarlı ve akıcı yapmaktır; farklı bir marka yaratmak değil. Varsayılan tema **`klasik`** (`:root` değerleri). Amber/kehribar yalnızca `gece` temasıdır. Mor-pembe geçiş (`--accent-grad`) sadece ana eylem düğmesinde kullanılır. Maskot: mor yuvarlak gövde, beyaz göz maskesi, koyu gözler. Giriş ekranı ortada tek karttır. Ekran görüntülerini `klasik` ve `gun` temasında kontrol edin.
 
+## Botlar ve canlı demo (ürün kuralı, gevşetilmez)
+
+Kullanıcıda `bot: true`, sunucuda `demo: true` ve `bots: n` gelir; `member_count` ve `online` yalnızca insanları sayar.
+
+- **Kişi adı yazan her yer botu belli eder.** Öğe konabiliyorsa adın hemen ardına `ui.js` `botTag(u)`, yalnızca metin konabiliyorsa (ipucu, bildirim başlığı, `option`) `store.js` `named(u)` → "Ada (bot)". Sunucu adı gösteren tanıtım yerlerinde `demoTag(s)`, sayıda `crowd(s)` → "1000 bot, 3 üye". Botlar üye sayısına katılmaz, üye panelinde kendi başlıkları vardır.
+- Bot profilinde "gerçek bir kişi değil" cümlesi durur; arkadaşlık, özel mesaj, arama ve el sallama sunulmaz (`friendButton` bot için düğme yerine nedenini döndürür).
+- Bot mesajı ses, bildirim ya da sekme sayacı üretmez; kişiden bahseder ya da onu yanıtlarsa `notification` ile gelir. Kanal "hepsi" düzeyinde olsa da böyledir.
+- Demo sunucusunun okunmamış işareti `.quiet` sınıfıyla kısıktır. Kaçırdıkların yalnızca kişiye yönelik bot mesajlarını sayar, Cevap bekleyenler hiçbirini (`scord/catchup.py`).
+- `views/home.js` `demo(liste?)` sunucusu olmayana davet kartıdır; keşfet de kullanır.
+
 ## Karakterli temalar
 
 Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `[data-char="kimlik"]` kurallarındadır. Dosya ilk açılışta inmez; yazı tipleri ve `static/art` çizimleri de yalnızca kullanan temada iner. Yeni karakterli tema: `CHARACTERS` satırı, `themes.css` bölümü (`.scene`, `.spinner`, `.mini[data-char]`, `--mascot`), `static/art/maskot-<kimlik>.svg`, `sfx.js` `VOICES` satırı; `node tests/theme.mjs` hepsini arar.
@@ -25,6 +35,14 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 - Çizimin yazı altına gelebilecek en zor rengi `CHARACTERS` satırının beşinci alanına yazılır; test yazı ve soluk yazıyı onun üzerinde de AA (4,5) ister.
 - `color-mix` açık tonlarda `oklch` ile pembeye kayar; burada `oklab` kullanın.
 - Türkçe harfleri (ğ ş İ) eksik olan yazı tipleri çoktur; eklemeden önce deneyin.
+
+## Hazır çizimler
+
+`static/hazir` altında beş klasör vardır: `zemin`, `avatar`, `sunucu`, `kanal`, `kapak`. Sunucu yalnızca klasörde gerçekten duran dosyaların adresini, o türün alanına kabul eder (`core.READY`, `core.asset(..., ready="tür")`). Yeni çizim: dosyayı klasöre, adını `hazir-veri.js` listesine ekleyin; `tests/hazir.mjs` ikisini karşılaştırır, boyutu ve içeriği denetler. Silinen dosyayı seçmiş kullanıcıda resim boş kalır, bu yüzden dosya silmeyin.
+
+- Zeminin iki hâli aynı dosyadadır: düz adres gece, `#gun` gündüz (`#gun:target .sınıf` kuralları). Açık temada gündüz hâli kullanılır.
+- Perde elle verilmez: `veilOf` çizimin ölçülmüş en koyu ve en açık renginin üzerinde metin 7, öteki yazılar 4,5 kontrast tutana kadar kalınlaşır. Çizim ya da yumuşatma eğrisi değişince `node tests/hazir_olc.cjs --yaz`.
+- Katman kendi başına bir kez boyanır (`will-change`), üstündeki mesajlar değişince yeniden çizilmez. Hareket `css/hazir.css` `[data-move]` kurallarıdır; Performans modunda ve azaltılmış harekette gizlenir, pencere arkadayken durur.
 
 ## Modüller ve dışa verdikleri
 
@@ -89,6 +107,7 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 | `voice/soundboard.js` | `soundboard(anchor)` pano, `addSound(sunucu\|null, {choose})`, `serverSounds(ctx)` sunucu ayarlarının "sesler" bölümü |
 | `voice/share.js` | yayın ve kamera pencereleri `screenDialog(başlat)`, `cameraDialog(başlat)`, ortak seçenekler `screenOptions()`, `cameraOptions()`, yayındayken `screenPop(anchor, başlat)`, ölçümler `measured(id, rol)`, `streamInfo(...)`, başka sayfadayken kendi görüntünün küçük penceresi |
 | `voice/board.js`, `voice/board-model.js` | çizim tahtası: `boardView(kanal)` → `{el, destroy}`, `toggleBoard()`, `board` `{open, others}`; `board-model.js` ortak durum (saf, `node tests/board.mjs`) |
+| `voice/table.js`, `voice/table-art.js`, `voice/seats.js` | Masa görünümü (`voiceView` tercihi). Kutucukları `stage.js` kurar, masada yerlerini `ready` → `voiceTable(kanal, sahne, kutular)` `{place, show, click, toss, options, destroy}` verir. `table-art.js` sahne çizimleri (`SCENES`, `sceneArt`, `thing`), renkleri `css/table.css` içinde `light-dark(gündüz, gece)`; stil ve çizimler masaya oturunca iner. `seats.js` geometri (saf, `node tests/seats.mjs`): `turnOf`, `from`, `hear`, `fit`. Yeni sahne: `SCENES`, `ART`, `THING`, `table.css` satırı ve `scord/looks.py` `Scene` |
 | `direct.js`, `views/direct.js` | doğrudan gönderim: `offer(kanalId, dosya)`, `transfers`; arayüzü `sendDirect(kanalId, dosyalar, sor?)`, `directDock(kanalId)` → `{el, destroy}` |
 | `sfx.js` | `play(ad)`: message, dm, mention, join, leave, mute, unmute, deafen, undeafen, stream, streamEnd, friend, friendYes, serverJoin, serverLeave, call, ring, end, error, success; `SOUNDBOARD` `[{id,label,icon}]`, `playSound(id)` |
 | `notify.js` | masaüstü bildirimi, ses, sekme başlığındaki sayaç |
@@ -105,11 +124,14 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 | `legacy-prefs.js` | `TABLE`: eski localStorage anahtarı → yeni tercih, "ready" ile bir kez taşınır |
 | `views/theme-studio.js` | `themeEditor(id?)`, `useTheme(id)`, `shareTheme(anchor, id)`, `importTheme()`, `themeCard(ad, kod)`, `miniTheme(id, renkler?)` |
 | `views/theme-picker.js` | `themePicker(seç, kapat)` → `{el, destroy}` ayarlardaki tema seçici (gruplar, arama, favori, rastgele, önizleme, uygulamada dene) |
+| `views/hazir.js`, `views/hazir-veri.js` | hazır çizimler (`static/hazir/<tür>`): `pickReady(tür, şimdiki)` → adres ya da null (avatar, sunucu, kanal, kapak), `pickBackdrop({url, dim}, başlık?)` → `{url, dim}`; `dress(kutu, look)` zemin katmanı (çağıran `look.js` `dress`, ilk kullanımda indirir). Liste ve perde hesabı `hazir-veri.js` içindedir (saf, `node tests/hazir.mjs`) |
 | `views/server-theme.js` | `serverThemeItem(sunucu)` menü satırı, `serverThemeField(ctx, mini)` yönetici seçimi, `answerServerTheme(evet, id?)`; bir kerelik soruyu kendisi gösterir |
 | `views/pulse.js` | `pulse()` ana sayfadaki bağlantı kartı |
 
 Doğrudan gönderim ve tahta stilleri `css/p2p.css` içindedir. Tahtanın kağıdı ve kalem renkleri temaya göre değişmez, herkes aynı resmi görür.
 
-**Uzak sesin yolu:** %100'e kadar doğrudan `<audio>` çalar. WebAudio yolu ölçümde yaklaşık 19 ms ekler, bu yüzden yalnızca yükseltme gerektiğinde (kişi düzeyi %100 üstü ya da ses dengelemenin kısık kişiyi yükseltmesi) kullanılır. Uzak sesi dinleyen yeni özellik çalma yolunu değiştirmez, `heardVoices()` izlerinden ayrı bir dal açar.
+**Uzak sesin yolu:** %100'e kadar doğrudan `<audio>` çalar. WebAudio yolu ölçümde yaklaşık 19 ms ekler, bu yüzden yalnızca yükseltme gerektiğinde (kişi düzeyi %100 üstü ya da ses dengelemenin kısık kişiyi yükseltmesi) kullanılır. Uzak sesi dinleyen yeni özellik çalma yolunu değiştirmez, `heardVoices()` izlerinden ayrı bir dal açar. Masada 3B ses açıkken (`spotOf(kişi)` dolu) her ses bir HRTF `PannerNode`'dan geçer: WebAudio yoluna yaklaşık 6 ms daha ekler, sesi en çok %18 kısar. Kutular görünümünde ya da 3B ses kapalıyken `spotOf` null döner ve doğrudan yol aynen kalır. Uzak iz her durumda (sessiz de olsa) bir `<audio>` öğesine bağlı durmalıdır, yoksa Chrome WebAudio'ya ses akıtmaz. Masaüstü Chrome'da yankı giderme sekmenin bütün çıkışını, WebAudio dahil, örnek alır.
 
-Yerel olaylar: `voice:heard` (kişinin sesi, düzeyi ya da izi değişti), `voice:duck` (kat), `voice:hint`, `voice:replay` (açıldı, kapandı; yönetici kapattıysa `"yasak"`), `voice:mini`, `retry` (bağlantı yokken sıradaki deneme `S.retryAt`), `voice:music` (müzik durumu değişti), `music:tick` (konum), `music:upload`, `music:lists`, `direct` (aktarım değişti), `direct:offer`, `direct:done`, `voice:board {from, data|null, gone?}` (tahta kanalı), `voice:board-open`, `voice:stage` (sahne büyüdü ya da küçüldü; `.voice-stage.expanded` sohbeti örterken mesaj görüldü sayılmaz ve bildirimi gelir), `board` (tahta çizimi değişti), `route`, `prefs` (anahtar), `focus-mode`, `perf` (otomatik performans modu açıldı ya da kapandı), `offline`, `members` (sunucu id), `voice:me` (V değişti), `voice:level {userId, speaking}`, `voice:stats`, `seen` (bildirimler okundu), `dms`.
+**Fısıltı:** `leanTo(kişi)` mikrofon izini öteki bağlantılardan çeker (`replaceTrack(null)`), yeni gelen bağlantı da izsiz kurulur (`host.hears`). Fısıldanan giderse ya da başka kanala taşınırsak mikrofon kapanır, söz odaya dökülmez.
+
+Yerel olaylar: `voice:lean-lost` (fısıldanan gitti, mikrofon kapandı), `voice:heard` (kişinin sesi, düzeyi ya da izi değişti), `voice:duck` (kat), `voice:hint`, `voice:replay` (açıldı, kapandı; yönetici kapattıysa `"yasak"`), `voice:mini`, `retry` (bağlantı yokken sıradaki deneme `S.retryAt`), `voice:music` (müzik durumu değişti), `music:tick` (konum), `music:upload`, `music:lists`, `direct` (aktarım değişti), `direct:offer`, `direct:done`, `voice:board {from, data|null, gone?}` (tahta kanalı), `voice:board-open`, `voice:stage` (sahne büyüdü ya da küçüldü; `.voice-stage.expanded` sohbeti örterken mesaj görüldü sayılmaz ve bildirimi gelir), `board` (tahta çizimi değişti), `route`, `prefs` (anahtar), `focus-mode`, `perf` (otomatik performans modu açıldı ya da kapandı), `offline`, `members` (sunucu id), `voice:me` (V değişti), `voice:level {userId, speaking}`, `voice:stats`, `seen` (bildirimler okundu), `dms`.

@@ -5,7 +5,7 @@ import { toast, timed } from "../ui.js";
 import { openCatchup } from "../lazy.js";
 import { goMessage } from "./chat.js";
 import { summary } from "./message.js";
-import { add, ago, avatar, button, busy, confirmBox, dayOf, empty, fill, fullTime, h, icon, iconButton, oops, segmented, spinner, timeOf } from "../ui.js";
+import { add, ago, avatar, button, busy, confirmBox, dayOf, empty, fill, fullTime, h, icon, iconButton, oops, segmented, spinner, timeOf, botTag } from "../ui.js";
 import { emojiNode, plain } from "../format.js";
 import { go, goChannel, registerView } from "../router.js";
 import { openServer, topbar } from "../shell.js";
@@ -80,7 +80,7 @@ registerView("inbox", el => {
     return h("article.inbox-row", { class: [n.seen ? "" : "new", fresh ? "soc-in" : ""].join(" "), "data-actor": n.kind === "friend_request" ? n.actor?.id : null },
       h("button.inbox-main", { type: "button", onclick: e => openNotification(n, e.currentTarget) },
         h("span.inbox-face", { class: `k-${n.kind}` }, d.actor ? avatar(d.actor, 42) : n.kind === "badge" ? badgeArt(n.data.badge, 48) : h("i.inbox-solo", null, icon(d.icon, 20)), d.actor && h("i.inbox-kind", null, icon(d.icon, 12))),
-        h("span.grow", null, h("span.inbox-text", null, d.actor && h("b", null, d.actor.name), " ", d.actor ? d.text : d.text[0].toLocaleUpperCase("tr") + d.text.slice(1)), d.quote && h("span.inbox-quote.ellipsis", null, d.quote), h("small", timed(n.created_at), ago(n.created_at)))),
+        h("span.grow", null, h("span.inbox-text", null, d.actor && h("b", null, d.actor.name), " ", botTag(d.actor), " ", d.actor ? d.text : d.text[0].toLocaleUpperCase("tr") + d.text.slice(1)), d.quote && h("span.inbox-quote.ellipsis", null, d.quote), h("small", timed(n.created_at), ago(n.created_at)))),
       extra(n), iconButton("x", "Bildirimi kaldır", busy(async e => {
         const r = e.currentTarget.closest(".inbox-row"), box = r.parentElement;
         await api.del(`/notifications/${n.id}`); items = items.filter(i => i !== n); r.remove(); if (!box.querySelector(".inbox-row")) box.remove(); if (!items.length) draw();

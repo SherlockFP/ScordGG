@@ -82,7 +82,9 @@ def award(uid: int, badge: str, tell=True):
 
 
 def check(uid: int, *names, tell=True):
-    """Hak edilmiş ama verilmemiş rozetleri verir."""
+    """Hak edilmiş ama verilmemiş rozetleri verir. Botlar rozet kazanmaz."""
+    if uid in hub.bots:
+        return
     have = {r[0] for r in db.rows("SELECT id FROM badges WHERE user_id=?", uid)}
     for badge in names or BADGES:
         if badge not in have and _progress(uid, badge) >= BADGES[badge][0]:

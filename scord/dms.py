@@ -2,7 +2,7 @@
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from . import core, db, hub, messages, views, voice
+from . import core, db, hub, messages, social, views, voice
 from .core import Me, fail, limit, new_id, text
 
 api = APIRouter(prefix="/api")
@@ -40,6 +40,7 @@ async def open_dm(body: Users, me: Me):
 def _open_direct(me, target: int):
     uid, key = me["id"], f"{min(me['id'], target)}:{max(me['id'], target)}"
     peer = db.one("SELECT * FROM users WHERE id=?", target) or fail(404, "Kullanıcı bulunamadı.")
+    social.no_bot(target, "Bu hesap bir bot, özel mesaj almaz. Demo sunucusundaki kanallarda sohbet edebilirsin.")
     if core.blocked_between(uid, target):
         fail(403, "Bu kişiyle mesajlaşamazsın.")
     ch = db.one("SELECT * FROM channels WHERE dm_key=?", key)

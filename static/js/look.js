@@ -7,7 +7,7 @@ import { V } from "./voice/engine.js";
 /** Giriş ekranında da geçerli olsun diye tarayıcıda da saklananlar. */
 const KEPT = ["theme", "accent", "density", "fontSize", "motion", "background", "themes", "themeAuto", "themeDay", "themeNight", "dayFrom", "dayTo", "font", "zoom", "contrast", "chatStyle", "bubble", "emojiSize", "perfMode", "themeFont"];
 /** "Görünümü sıfırla" bunları varsayılana döndürür; kullanıcının kendi temaları durur. */
-export const LOOK = [...KEPT.filter(k => k !== "themes"), "wall", "channelWalls", "streamer", "focusSide", "perfMeter", "themeSound"];
+export const LOOK = [...KEPT.filter(k => k !== "themes"), "wall", "wallMove", "channelWalls", "streamer", "focusSide", "perfMeter", "themeSound"];
 const dark = matchMedia("(prefers-color-scheme: dark)");
 let stored = {}; try { stored = JSON.parse(localStorage.getItem("scord_look")) || {}; } catch { /* bozuk kayıt varsayılana döner */ }
 const get = k => S.me ? pref(k) : stored[k] ?? DEFAULTS[k];
@@ -59,6 +59,14 @@ const width = new ResizeObserver(([e]) => { const r = e.target.getBoundingClient
 function seat() { width.disconnect(); if (!scene.isConnected) return; const at = document.querySelector(".chat:not(.voice) .chat-col, .chat.voice .chat-stage") || document.querySelector(".main"); scene.toggleAttribute("data-bar", !!document.querySelector(".main .topbar")); if (at) width.observe(at); }
 on("route ready", () => requestAnimationFrame(seat));
 
+let ready = null;
+/** Hazır zemin (static/hazir): çizimi, hareketi ve temaya göre perdesi views/hazir.js içindedir, yalnızca seçilince iner. → hazır mı? */
+export function dress(host, what) {
+  const yes = !!what?.url?.startsWith("/static/hazir/");
+  if (yes || ready) (ready ||= import("./views/hazir.js")).then(m => { m.dress(host, yes ? what : null); if (host === wall) m.refresh(); }).catch(() => { ready = null; });
+  return yes;
+}
+
 export function applyPrefs() {
   const root = document.documentElement, body = document.body, set = (k, v) => v ? root.style.setProperty(k, v) : root.style.removeProperty(k);
   shownTheme = activeTheme();
@@ -76,7 +84,7 @@ export function applyPrefs() {
   const w = S.me && pref("wall");
   body.dataset.bg = get("background");
   if (w?.url) body.dataset.wall = w.all ? "hepsi" : "sohbet"; else delete body.dataset.wall;
-  wall.firstChild.style.backgroundImage = w?.url ? `url("${w.url}")` : "";
+  wall.firstChild.style.backgroundImage = !dress(wall, w) && w?.url ? `url("${w.url}")` : "";
   set("--wall-dim", w?.url && `${w.dim}%`); set("--wall-blur", w?.url && `${w.blur}px`);
   body.classList.toggle("no-channel-walls", !get("channelWalls"));
   // Karakterli temanın sahnesi: kullanıcının kendi zemini ya da görseli varsa o öne geçer

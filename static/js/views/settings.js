@@ -159,7 +159,8 @@ function profil(el, dirtyMark) {
     const file = await pickFile("image/png,image/jpeg,image/webp,image/gif,image/avif"); if (!file) return;
     const out = await cropImage(file, opts); if (out) set(k, out);
   };
-  const remove = Object.fromEntries(["avatar", "banner"].map(k => [k, button("Kaldır", () => set(k, null), { kind: "ghost" })]));
+  const ready = (k, kind) => button("Hazırlar", async () => { const v = await (await import("./hazir.js")).pickReady(kind, shown(k)); if (v) set(k, v); }, { icon: "sparkles" });
+  const remove = Object.fromEntries(["avatar", "banner"].map(k => [k, iconButton("trash-2", "Kaldır", () => set(k, null))]));
   const input = (k, props) => h(props.rows ? "textarea.input" : "input.input", { ...props, value: shown(k), oninput: e => set(k, e.target.value) });
   const count = h("small.count"), bioIn = input("bio", { maxLength: 500, rows: 4, placeholder: "Neler seversin, neler oynarsın?" });
   const counter = () => { count.textContent = `${bioIn.value.length}/500`; }; bioIn.addEventListener("input", counter); counter();
@@ -178,8 +179,8 @@ function profil(el, dirtyMark) {
   add(el, h("div.profile-grid", null,
     h("div.col", null,
       h("section.set-card", null,
-        line("Profil fotoğrafı", "Kare kırpılır, en az 256 piksel önerilir.", h("div.row", null, remove.avatar, button("Fotoğraf seç", pick("avatar", { w: 512, h: 512, round: true }), { icon: "camera" }))),
-        line("Kapak görseli", "Yoksa profil rengin kullanılır.", h("div.row", null, remove.banner, button("Görsel seç", pick("banner", { w: 1200, h: 420 }), { icon: "image" }))),
+        line("Profil fotoğrafı", "Kare kırpılır, en az 256 piksel önerilir.", h("div.row", null, remove.avatar, ready("avatar", "avatar"), button("Yükle", pick("avatar", { w: 512, h: 512, round: true }), { icon: "upload" }))),
+        line("Kapak görseli", "Yoksa profil rengin kullanılır.", h("div.row", null, remove.banner, ready("banner", "kapak"), button("Yükle", pick("banner", { w: 1200, h: 420 }), { icon: "upload" }))),
         h("div", null, h("b.set-label", null, "Profil rengi"), swatches(S.me.accent && shown("accent"), v => set("accent", v)))),
       h("section.set-card", null,
         h("div.set-two", null, field("Görünen ad", input("name", { maxLength: 32, autocomplete: "nickname" })), field("Zamirler", input("pronouns", { maxLength: 32, placeholder: "İsteğe bağlı" }))),
@@ -280,10 +281,11 @@ function gorunum(el) {
   // Kendi arka plan görselin
   const wall = h("div.col"), setWall = part => setPref("wall", { ...pref("wall"), ...part });
   const pickWall = busy(async () => { const file = await pickFile("image/png,image/jpeg,image/webp,image/gif,image/avif"); if (!file) return; const url = await uploadImage(file, 2560); setPref("wall", { dim: 84, blur: 0, all: false, ...pref("wall"), url }); });
+  const pickReadyWall = async () => { const now = pref("wall"), look = await (await import("./hazir.js")).pickBackdrop(now); if (look) setPref("wall", { blur: 0, all: false, ...now, ...look }); };
   const live = (name, unit) => v => document.documentElement.style.setProperty(name, `${v}${unit}`);
-  const drawWall = () => { const w = pref("wall"); fill(wall, w && h("div.wall-view", { style: { backgroundImage: `url("${w.url}")` }, role: "img", "aria-label": "Arka plan görselin" }),
-    line("Arka plan görseli", w ? "Yalnızca sen görürsün." : "Kendi görselini uygulamanın arkasına koy. Yalnızca sen görürsün.", h("div.row", null, w && button("Kaldır", () => setPref("wall", null), { kind: "ghost" }), button(w ? "Değiştir" : "Görsel seç", pickWall, { icon: "wallpaper" }))),
-    w && [range("Perde", w.dim, { min: 70, max: 96, oninput: live("--wall-dim", "%"), onchange: v => setWall({ dim: v }) }), range("Bulanıklık", w.blur, { min: 0, max: 40, unit: " px", oninput: live("--wall-blur", "px"), onchange: v => setWall({ blur: v }) }), toggle("Kenar çubuğunun arkasında da göster", w.all, v => setWall({ all: v }))]); };
+  const drawWall = async () => { const w = pref("wall"), ready = w?.url.startsWith("/static/hazir/"), low = ready ? (await import("./hazir.js")).lowest(w.url) : 70; fill(wall, w && h("div.wall-view", { style: { backgroundImage: `url("${w.url}")`, backgroundPosition: ready && "70% 80%" }, role: "img", "aria-label": "Arka plan görselin" }),
+    line("Arka plan görseli", w ? "Yalnızca sen görürsün." : "Kendi görselini uygulamanın arkasına koy. Yalnızca sen görürsün.", h("div.row", null, w && button("Kaldır", () => setPref("wall", null), { kind: "ghost" }), button("Görsel yükle", pickWall, { icon: "upload" }), button("Hazır zeminler", pickReadyWall, { icon: "wallpaper" }))),
+    w && [range("Perde", Math.max(w.dim, low), { min: low, max: 96, oninput: live("--wall-dim", "%"), onchange: v => setWall({ dim: v }) }), range("Bulanıklık", w.blur, { min: 0, max: 40, unit: " px", oninput: live("--wall-blur", "px"), onchange: v => setWall({ blur: v }) }), toggle("Kenar çubuğunun arkasında da göster", w.all, v => setWall({ all: v }))]); };
 
   const bubble = h("div"), drawBubble = () => fill(bubble, pref("chatStyle") === "balon" && line("Balon biçimi", null, segmented([["yumusak", "Yumuşak"], ["duz", "Düz"], ["cizgili", "Çizgili"]], pref("bubble"), v => setPref("bubble", v), "Balon biçimi")));
   const AUTO_ON = "Kareler yavaşladığı için şu an açık.", AUTO_OFF = "Kareler uzun süre yavaşlarsa kendiliğinden açılır. Şu an kapalı.";
@@ -301,6 +303,7 @@ function gorunum(el) {
       line("Emoji boyutu", null, segmented([["kucuk", "Küçük"], ["orta", "Normal"], ["buyuk", "Büyük"], ["dev", "Dev"]], pref("emojiSize"), v => setPref("emojiSize", v), "Emoji boyutu")),
       h("div", null, h("b.set-label", null, "Yazı tipi"), choices(FONTS.map(([v, n]) => [v, n, null, h("div.font-view", { "data-font": v, "aria-hidden": "true" }, "Ağ Şiir 24")]), pref("font"), v => setPref("font", v), "Yazı tipi", "three pics"))),
     card("Arka plan", null, h("div", null, h("b.set-label", null, "Sohbet zemini"), choices(BACKS.map(([v, n, d]) => [v, n, d, h("div.mini-bg", { "data-back": v, "aria-hidden": "true" })]), pref("background"), v => setPref("background", v), "Sohbet zemini", "four")), wall,
+      prefToggle("wallMove", "Hareketli zeminler", "Yağmur, sis, kabarcık gibi hafif hareketler. Pencere arkadayken ve Performans modunda durur."),
       prefToggle("channelWalls", "Kanal arka planlarını göster", "Yöneticilerin kanallara koyduğu görseller.")),
     card("Erişilebilirlik ve odak", null,
       line("Arayüz ölçeği", "Yazılarla birlikte düğme ve boşluklar da büyür.", segmented([80, 90, 100, 110, 125].map(v => [v, `%${v}`]), pref("zoom"), v => setPref("zoom", v), "Arayüz ölçeği")),
@@ -321,7 +324,7 @@ function gorunum(el) {
     if (!k || k === "perfMode") perf.querySelector("small").textContent = PERF[pref("perfMode")] || (liteOn() ? AUTO_ON : AUTO_OFF);
     if (!k || k === "clock24") drawPreview();
     if (/^theme(s|Auto|Day|Night)$/.test(k)) drawAuto();
-    if (k === "wall") drawWall(); if (k === "chatStyle") drawBubble();
+    if (k === "wall" || /^theme/.test(k)) drawWall(); if (k === "chatStyle") drawBubble();
   });
   return () => { off(); themes.destroy(); };
 }

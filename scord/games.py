@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from . import core, db, messages, progress, social, views
+from . import core, db, hub, messages, progress, social, views
 from .core import Me, fail, limit
 
 api = APIRouter(prefix="/api")
@@ -74,6 +74,8 @@ async def new_game(channel_id: int, body: NewGame, me: Me):
     ch, _ = messages.gate(channel_id, me["id"])
     if body.opponent == me["id"]:
         fail(422, "Kendine karşı oynayamazsın.")
+    if body.opponent in hub.bots:
+        fail(422, "Botlar oyun oynamıyor. Gerçek bir rakip seç ya da oyunu herkese açık kur.")
     if body.opponent and (not core.can_view(ch, body.opponent) or core.blocked_between(me["id"], body.opponent)):
         fail(422, "Bu kişi burada oynayamaz.")
     return _start(ch, me, body.game, [me["id"], body.opponent or None])

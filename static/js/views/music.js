@@ -170,7 +170,7 @@ export function botTile() {
   node.paint = () => {
     const t = cur(); if (!t) return;
     const sig = `${same(t)}|${t.title}|${M.state.playing}|${silent()}`; if (sig === shown) return; shown = sig;
-    fill(cover, art(t, "big")); title.textContent = t.title; sub.textContent = silent() ? "Sende durduruldu" : M.state.playing ? t.artist || `Ekleyen: ${t.by.name}` : "Duraklatıldı"; fill(state, M.state.playing && !silent() && bars());
+    fill(cover, art(t, "big")); title.textContent = t.title; sub.textContent = silent() ? "Sende durduruldu" : M.state.playing ? t.artist || `Ekleyen: ${t.by.name}` : "Duraklatıldı"; fill(state, M.state.playing && !silent() && bars()); node.classList.toggle("turning", M.state.playing && !silent());
   };
   node.paint();
   return node;

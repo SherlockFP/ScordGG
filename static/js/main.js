@@ -27,6 +27,8 @@ function authScreen(mode = "login") {
   const username = h("input.input", { name: "username", autocomplete: "username", required: true, minLength: 3, maxLength: 24, spellcheck: false, autocapitalize: "none", placeholder: "ornek.kullanici" });
   const name = h("input.input", { name: "name", autocomplete: "nickname", maxLength: 32, placeholder: "Arkadaşların seni nasıl görsün?" });
   const password = h("input.input", { type: "password", name: "password", autocomplete: register ? "new-password" : "current-password", required: true, minLength: register ? 8 : 1, maxLength: 200 });
+  let face = null; // hazır profil resmi; hesap açılınca yazılır, fotoğraf sonra ayarlardan yüklenebilir
+  const faceBtn = button("Profil resmi seç", async () => { const { pickReady } = await import("./views/hazir.js"), v = await pickReady("avatar", face); if (v) { face = v; faceBtn.replaceChildren(h("img", { src: v, width: 40, height: 40, alt: "", style: { borderRadius: "50%" } }), "Değiştir"); } }, { kind: "ghost", icon: "sparkles" });
   const error = h("p.auth-error", { role: "alert" });
   const reveal = iconButton("eye", "Parolayı göster", () => {
     const shown = password.type === "text"; password.type = shown ? "password" : "text";
@@ -38,12 +40,13 @@ function authScreen(mode = "login") {
     e.preventDefault(); error.textContent = ""; submit.disabled = true; submit.classList.add("loading");
     try {
       await api.post(`/auth/${mode}`, { username: username.value, password: password.value, name: name.value });
+      if (register && face) await api.patch("/me", { avatar: face }).catch(() => {}); // hesap açıldı; resim ayarlardan da seçilebilir
       start();
     } catch (err) { error.textContent = err.message; submit.disabled = false; submit.classList.remove("loading"); }
   } },
     h("div", null, h("h1", null, register ? "Aramıza katıl" : "SCORD'a hoş geldin"), h("p.muted", { style: { marginTop: "6px" } }, register ? "Birkaç saniye sürer, e-posta gerekmez." : "Kaldığın yerden devam et.")),
     field("Kullanıcı adı", username, register && "Küçük harf, rakam, nokta ve alt çizgi. En az 3 karakter."),
-    register && field("Görünen ad", name),
+    register && field("Görünen ad", name), register && faceBtn,
     field("Parola", h("div.pass-wrap", null, password, reveal), register && "En az 8 karakter. Kurtarma e-postası olmadığı için bir yere not et."),
     error, submit,
     h("p.auth-switch", null, register ? "Zaten hesabın var mı? " : "Hesabın yok mu? ", h("button", { type: "button", onclick: () => authScreen(register ? "login" : "register") }, register ? "Giriş yap" : "Hesap oluştur")));

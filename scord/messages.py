@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+from contextlib import nullcontext
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
@@ -18,6 +19,9 @@ _EVERYONE = re.compile(r"(?<![\w@\\])@(everyone|here)\b")
 _CUSTOM_EMOJI = re.compile(r":([a-z0-9_]{2,24}):(\d{1,16}):")
 _PICTO = "\u00a9\u00ae\u203c\u2049\u20e3\u2122\u2139\u2194-\u2bff\u3030\u303d\u3297\u3299\U0001f000-\U0001faff"
 _EMOJI = re.compile(rf"(?=.*[{_PICTO}])[{_PICTO}0-9#*\u200d\ufe0f\U000e0020-\U000e007f]{{1,16}}")
+
+
+heard = []  # bir insan sunucuya mesaj yazınca çağrılır: fn(kanal, mesaj) (bkz. bots.py)
 
 
 # ── Ortak parçalar (dms, games, voice, community de kullanır) ─────────────
@@ -85,7 +89,7 @@ def _pinged(ch, author_id: int, content: str, reply) -> dict[int, str]:
             if "everyone" in every or (uid in hub.conns and views.user(uid)["status"] != "offline"):
                 out[uid] = "mention"
     out.pop(author_id, None)
-    return {u: out[u] for u in out.keys() & viewers(ch)} if out else out
+    return {u: out[u] for u in out.keys() & viewers(ch) - hub.bots.keys()} if out else out  # botlara sayaç ve bildirim yazılmaz
 
 
 def _where(ch) -> str:
@@ -103,7 +107,7 @@ def create(ch, author_id, content, kind="text", meta=None, attachments=(), reply
             fail(404, "Yanıtladığın mesaj silinmiş.")
     if thread_id and not db.one("SELECT 1 FROM messages WHERE id=? AND channel_id=? AND thread_id IS NULL AND kind<>'system'", thread_id, ch["id"]):
         fail(404, "Konu bulunamadı.")
-    mid, private, personal = new_id(), ch["server_id"] is None, author_id and kind != "system"
+    mid, private, personal, human = new_id(), ch["server_id"] is None, author_id and kind != "system", author_id not in hub.bots
     pinged, badge, reopened, counts = {}, set(), [], {}
     if personal:
         pinged = _pinged(ch, author_id, content, reply)
@@ -131,7 +135,7 @@ def create(ch, author_id, content, kind="text", meta=None, attachments=(), reply
     hub.push(hub.channel_users(ch), "message", {"message": msg, "nonce": nonce, "server_id": ch["server_id"]})
     for uid, n in counts.items():
         hub.push([uid], "mention", {"channel_id": ch["id"], "mentions": n})
-    if author_id and not thread_id:
+    if author_id and not thread_id and human:
         _mark_read(ch["id"], author_id, mid)
     if ch["kind"] != "dm":  # birebir sohbette sayaç yeter, gelen kutusunu doldurmayalım
         preview = content[:200] or ("Sesli mesaj" if kind == "voice" else "Dosya gönderdi")
@@ -139,10 +143,12 @@ def create(ch, author_id, content, kind="text", meta=None, attachments=(), reply
                 "where": _where(ch) if pinged else ""}
         for uid in pinged.keys() & badge:
             social.notify(uid, pinged[uid], author_id, data)
-    if personal and ch["server_id"]:
+    if personal and ch["server_id"] and human:
         community.award_xp(ch["server_id"], author_id, ch)
-    if personal:
+    if personal and human:
         progress.on_message(ch, author_id)
+        for fn in heard if ch["server_id"] else ():
+            fn(ch, msg)
     return msg
 
 
@@ -153,11 +159,14 @@ def system_message(ch, content, meta, author_id=None) -> dict:
 def _mark_read(channel_id: int, uid: int, upto: int):
     """Okundu işaretini ileri taşır (asla geri almaz); sona gelindiyse bahsetme sayacını sıfırlar."""
     ch = db.one("SELECT * FROM channels WHERE id=?", channel_id)
-    old = views._read_state(ch, uid)
+    old, demo = views._read_state(ch, uid), ch["server_id"] in hub.demo
+    if demo:
+        hub.looked[ch["id"]] = now()
     last = max(old["last_read_id"], min(upto, ch["last_message_id"]))
     state = {"last_read_id": last, "mentions": 0 if last >= ch["last_message_id"] else old["mentions"]}
     if state != old:
-        db.run("INSERT OR REPLACE INTO reads(user_id, channel_id, last_id, mentions) VALUES(?,?,?,?)", uid, ch["id"], last, state["mentions"])
+        with db.quiet() if demo else nullcontext():  # bot sohbetini okumak yedek yükletmesin
+            db.run("INSERT OR REPLACE INTO reads(user_id, channel_id, last_id, mentions) VALUES(?,?,?,?)", uid, ch["id"], last, state["mentions"])
         hub.push([uid], "read", {"channel_id": ch["id"], **state})
         if ch["server_id"] is None and last > old["last_read_id"] and views.receipts(db.one("SELECT settings FROM users WHERE id=?", uid)):
             hub.push(hub.channel_users(ch), "dm_read", {"channel_id": ch["id"], "user_id": uid, "last_read_id": last}, skip=uid)

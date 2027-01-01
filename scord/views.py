@@ -15,7 +15,7 @@ def user(uid_or_row) -> dict:
     return {"id": u["id"], "username": u["username"], "name": u["name"], "avatar": u["avatar"], "accent": u["accent"],
             "status": status, "custom": {"emoji": u["custom_emoji"], "text": u["custom_text"]},
             "quiet_until": (focus.of(u["id"]) or {}).get("until") if status == "dnd" else None,
-            "activity": voice.activity(u["id"]) if status != "offline" else None}
+            "activity": voice.activity(u["id"]) if status != "offline" else None} | ({"bot": True} if u["id"] in hub.bots else {})
 
 
 def me(u) -> dict:
@@ -51,6 +51,7 @@ def channel(ch, uid: int | None = None) -> dict:
         d["background"] = {"url": look["url"], "dim": look["dim"]}
     if ch["kind"] == "voice":
         d["expire"] = db.val("SELECT minutes FROM ephemeral WHERE channel_id=?", ch["id"]) or 0
+        d["scene"] = db.val("SELECT scene FROM table_scenes WHERE channel_id=?", ch["id"])
     if ch["server_id"] is None:
         d["members"] = [user(r) for r in db.rows(
             "SELECT u.* FROM channel_members m JOIN users u ON u.id=m.user_id WHERE m.channel_id=?", ch["id"])]
@@ -61,6 +62,15 @@ def channel(ch, uid: int | None = None) -> dict:
 
 def emoji(e) -> dict:
     return {"id": e["id"], "name": e["name"], "url": e["url"]}
+
+
+def head_count(sid: int) -> dict:
+    """Üye sayısı yalnızca insanlardır; demo sunucusunda botlar ayrıca yazılır."""
+    n = db.val("SELECT count(*) FROM members WHERE server_id=?", sid)
+    if sid not in hub.demo:
+        return {"member_count": n}
+    bots = db.val("SELECT count(*) FROM members m CROSS JOIN bots b ON b.user_id=m.user_id WHERE m.server_id=?", sid)
+    return {"member_count": n - bots, "demo": True, "bots": bots}
 
 
 def server_theme(sid: int) -> dict | None:
@@ -76,7 +86,7 @@ def server(s, uid: int) -> dict:
             "owner_id": s["owner_id"], "invite": s["invite"] if p & INVITE else "", "public": bool(s["public"]), "welcome": s["welcome"],
             "welcome_channel": s["welcome_channel"], "theme": server_theme(sid), "perms": p,
             "reports": moderation.waiting(sid, uid) if p & MANAGE_MESSAGES else 0,
-            "member_count": db.val("SELECT count(*) FROM members WHERE server_id=?", sid),
+            **head_count(sid),
             "my_roles": [r[0] for r in db.rows("SELECT role_id FROM member_roles WHERE server_id=? AND user_id=?", sid, uid)],
             "roles": [role(r) for r in db.rows("SELECT * FROM roles WHERE server_id=? ORDER BY position DESC, id", sid)],
             "emojis": [emoji(e) for e in db.rows("SELECT * FROM emojis WHERE server_id=? ORDER BY name", sid)], "voice_rules": sounds.rules(sid),

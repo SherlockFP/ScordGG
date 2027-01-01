@@ -66,7 +66,7 @@ def _clean(body: EventPatch, uid: int, old=None) -> dict:
         if key in new:
             new[key] = text(new[key], size, label, key == "title")
     if "cover" in new and not (old and new["cover"] == old["cover"]):
-        new["cover"] = asset(new["cover"], uid)
+        new["cover"] = asset(new["cover"], uid, ready="kapak")
     if "starts_at" in new and not (old and new["starts_at"] == old["starts_at"]):
         if not now() < new["starts_at"] < now() + 2 * 365 * 86400_000:
             fail(422, "Etkinlik zamanı gelecekte ve en fazla iki yıl sonra olmalı.")

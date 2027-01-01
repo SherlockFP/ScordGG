@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from . import community, db, hub, messages, progress, views, voice
-from .core import (ADMIN, ALL_PERMS, BAN, DEFAULT_PERMS, INVITE, KICK, MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_SERVER, MOD_PERMS, TIMEOUT,
+from .core import (ADMIN, ALL_PERMS, BAN, DEFAULT_PERMS, INVITE, KICK, MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_SERVER, MOD_PERMS, READY, TIMEOUT,
                    Me, asset, audit, can_view, color, fail, id_at, id_time, limit, member, is_site_admin, need, new_id, now, outrank, perms, rank, text)
 from .core import channel as open_channel
 from .social import Before as Num, Id
@@ -116,7 +116,7 @@ def online_counts(server_ids) -> dict[int, int]:
 
 def _preview(s, online: int) -> dict:
     return {"id": s["id"], "name": s["name"], "icon": s["icon"], "banner": s["banner"], "description": s["description"],
-            "member_count": db.val("SELECT count(*) FROM members WHERE server_id=?", s["id"]), "online": online}
+            "online": online, **views.head_count(s["id"])}
 
 
 def _add_member(server_id: int, user_id: int):
@@ -170,6 +170,7 @@ def delete_server(server_id: int):
             voice.drop_user(v["user"]["id"], server_id)
     users = hub.server_users(server_id)
     db.run("DELETE FROM servers WHERE id=?", server_id)
+    hub.demo.pop(server_id, None)
     hub.push(users, "server_remove", {"id": server_id, "reason": "deleted"})
 
 
@@ -182,7 +183,7 @@ class ServerCreate(BaseModel):
 
 @api.post("/servers")
 async def create_server(body: ServerCreate, me: Me):
-    name, icon, sid = text(body.name, 50, "Sunucu adı"), asset(body.icon, me["id"]), new_id()
+    name, icon, sid = text(body.name, 50, "Sunucu adı"), asset(body.icon, me["id"], ready="sunucu"), new_id()
     limit(f"server:{me['id']}", 10, 3600)
     with db.tx():
         db.insert("servers", id=sid, name=name, icon=icon, owner_id=me["id"], invite=new_invite(), welcome="{ad} aramıza katıldı, hoş geldin!")
@@ -229,7 +230,7 @@ async def edit_server(server_id: Id, body: ServerPatch, me: Me):
             new[key] = text(new[key], size, label, key == "name")
     for key in ("icon", "banner"):
         if new.get(key) != s[key] and key in new:  # başka bir yöneticinin yüklediği mevcut görsel aynen kalabilir
-            new[key] = asset(new[key], me["id"])
+            new[key] = asset(new[key], me["id"], ready={"icon": "sunucu", "banner": "kapak"}[key])
     if (cid := new.get("welcome_channel")) and cid != s["welcome_channel"]:
         ch, _ = open_channel(cid, me["id"])
         if ch["server_id"] != server_id or ch["kind"] != "text":
@@ -374,9 +375,9 @@ def _fold(value: str) -> str:
 async def discover(me: Me, q: str = ""):
     # shortcut: arama bellekte (SQLite Türkçe büyük/küçük harf bilmez), on binlerce açık sunucuda FTS'e taşıyın
     q = _fold(q.strip()[:50])
-    found = [s for s in db.rows("""SELECT s.*, u.name owner FROM servers s LEFT JOIN users u ON u.id=s.owner_id WHERE public=1
+    found = sorted((s for s in db.rows("""SELECT s.*, u.name owner FROM servers s LEFT JOIN users u ON u.id=s.owner_id WHERE public=1
                                    ORDER BY (SELECT count(*) FROM members WHERE server_id=s.id) DESC, s.id""")
-             if any(q in _fold(s[k] or "") for k in ("name", "description", "owner"))][:60]
+             if any(q in _fold(s[k] or "") for k in ("name", "description", "owner"))), key=lambda s: s["id"] in hub.demo)[:60]  # gerçek sunucular önce
     online = online_counts([s["id"] for s in found])
     mine = {r[0] for r in db.rows("SELECT server_id FROM members WHERE user_id=?", me["id"])}
     return [_preview(s, online[s["id"]]) | {"joined": s["id"] in mine, "owner": s["owner"],
@@ -532,6 +533,7 @@ async def create_channel(server_id: Id, body: ChannelCreate, me: Me):
 
 class ChannelPatch(BaseModel):
     name: str = ""
+    icon: str | None = None  # yalnızca hazır kanal simgeleri (core.READY)
     topic: str = ""
     category: str = ""
     slowmode: int = Field(0, ge=0, le=21600)
@@ -548,6 +550,8 @@ async def edit_channel(channel_id: Id, body: ChannelPatch, me: Me):
     for key, size, label in (("name", 40, "Kanal adı"), ("topic", 300, "Konu"), ("category", 40, "Kategori")):
         if key in new:
             new[key] = text(new[key], size, label, key == "name")
+    if new.get("icon") and new["icon"] not in READY["kanal"]:
+        fail(422, "Bu simge kullanılamaz.")
     roles = {r["id"]: r["is_default"] for r in db.rows("SELECT id, is_default FROM roles WHERE server_id=?", sid)}
     for key in ("view_roles", "send_roles"):
         if key in new:
@@ -569,7 +573,7 @@ async def edit_channel(channel_id: Id, body: ChannelPatch, me: Me):
         db.update("channels", channel_id, **{k: v for k, v in new.items() if k != "expire"})
         if "expire" in new:
             messages.set_expire(channel_id, new["expire"])
-        labels = {"name": "ad", "topic": "konu", "category": "kategori", "slowmode": "yavaş mod", "bitrate": "ses kalitesi",
+        labels = {"name": "ad", "icon": "simge", "topic": "konu", "category": "kategori", "slowmode": "yavaş mod", "bitrate": "ses kalitesi",
                   "view_roles": "görüntüleme izni", "send_roles": "yazma izni", "expire": "mesajların silinme süresi"}
         audit(sid, me["id"], "Kanalı düzenledi", f"{new.get('name', ch['name'])}: {', '.join(labels[k] for k in new)}")
         ch = db.one("SELECT * FROM channels WHERE id=?", channel_id)
@@ -804,7 +808,7 @@ async def stats(server_id: Id, me: Me):
         chans[r["channel_id"]] = chans.get(r["channel_id"], 0) + r["n"]
         if r["author_id"]:  # eski sürümden aktarılan mesajların sahibi olmayabilir
             people[r["author_id"]] = people.get(r["author_id"], 0) + r["n"]
-    today = (now() + TR) // DAY
+    today, heads = (now() + TR) // DAY, views.head_count(server_id)
     days = {id_: n for id_, n in db.rows("""SELECT ((id>>10) + ?) / ? d, count(*) FROM messages
         WHERE channel_id IN (SELECT value FROM json_each(?)) AND id>=? AND kind<>'system' GROUP BY d""",
                                          id_time(0) + TR, DAY, ids, id_at((today - 6) * DAY - TR))}
@@ -813,7 +817,7 @@ async def stats(server_id: Id, me: Me):
         return sorted(counts.items(), key=lambda kv: -kv[1])[:5]
     return {"owner": views.user(db.val("SELECT owner_id FROM servers WHERE id=?", server_id)), "created_at": id_time(server_id), "channels": len(names),
             "roles": db.val("SELECT count(*) FROM roles WHERE server_id=? AND is_default=0", server_id),
-            "members": db.val("SELECT count(*) FROM members WHERE server_id=?", server_id), "online": online_counts([server_id])[server_id],
+            "members": heads.pop("member_count"), **heads, "online": online_counts([server_id])[server_id],
             "messages": sum(chans.values()),
             "messages_7d": [{"day": str(date.fromordinal(EPOCH_DAY + d)), "count": days.get(d, 0)} for d in range(today - 6, today + 1)],
             "top_channels": [{"id": c, "name": names[c], "count": n} for c, n in best(chans)],

@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS channels(
   owner_id INTEGER, dm_key TEXT UNIQUE, last_message_id INTEGER NOT NULL DEFAULT 0, legacy TEXT);
 CREATE INDEX IF NOT EXISTS channels_server ON channels(server_id);
 CREATE TABLE IF NOT EXISTS server_themes(server_id INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE, theme TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', colors TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS table_scenes(channel_id INTEGER PRIMARY KEY REFERENCES channels ON DELETE CASCADE, scene TEXT NOT NULL); -- Masa görünümünün odadaki sahnesi
 CREATE TABLE IF NOT EXISTS channel_looks(channel_id INTEGER PRIMARY KEY REFERENCES channels ON DELETE CASCADE, url TEXT NOT NULL, dim INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS channel_members(
   channel_id INTEGER NOT NULL REFERENCES channels ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
@@ -237,6 +238,12 @@ CREATE TABLE IF NOT EXISTS word_plays(
   user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, day TEXT NOT NULL, guesses TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'playing', PRIMARY KEY(user_id, day)) WITHOUT ROWID;
 
+-- Canlı demo botları (bots.py). key: cast.json'daki karakter, "@meydan" gibi sunucu rehberi ya da boş (sessiz üye).
+CREATE TABLE IF NOT EXISTS bots(user_id INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS bot_servers(server_id INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE, key TEXT NOT NULL);
+-- Söylenenler: sahne kimliği ya da "r:kanal:tür:sıra" (hazır yanıt) → son söylendiği an, 0 = hiç. body: yapay zekânın yazdığı sahne. "ai:gün" satırında at o günkü çağrı sayısıdır.
+CREATE TABLE IF NOT EXISTS bot_scenes(id TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL DEFAULT '') WITHOUT ROWID;
+
 -- Eski rooms.json kimlikleri: aynı ad+parola ile kayıt olan kişi verisini geri alır.
 CREATE TABLE IF NOT EXISTS legacy_members(legacy_id TEXT NOT NULL, server_id INTEGER NOT NULL REFERENCES servers ON DELETE CASCADE,
   role_id INTEGER, owner INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(legacy_id, server_id));
@@ -284,6 +291,20 @@ def insert(table, **cols):
 def update(table, id_, **cols):
     if cols:
         con.execute(f"UPDATE {table} SET {','.join(c + '=?' for c in cols)} WHERE id=?", (*cols.values(), id_))
+
+
+quiet_changes = 0  # yedeklemeyi gerektirmeyen yazmalar (bkz. cloud.save)
+
+
+@contextmanager
+def quiet():
+    """İçindeki yazmalar tek başına yedek yükletmez: bot sohbeti. İç içe ve `await` ile kullanmayın."""
+    global quiet_changes
+    before = con.total_changes
+    try:
+        yield
+    finally:
+        quiet_changes += con.total_changes - before
 
 
 @contextmanager

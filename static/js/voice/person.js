@@ -1,8 +1,8 @@
 // Kişiye özel hızlı panel: ses düzeyi, bende sustur, kamerasını gizle, bağlantının sade dille özeti.
 import { S, on, pref, setPref, user } from "../store.js";
-import { avatar, button, fill, h, icon, popover, range, toggle } from "../ui.js";
+import { avatar, button, fill, h, icon, oops, popover, range, toggle } from "../ui.js";
 import { userMenu } from "../views/profile.js";
-import { V, volumeOf } from "./engine.js";
+import { V, leanTo, volumeOf } from "./engine.js";
 import { linkAdvice } from "./tune.js";
 
 /** {kişi: true} tercihini açar ya da kaldırır. */
@@ -21,6 +21,7 @@ export function personPanel(anchor, id, serverId) {
   draw();
   const p = popover(anchor, h("div.person-pop", null, h("header", null, avatar(u, 36), h("b.ellipsis", null, u.name)),
     range("Ses düzeyi", volumeOf(id), { max: 200, oninput: v => setVolume(id, v) }), s?.screen && range("Yayın sesi", volumeOf(id, "saud"), { max: 200, oninput: v => setVolume(`${id}:ekran`, v) }),
+    toggle("Fısıltıya eğil", V.lean === id, v => leanTo(v ? id : null).catch(oops), "Mikrofonun yalnızca ona gider, ötekilere hiç gönderilmez. O da sana eğilmedikçe onun sesini herkes duyar. Odadakiler fısıldaştığınızı görür."),
     toggle("Bende sustur", isFor("localMuted", id), v => setFor("localMuted", id, v), "Yalnızca sen duymazsın, ona haber gitmez."),
     (s?.video || isFor("hiddenCams", id)) && toggle("Kamerasını gizle", isFor("hiddenCams", id), v => setFor("hiddenCams", id, v), "Yalnızca sende görünmez."), link,
     button("Diğer seçenekler", () => { p.close(); userMenu(anchor, id, serverId); }, { kind: "small wide", icon: "ellipsis" })), { side: "top", onclose: on("voice:stats", draw) });

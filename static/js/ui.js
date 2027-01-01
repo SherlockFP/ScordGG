@@ -46,6 +46,9 @@ export function icon(name, size = 20) {
   return svg;
 }
 
+/** Kanalın yöneticinin seçtiği simgesi; yoksa türünü gösteren çizgi simge. */
+export const channelIcon = (c, name, size) => c.server_id && c.icon ? h("img", { src: c.icon, width: size, height: size, alt: "", draggable: false }) : icon(name, size);
+
 export function button(label, onclick, { kind = "", icon: ic, ...props } = {}) {
   return h("button.btn", { type: "button", class: kind, onclick, ...props }, ic && icon(ic, 18), label && h("span", null, label));
 }
@@ -63,6 +66,10 @@ export function avatar(u, size = 36, { status = false } = {}) {
   if (status) el.append(h("i.status-dot", { class: u.status || "offline" }));
   return el;
 }
+/** Bot rozeti; bot değilse null. Kişinin adı geçen her yere, adın hemen ardına konur. */
+export const botTag = u => u?.bot ? h("span.bot-tag", { role: "img", "aria-label": "bot, gerçek kişi değil" }, "BOT") : null;
+/** Botların konuştuğu tanıtım sunucusunun etiketi. */
+export const demoTag = s => s?.demo ? h("span.demo-tag", null, "Canlı demo") : null;
 export const initials = name => ([...(name || "?").trim()].filter((c, i, a) => i === 0 || a[i - 1] === " ").slice(0, 2).join("") || "?").toLocaleUpperCase("tr");
 export function serverIcon(s, size = 48) {
   return h("span.server-icon", { style: { "--size": `${size}px`, "--hue": (s.id >> 0) % 360 } }, s.icon ? h("img", { alt: "", decoding: "async", draggable: false, src: s.icon }) : h("b", null, initials(s.name)));

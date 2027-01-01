@@ -44,6 +44,17 @@ class CatchupTest(Base):
         self.b.post("/me/read")
         self.assertEqual(self.b.get("/me/catchup")["groups"], [])
 
+    def test_bot_chatter_is_not_missed(self):
+        mine = self.say(self.b, "Cumartesi uygun musunuz arkadaşlar")
+        db.insert("bots", user_id=self.c.id)
+        self.say(self.c, "kendi aramızda konuşuyoruz, olur mu?")
+        self.assertEqual(self.b.get("/me/catchup")["groups"], [])
+        ping, rep = self.say(self.c, f"<@{self.b.id}> sen ne dersin?"), self.say(self.c, "bana göre hava hoş", reply_to=mine["id"])
+        g, = self.b.get("/me/catchup")["groups"]
+        self.assertEqual((g["unread"], [i["message"]["id"] for i in g["items"]]), (2, [ping["id"], rep["id"]]))
+        self.assertEqual(self.b.get("/me/next-mention")["message"]["id"], ping["id"])
+        self.assertEqual(self.b.get("/me/waiting")["items"], [], "botlar cevap beklemez")
+
     def test_muted_blocked_and_hidden_stay_out(self):
         self.say(self.a, "duydun mu?")
         self.b.patch("/me", {"settings": {"notify": {str(self.server["id"]): "none"}}})

@@ -78,6 +78,8 @@ async def register(body: Credentials, request: Request, response: Response):
         fail(422, "Kullanıcı adı 3–24 karakter olmalı; harf (a-z), rakam, nokta ve alt çizgi kullanabilirsin.")
     if username in site_admins():
         fail(409, "Bu kullanıcı adı ayrılmış. Başka bir ad seç.")
+    if username.endswith("_bot"):
+        fail(409, "“_bot” ile biten adlar botlara ayrılmış. Başka bir ad seç.")
     name = text(body.name or body.username, 32, "Görünen ad")
     if len(body.password) > 200 or (len(body.password) < 8 and not legacy.found(name, body.password)):  # eski sürümde alt sınır yoktu
         fail(422, "Parola 8–200 karakter olmalı.")

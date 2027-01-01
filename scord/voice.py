@@ -20,6 +20,7 @@ watches: dict[int, dict] = {}            # kanal → birlikte izleme
 manual: dict[int, dict] = {}             # kullanıcı → elle girilen etkinlik
 handlers = {}
 RTC_MAX = 64 * 1024
+SEATS = 64  # seçilebilen en büyük sandalye; kalabalık taşarsa sunucu sonrakileri verir
 RING_MS = 45_000  # views/voice.js ile aynı
 
 
@@ -41,14 +42,22 @@ def _id(value) -> int:
 
 def states(channel_id: int) -> list[dict]:
     room = rooms.get(channel_id, {})
-    return [{"user": views.user(uid)} | {k: s[k] for k in ("muted", "deaf", "video", "screen", "force_muted", "replay", "noclip")}
-            | {"clip": s["clip"] if _clippable(room, s["clip"], uid) else None} for uid, s in room.items()]
+    return [{"user": views.user(uid)} | {k: s[k] for k in ("muted", "deaf", "video", "screen", "force_muted", "replay", "noclip", "seat")}
+            | {"clip": s["clip"] if _clippable(room, s["clip"], uid) else None, "lean": s["lean"] if s["lean"] in room else None} for uid, s in room.items()]
 
 
 def _clippable(room: dict, target: int | None, uid: int) -> bool:
     """target'ın yayınından uid klip alabilir mi: yayın sürmeli, sahibi kapatmamış olmalı (kendi yayını hep serbest)."""
     t = room.get(target)
     return bool(t and t["screen"] and (target == uid or not t["noclip"]))
+
+
+def _seat(room: dict, want=None) -> int:
+    """Masadaki yer: istenen sandalye boşsa o, değilse ilk boş olan. Sıra karşılıklı dağıtır (js/voice/seats.js)."""
+    taken = {s["seat"] for s in room.values()}
+    if type(want) is int and 0 <= want < SEATS and want not in taken:
+        return want
+    return next(n for n in range(len(taken) + 1) if n not in taken)
 
 
 def forbid_replay(server_id: int):
@@ -147,7 +156,7 @@ def join(c, d):
     c.send("voice_joined", {"channel_id": cid, "peers": list(room), "session": session})
     room[c.uid] = {"conn": c, "session": session, "server_id": ch["server_id"], "muted": bool(d.get("muted")), "deaf": bool(d.get("deaf")),
                    "video": False, "screen": False, "replay": False, "noclip": False, "clip": None, "force_muted": not p & SPEAK or (ch["server_id"], c.uid) in silenced,
-                   "rtc_at": 0, "rtc_n": 0}
+                   "seat": _seat(room, d.get("seat")), "lean": None, "rtc_at": 0, "rtc_n": 0}
     where[c.uid] = cid
     _broadcast(cid)
     if old_cid != cid:
@@ -182,6 +191,16 @@ def voice_state(c, d):
         changes["clip"] = None if d["clip"] is None else _id(d["clip"])
         if changes["clip"] is not None and not _clippable(rooms[cid], changes["clip"], c.uid):
             fail(403, "Bu yayından klip alınamıyor.")
+    if "seat" in d or "lean" in d:
+        limit(f"seat:{c.uid}", 20, 10)
+    if "seat" in d and _id(d["seat"]) != s["seat"]:
+        if _seat(rooms[cid], d["seat"]) != d["seat"]:
+            fail(409, "O sandalye dolu.")
+        changes["seat"] = d["seat"]
+    if "lean" in d:  # fısıltı: sesi yalnızca bu kişiye gider; kesen gönderenin istemcisidir, sunucu odaya gösterir
+        changes["lean"] = None if d["lean"] is None else _id(d["lean"])
+        if changes["lean"] is not None and (changes["lean"] == c.uid or changes["lean"] not in rooms[cid]):
+            fail(422, "Bu kişi masada değil.")
     if any(s[k] != v for k, v in changes.items()):
         s.update(changes)
         _broadcast(cid)

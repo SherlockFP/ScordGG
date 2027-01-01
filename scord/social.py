@@ -38,6 +38,11 @@ def _kind(uid: int, target: int) -> str | None:
     return db.val("SELECT kind FROM relations WHERE user_id=? AND target_id=?", uid, target)
 
 
+def no_bot(uid: int, message: str):
+    if uid in hub.bots:
+        fail(403, message)
+
+
 def friends(uid: int) -> list[int]:
     return [r[0] for r in db.rows("SELECT target_id FROM relations WHERE user_id=? AND kind='friend'", uid)]
 
@@ -46,7 +51,7 @@ def friends(uid: int) -> list[int]:
 def notify(user_id: int, kind: str, actor_id: int | None, data: dict | None = None):
     """Bildirimi kaydeder ve gönderir. db.tx() içinden de çağrılabilir."""
     data = data or {}
-    if actor_id == user_id or (actor_id and blocked_between(user_id, actor_id)):
+    if user_id in hub.bots or actor_id == user_id or (actor_id and blocked_between(user_id, actor_id)):
         return
     if kind in ("wave", "post_like") and db.one(
             "SELECT 1 FROM notifications WHERE user_id=? AND actor_id=? AND kind=? AND seen=0 AND json_extract(data,'$.post_id') IS ?",
@@ -139,7 +144,7 @@ async def patch_me(body: MePatch, me: Me):
         cols["name"] = text(body.name, 32, "Görünen ad")
     for field in sent & {"avatar", "banner"}:
         value = getattr(body, field)
-        cols[field] = value if value and value == me[field] else asset(value, uid)
+        cols[field] = value if value and value == me[field] else asset(value, uid, ready={"avatar": "avatar", "banner": "kapak"}[field])
     if "accent" in sent:
         cols["accent"] = color(body.accent)
     if "bio" in sent:
@@ -226,7 +231,7 @@ async def find_users(me: Me, q: str = ""):
     if not re.fullmatch(r"[a-z0-9_.]{1,24}", q):
         return []
     return [views.user(u) for u in db.rows("""
-        SELECT * FROM users WHERE username>=?1 AND username<?2 AND id<>?3 AND NOT EXISTS(SELECT 1 FROM relations
+        SELECT * FROM users WHERE username>=?1 AND username<?2 AND id<>?3 AND id NOT IN (SELECT user_id FROM bots) AND NOT EXISTS(SELECT 1 FROM relations
           WHERE kind='blocked' AND ((user_id=?3 AND target_id=users.id) OR (user_id=users.id AND target_id=?3)))
         ORDER BY username LIMIT 10""", q, q + "\uffff", me["id"])]
 
@@ -274,6 +279,7 @@ async def wave(uid: Id, me: Me):
         fail(422, "Kendine el sallayamazsın.")
     if blocked_between(me["id"], uid):
         fail(403, "Bu kişiye el sallayamazsın.")
+    no_bot(uid, "Bu hesap bir bot, el sallamayı görmez. Kanalda yazarsan cevap verir.")
     limit(f"wave:{me['id']}", 20, 600)
     limit(f"wave:{me['id']}:{uid}", 1, 30)
     notify(uid, "wave", me["id"])
@@ -322,6 +328,7 @@ async def add_friend(body: FriendRequest, me: Me):
         fail(404, "Bu kullanıcı adıyla kimse bulunamadı.")
     if kind == "friend":
         fail(409, "Zaten arkadaşsınız.")
+    no_bot(u["id"], "Bu hesap bir bot, arkadaş olarak eklenemez. Demo sunucusundaki kanallarda sohbet edebilirsin.")
     if kind == "out":
         fail(409, "İsteğin zaten gönderildi, yanıt bekleniyor.")
     if kind == "in":  # karşılıklı istek = kabul
@@ -343,7 +350,7 @@ async def suggestions(me: Me):
              s AS (SELECT o.user_id id, count(*) n FROM members m JOIN members o ON o.server_id=m.server_id WHERE m.user_id=?1 GROUP BY 1)
         SELECT u.*, coalesce(f.n,0) mf, coalesce(s.n,0) ms FROM (SELECT id FROM f UNION SELECT id FROM s) c
         JOIN users u ON u.id=c.id LEFT JOIN f ON f.id=c.id LEFT JOIN s ON s.id=c.id
-        WHERE c.id<>?1 AND NOT EXISTS(SELECT 1 FROM relations WHERE user_id=?1 AND target_id=c.id)
+        WHERE c.id<>?1 AND c.id NOT IN (SELECT user_id FROM bots) AND NOT EXISTS(SELECT 1 FROM relations WHERE user_id=?1 AND target_id=c.id)
           AND NOT EXISTS(SELECT 1 FROM relations WHERE user_id=c.id AND target_id=?1)
         ORDER BY mf*3+ms DESC, u.id DESC LIMIT 20""", me["id"])]
 

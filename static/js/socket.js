@@ -106,9 +106,9 @@ const reducers = {
     for (const i of d.items) { const c = s.channels.find(c => c.id === i.id); if (c) Object.assign(c, i); }
     s.channels.sort((a, b) => a.position - b.position || a.id - b.id);
   },
-  member_add(d) { putUser(d.member.user); S.members.get(d.server_id)?.set(d.member.user.id, d.member); const s = S.servers.get(d.server_id); if (s) s.member_count++; },
+  member_add(d) { putUser(d.member.user); S.members.get(d.server_id)?.set(d.member.user.id, d.member); const s = S.servers.get(d.server_id); if (s) s[d.member.user.bot ? "bots" : "member_count"]++; },
   member_update(d) { putUser(d.member.user); S.members.get(d.server_id)?.set(d.member.user.id, d.member); },
-  member_remove(d) { S.members.get(d.server_id)?.delete(d.user_id); const s = S.servers.get(d.server_id); if (s) s.member_count--; },
+  member_remove(d) { S.members.get(d.server_id)?.delete(d.user_id); const s = S.servers.get(d.server_id); if (s) s[S.users.get(d.user_id)?.bot ? "bots" : "member_count"]--; },
   emojis(d) { const s = S.servers.get(d.server_id); if (s) s.emojis = d.emojis; },
   voice(d) { if (d.states.length) S.voice.set(d.channel_id, d.states); else S.voice.delete(d.channel_id); d.states.forEach(s => putUser(s.user)); },
 };

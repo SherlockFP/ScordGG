@@ -1,9 +1,9 @@
 // Sunucu ayarları penceresi: solda bölümler, sağda içerik, altta kaydedilmemiş değişiklik çubuğu.
 import * as api from "../api.js";
-import { PERM, S, display, memberOf, on } from "../store.js";
+import { PERM, S, display, memberOf, on, crowd, named } from "../store.js";
 import { loadMembers } from "../socket.js";
 import { slide, spot } from "../motion.js";
-import { add, avatar, busy, button, confirmBox, copy, dayOf, empty, field, fill, fullTime, h, icon, iconButton, menu, modal, oops, pickFile, popover, promptBox, select, serverIcon, spinner, timeOf, toast, toggle } from "../ui.js";
+import { add, avatar, busy, button, confirmBox, copy, dayOf, empty, field, fill, fullTime, h, icon, iconButton, menu, modal, oops, pickFile, popover, promptBox, select, serverIcon, spinner, timeOf, toast, toggle, botTag } from "../ui.js";
 import { scene } from "../art.js";
 import { openProfile } from "./profile.js";
 import { serverCard } from "./discover.js";
@@ -116,8 +116,8 @@ function general(ctx) {
     d = draft;
     const text = (key, tag, props) => h(tag, { value: d[key], ...props, oninput: e => { form.set(key, e.target.value); paint(); } });
     const pics = h("div.ss-pics", null,
-      imagePick("Kapak görseli seç", d.banner, { max: 1280, class: "wide", onchange: v => { form.set("banner", v); paint(); }, draw: url => url ? h("img", { src: url, alt: "" }) : h("span.img-empty", null, icon("image", 20), "Kapak ekle") }),
-      imagePick("Sunucu simgesi seç", d.icon, { max: 512, class: "round", onchange: v => { form.set("icon", v); paint(); }, draw: url => serverIcon({ ...ctx.server, name: d.name, icon: url }, 76) }));
+      imagePick("Kapak görseli seç", d.banner, { ready: "kapak", max: 1280, class: "wide", onchange: v => { form.set("banner", v); paint(); }, draw: url => url ? h("img", { src: url, alt: "" }) : h("span.img-empty", null, icon("image", 20), "Kapak ekle") }),
+      imagePick("Sunucu simgesi seç", d.icon, { ready: "sunucu", max: 512, class: "round", onchange: v => { form.set("icon", v); paint(); }, draw: url => serverIcon({ ...ctx.server, name: d.name, icon: url }, 76) }));
     const channels = ctx.server.channels.filter(c => c.kind === "text").map(c => [c.id, `#${c.name}`]);
     fill(ctx.el, h("div.ss-cols", null,
       h("div.col", null, pics,
@@ -304,7 +304,7 @@ function people(ctx) {
     if (!all) return fill(list, spinner());
     found = [...all.values()].filter(m => (!q || fold(`${m.nick} ${m.user.name} ${m.user.username}`).includes(q)) &&
       (!roleId || (roleId === "none" ? !m.roles.length : roleId === "quiet" ? m.timeout_until > Date.now() : m.roles.includes(+roleId))));
-    info.textContent = q || roleId ? `${num(found.length)} sonuç` : `${num(all.size)} üye`;
+    info.textContent = q || roleId ? `${num(found.length)} sonuç` : crowd(ctx.server);
     fill(list, found.length ? found.slice(0, limit).map(row) : empty(scene("arama-yok"), "Kimse bulunamadı", "Farklı bir ad ya da rol dene."));
   }
   function row(m) {
@@ -320,7 +320,7 @@ function people(ctx) {
       above && p & PERM.KICK && { label: "Sunucudan at", icon: "user-minus", danger: true, run: () => removeBox(ctx.id, u, false) },
       above && p & PERM.BAN && { label: "Yasakla", icon: "ban", danger: true, run: () => removeBox(ctx.id, u, true) }].filter(Boolean);
     return h("div.member-row", { dataset: { id: u.id } }, avatar(u, 38, { status: true }),
-      h("div.member-name", null, h("span", null, h("b.ellipsis", { style: { color: display(u, ctx.id).color } }, m.nick || u.name), s.owner_id === u.id && h("span.srv-crown", { "data-tip": "Sunucunun sahibi" }, icon("crown", 14)), quiet && h("span.chip.warn", { "data-tip": `${fullTime(m.timeout_until)} tarihine kadar` }, icon("timer", 13), "Susturuldu")),
+      h("div.member-name", null, h("span", null, h("b.ellipsis", { style: { color: display(u, ctx.id).color } }, m.nick || u.name), botTag(u), s.owner_id === u.id && h("span.srv-crown", { "data-tip": "Sunucunun sahibi" }, icon("crown", 14)), quiet && h("span.chip.warn", { "data-tip": `${fullTime(m.timeout_until)} tarihine kadar` }, icon("timer", 13), "Susturuldu")),
         h("small.ellipsis", null, `@${u.username}${m.nick ? ` (${u.name})` : ""}, ${dayOf(m.joined_at).toLocaleLowerCase("tr")} katıldı`)),
       h("div.member-roles", null, mine.slice(0, 3).map(r => h("span.chip", null, roleDot(r), r.name)), mine.length > 3 && h("span.chip", { "data-tip": mine.slice(3).map(r => r.name).join(", ") }, `+${mine.length - 3}`),
         assign && iconButton("plus", `${u.name} rollerini düzenle`, e => rolePopover(ctx, m, e.currentTarget), { class: "small" })),
@@ -500,7 +500,7 @@ async function stats(ctx) {
     fill(el, h("div.stat-owner", null, d.owner.id ? h("button.person", { type: "button", onclick: e => openProfile(d.owner.id, e.currentTarget) }, avatar(d.owner, 38, { status: true }), h("span", null, h("small", null, "Sahibi"), h("b.ellipsis", null, d.owner.name))) : h("span.muted", null, "Bu sunucunun sahibi yok"), h("span", null, h("small", null, "Kuruluş"), h("b", null, new Date(d.created_at).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" })))),
       h("div.stat-tiles", null, tile("Üye", d.members), tile("Çevrimiçi", d.online, true), tile("Kanal", d.channels), tile("Rol", d.roles), tile("Son 7 gün mesaj", week), tile("Toplam mesaj", d.messages)),
       h("section.stat-card", null, h("h3", null, "Son 7 günde mesajlar"), barChart(d.messages_7d)),
-      h("div.stat-pair", null, rank("En hareketli kanallar", d.top_channels.map(c => [icon("hash", 16), c.name, c.count]), d.top_channels[0]?.count), rank("En çok yazanlar", d.top_members.map(m => [avatar(m.user, 24), m.user.name, m.count]), d.top_members[0]?.count)),
+      h("div.stat-pair", null, rank("En hareketli kanallar", d.top_channels.map(c => [icon("hash", 16), c.name, c.count]), d.top_channels[0]?.count), rank("En çok yazanlar", d.top_members.map(m => [avatar(m.user, 24), named(m.user), m.count]), d.top_members[0]?.count)),
       h("p.muted", null, "Yalnızca görebildiğin kanallar sayılır."));
   } catch (e) { if (el.isConnected) fill(el, loadError(e, () => stats(ctx))); }
 }

@@ -176,3 +176,7 @@ select.input { appearance: none; padding-right: 34px; background-image: url("dat
 
 /* ── Yayıncı modu ── */
 [data-streamer] :is(.secret, .msg-text a[href*="/i/"], .msg-text a[href*="#/davet/"]) { filter: blur(5px); transition: filter calc(.15s * var(--speed)); } [data-streamer] :is(.secret, .msg-text a):is(:hover, :focus) { filter: none; }
+
+/* ── Bot rozeti ve demo etiketi ── tema renklerinden türer, okunurluğu bütün temalarda ölçüldü */
+.bot-tag, .demo-tag { display: inline-block; flex: none; align-self: center; width: max-content; padding: 0 5px; border-radius: 5px; font: 700 10px/15px var(--font); letter-spacing: .04em; white-space: nowrap; color: var(--text); background: var(--active); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.demo-tag { padding: 0 7px; letter-spacing: 0; font-size: 11px; line-height: 17px; }

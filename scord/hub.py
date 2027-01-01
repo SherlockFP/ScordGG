@@ -39,6 +39,10 @@ class Conn:
 
 
 conns: dict[int, set[Conn]] = {}
+# Canlı demo (bots.py doldurur; kapalıyken boştur)
+bots: dict[int, str] = {}   # bot → görünen durumu
+demo: dict[int, str] = {}   # demo sunucusu → anahtarı
+looked: dict[int, int] = {}  # demo kanalı → bir insanın onu son okuduğu an
 
 
 def push(uids, t: str, d=None, skip: int | None = None):
@@ -55,8 +59,7 @@ def server_users(server_id: int) -> list[int]:
     """Sunucunun çevrimiçi üyeleri."""
     if not conns:
         return []
-    members = {r[0] for r in db.rows("SELECT user_id FROM members WHERE server_id=?", server_id)}
-    return [u for u in conns if u in members]
+    return [r[0] for r in db.rows("SELECT user_id FROM members WHERE server_id=? AND user_id IN (SELECT value FROM json_each(?))", server_id, json.dumps(list(conns)))]
 
 
 def channel_users(ch) -> list[int]:
@@ -78,6 +81,8 @@ def acquaintances(uid: int) -> set[int]:
 
 def presence(uid: int, chosen: str) -> str:
     """Başkalarının gördüğü durum."""
+    if uid in bots:
+        return bots[uid]
     if uid not in conns or chosen == "invisible":
         return "offline"
     if chosen == "online" and all(c.idle for c in conns[uid]):

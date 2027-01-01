@@ -1,7 +1,7 @@
 // Üye paneli. Yalnızca görünen satırlar DOM'dadır; binlerce üyede de akıcı kalır.
-import { PERM, S, dmPeer, display, on, user } from "../store.js";
+import { PERM, S, crowd, dmPeer, display, on, user } from "../store.js";
 import { loadMembers } from "../socket.js";
-import { avatar, button, fill, h, icon, iconButton } from "../ui.js";
+import { avatar, botTag, button, fill, h, icon, iconButton } from "../ui.js";
 import { subline } from "../shell.js";
 import { batch, keyed, userSig } from "../keyed.js";
 import { openProfile, profileCard, userMenu } from "./profile.js";
@@ -37,10 +37,10 @@ export function membersPanel(ch) {
   function layout() {
     const all = people(); if (!all) return;
     const q = search.value.trim().toLocaleLowerCase("tr"), hoisted = sid ? server().roles.filter(r => r.hoist && !r.is_default) : [];
-    const groups = new Map([...hoisted.map(r => [r.id, { title: r.name, list: [] }]), ["on", { title: "Çevrimiçi", list: [] }], ["off", { title: "Çevrimdışı", list: [] }]]);
+    const groups = new Map([...hoisted.map(r => [r.id, { title: r.name, list: [] }]), ["on", { title: "Çevrimiçi", list: [] }], ["bot", { title: "Çevrimiçi botlar", list: [] }], ["off", { title: "Çevrimdışı", list: [] }], ["botoff", { title: "Çevrimdışı botlar", list: [] }]]);
     for (const p of all) {
       if (q && !p.u.name.toLocaleLowerCase("tr").includes(q) && !p.u.username.toLowerCase().includes(q)) continue;
-      groups.get(p.u.status === "offline" ? "off" : hoisted.find(r => p.roles.includes(r.id))?.id || "on").list.push(p);
+      groups.get(p.u.bot ? p.u.status === "offline" ? "botoff" : "bot" : p.u.status === "offline" ? "off" : hoisted.find(r => p.roles.includes(r.id))?.id || "on").list.push(p);
     }
     let y = 0; items = [];
     for (const [id, g] of groups) {
@@ -49,7 +49,7 @@ export function membersPanel(ch) {
       for (const p of g.list.sort((a, b) => byName(a.u.name, b.u.name))) { items.push({ key: p.u.id, y, p }); y += ROW; }
       y += 6;
     }
-    canvas.style.height = `${y}px`; count.textContent = all.length;
+    canvas.style.height = `${y}px`; const bots = all.filter(p => p.u.bot).length; count.textContent = bots ? crowd({ bots, member_count: all.length - bots }) : all.length;
     paint();
     if (!items.length) fill(canvas, h("p.muted.members-none", null, "Bu adla kimse yok.")), sync([], { key: Number, sig: String, make: h });
     else canvas.querySelector(".members-none")?.remove();
@@ -61,7 +61,7 @@ export function membersPanel(ch) {
     for (const i of shown) nodes.get(i.key).style.transform = `translateY(${i.y}px)`;
   }
   const row = ({ u, owner, timeout }) => h("div.member", { role: "listitem", class: u.status === "offline" ? "off" : "" }, h("button", { type: "button", onclick: e => openProfile(u.id, e.currentTarget), oncontextmenu: e => userMenu(e, u.id, sid) },
-    avatar(u, 34, { status: true }), h("span.grow", null, h("b.ellipsis", { style: u.color ? { color: u.color } : {} }, u.name), subline(u)),
+    avatar(u, 34, { status: true }), h("span.grow", null, h("b.ellipsis", { style: u.color ? { color: u.color } : {} }, u.name), subline(u)), botTag(u),
     timeout && h("span", { "data-tip": "Susturuldu" }, icon("timer", 15)), owner && h("span.crown", { "data-tip": sid ? "Sunucu sahibi" : "Grubu kuran" }, icon("crown", 15))));
 
   const load = async () => {

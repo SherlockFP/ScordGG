@@ -15,6 +15,8 @@ export function ac() {
   if (!busy) idle = setTimeout(() => ctx.suspend(), 8000); // boşta ses donanımını uyanık tutma
   return ctx;
 }
+/** Sesi kafanın çevresinde bir yere koyar (HRTF). at: {x sağ, z arka}, bkz. seats.js hear(). Uzaklık kaybını çağıran uygular. */
+export const panner = at => new PannerNode(ac(), { panningModel: "HRTF", distanceModel: "linear", rolloffFactor: 0, positionX: at.x, positionZ: at.z });
 /** Sesli görüşme sürerken bağlam uyutulmaz. */
 export function keepAwake(on) { busy = on; if (ctx || on) ac(); }
 

@@ -2,7 +2,7 @@
 import { PERM, S, can, channel, channelName, emit, on, pref, relation, setPref, user, display } from "../store.js";
 import { reconnect, send } from "../socket.js";
 import { GLIDE, animate } from "../motion.js";
-import { avatar, button, duration, empty, fill, h, icon, iconButton, menu, oops, popover, range } from "../ui.js";
+import { avatar, button, duration, empty, fill, h, icon, iconButton, menu, oops, popover, range, segmented } from "../ui.js";
 import { emojiNode, plain } from "../format.js";
 import { pickEmoji, quickEmojis } from "../emoji.js";
 import { scene } from "../art.js";
@@ -13,7 +13,7 @@ import { canClip, clipAllowed, clipPop, clippers } from "./clip.js";
 import { replayLast, replayTip, listeners } from "./replay.js";
 import { FILTERS } from "./effects.js";
 import { cameraItems, measured, metaParts, screenPop, streamInfo } from "./share.js";
-import { V, mayReplay, setPtt, stageShown, startCamera, volumeOf } from "./engine.js";
+import { V, leanTo, mayReplay, setPtt, stageShown, startCamera, volumeOf } from "./engine.js";
 import { mic } from "./mic.js";
 import { board as drawing, boardView, toggleBoard } from "./board.js";
 import { watchPlayer, watchQueue, watching } from "./watch.js";
@@ -32,7 +32,7 @@ export const MIC_TEXT = {
 
 // ── Açılır kutular ──
 // Gerektiğinde inen pencereler. "export" satırında import() olursa scord/assets.py onu da ilk açılışta indirtir.
-const files = { board: () => import("./soundboard.js"), mini: () => import("./mini.js"), check: () => import("./miccheck.js") };
+const files = { board: () => import("./soundboard.js"), mini: () => import("./mini.js"), check: () => import("./miccheck.js"), table: () => import("./table.js") };
 export const soundboard = anchor => files.board().then(m => m.soundboard(anchor)).catch(oops);
 /** Mini pencere yalnızca Chrome ve Edge'de var. */
 export const canMini = "documentPictureInPicture" in window;
@@ -74,7 +74,10 @@ function volumePop(anchor, id, role) {
 /** Odadakilerin bilmesi gereken açık özellikler: [simge, kısa metin, açıklama]. Ses panelinde de gösterilir. */
 export function watchers() {
   const names = ids => ids.slice(0, 2).map(id => user(id).name).join(", ") + (ids.length > 2 ? ` ve ${ids.length - 2} kişi` : ""), a = listeners(), b = clippers();
-  return [a.length && ["history", `Ne dedi? açık: ${names(a)}`, "Son 15 saniyeyi kendi belleğinde tutuyor, yeniden dinleyebilir. Kaydedilmez, kimseye gitmez."], b.length && ["scissors", `Klip alabilir: ${names(b)}`, "Yayınının son 30 saniyesini belleğinde tutuyor. Yayın ayarlarından kapatabilirsin."]].filter(Boolean);
+  const w = (S.voice.get(V.channelId) || []).filter(s => s.lean && s.user.id !== S.me.id);
+  return [V.lean && ["ear", `Fısıltı: seni yalnızca ${user(V.lean).name} duyuyor`, "Mikrofonun ötekilere hiç gönderilmiyor. Ekran sesi, müzik ve ses efektleri yine herkese gider."],
+    ...w.map(s => ["ear", s.lean === S.me.id ? `${user(s.user.id).name} sana fısıldıyor` : `${user(s.user.id).name}, ${user(s.lean).name} ile fısıldaşıyor`, s.lean === S.me.id ? "Onu yalnızca sen duyuyorsun. Sen de ona eğilmedikçe senin sesin herkese gider." : "Sesi şu an sana gelmiyor."]),
+    a.length && ["history", `Ne dedi? açık: ${names(a)}`, "Son 15 saniyeyi kendi belleğinde tutuyor, yeniden dinleyebilir. Kaydedilmez, kimseye gitmez."], b.length && ["scissors", `Klip alabilir: ${names(b)}`, "Yayınının son 30 saniyesini belleğinde tutuyor. Yayın ayarlarından kapatabilirsin."]].filter(Boolean);
 }
 /** Kopmuş bağlantının sade açıklaması ya da "". */
 export function lostText() {
@@ -123,7 +126,16 @@ export function voiceStage(ch) {
   };
   c.talk.b.oncontextmenu = e => e.preventDefault();
   const bar = h("div.vs-bar", { role: "toolbar", "aria-label": "Ses denetimleri" }, c.mic.el, c.talk.el, c.deaf.el, c.cam.el, c.screen.el, h("i.vs-sep"), c.react.el, c.board.el, c.music.el, c.watch.el, c.draw.el, c.replay.el, c.more.el, h("i.vs-sep"), c.mini.el, c.size.el, c.full.el, c.leave.el);
-  const live = [board, floats, info, pops, notice, bar], el = h("section.voice-stage", { "aria-label": "Ses sahnesi" });
+  // Kutular ile Masa aynı kutucukları kullanır: masada yerlerini table.js verir
+  let table = null;
+  const tune = iconButton("sliders-horizontal", "Masa ayarları", e => table?.options(e.currentTarget), { class: "small" }), pick = segmented([["kutular", "Kutular"], ["masa", "Masa"]], pref("voiceView"), v => setPref("voiceView", v), "Görünüm"), views = h("div.vs-views", null, tune, pick);
+  const atTable = () => view === "live" && pref("voiceView") === "masa";
+  function seatTable() {
+    tune.hidden = !atTable(); pick.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-checked", String((i === 1) === (pref("voiceView") === "masa"))));
+    if (!atTable()) { if (table) { table.destroy(); table = null; focus = null; layout(); } return; }
+    if (!table) files.table().then(m => m.ready).then(make => { if (!table && atTable()) { table = make(ch, el, board); focus = null; layout(); } }).catch(oops);
+  }
+  const live = [board, floats, views, info, pops, notice, bar], el = h("section.voice-stage", { "aria-label": "Ses sahnesi" });
 
   const resize = () => { el.classList.toggle("expanded"); drawBar(); emit("voice:stage"); };
   const fullscreen = () => document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.().catch(() => {});
@@ -145,7 +157,7 @@ export function voiceStage(ch) {
   /** Aynı anda tek uyarı: önce sesi tümden durduran, sonra bağlantı, sonra mikrofon ipucu. */
   function drawNotice() {
     const noMic = MIC_TEXT[mic.state], lost = lostText(), n = V.blocked ? ["volume-x", "Tarayıcı sesi beklemeye aldı.", "Sesi başlat", () => {}] : lost ? ["wifi-off", lost, !S.online && "Şimdi dene", reconnect]
-      : noMic ? ["mic-off", noMic, "Tekrar dene", () => import("./mic.js").then(m => m.open())] : V.hint ? [V.hint.icon, V.hint.text, V.hint.label, V.hint.run] : null, sig = n ? n[0] + n[2] : "";
+      : V.lean ? ["ear", `Seni yalnızca ${user(V.lean).name} duyuyor.`, "Doğrul", () => leanTo(null).catch(oops)] : noMic ? ["mic-off", noMic, "Tekrar dene", () => import("./mic.js").then(m => m.open())] : V.hint ? [V.hint.icon, V.hint.text, V.hint.label, V.hint.run] : null, sig = n ? n[0] + n[2] : "";
     if (notice.dataset.sig !== sig) { notice.dataset.sig = sig; fill(notice, n && [icon(n[0], 16), h("span"), n[2] && button(n[2], n[3], { kind: "small" })]); }
     const line = notice.querySelector("span"); if (line && line.textContent !== (n?.[1] || "")) line.textContent = n[1];
   }
@@ -179,7 +191,7 @@ export function voiceStage(ch) {
     const meta = video && h("button.tile-meta", { type: "button", hidden: true, "aria-label": "Gerçek görüntü değerleri", "data-tip": "Gerçek değerler", onclick: e => streamInfo(e.currentTarget, t.id, screen ? "screen" : "cam") });
     if (video) tools.append(iconButton("maximize", "Tam ekran", () => { focus = t.key; layout(); if (!document.fullscreenElement) fullscreen(); }, { class: "small on-video" }));
     const node = h("div.tile", { class: `t-${t.kind}`, tabIndex: 0, role: "group", style: { "--tile": user(t.id).accent || "#8a8f98" }, "data-key": t.key,
-      onclick: e => { if (t.kind !== "ring" && !e.target.closest("button")) { focus = focus === t.key || focus === null && auto === t.key ? "" : t.key; layout(); } },
+      onclick: e => { if (table?.click(t, node, e)) return; if (t.kind !== "ring" && !e.target.closest("button")) { focus = focus === t.key || focus === null && auto === t.key && !table ? "" : t.key; layout(); } },
       onkeydown: e => { if (e.target === node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); node.click(); } },
       oncontextmenu: e => { if (!me) userMenu(e, t.id, ch.server_id); } }, avatar(user(t.id), 88), video || null, label, meta || null, tools);
     return node;
@@ -188,9 +200,9 @@ export function voiceStage(ch) {
     if (t.kind === "music") return node.paint();
     if (t.kind === "watch" || t.kind === "board") return;
     const u = display(user(t.id), ch.server_id), me = t.id === S.me.id, name = node.querySelector(".tile-name"), video = node.querySelector("video"), s = t.s;
-    const marks = t.kind === "user" ? [s.force_muted ? "shield" : s.muted ? "mic-off" : null, s.deaf && "headphone-off", !me && pref("localMuted")[t.id] && "volume-x", s.replay && "history"].filter(Boolean) : t.kind === "screen" ? ["monitor-up"] : [];
+    const marks = t.kind === "user" ? [s.force_muted ? "shield" : s.muted ? "mic-off" : null, s.deaf && "headphone-off", !me && pref("localMuted")[t.id] && "volume-x", s.lean && "ear", s.replay && "history"].filter(Boolean) : t.kind === "screen" ? ["monitor-up"] : [];
     const text = t.kind === "screen" ? (me ? "Senin yayının" : `${u.name} yayında`) : t.kind === "ring" ? `${u.name} aranıyor…` : u.name, sig = text + marks;
-    if (node.dataset.sig !== sig) { node.dataset.sig = sig; node.setAttribute("aria-label", text); fill(name, marks.map(m => { const i = icon(m, 14); if (m === "history") i.classList.add("calm"); return i; }), h("span.ellipsis", null, text)); }
+    if (node.dataset.sig !== sig) { node.dataset.sig = sig; node.setAttribute("aria-label", text); fill(name, marks.map(m => { const i = icon(m, 14); if (m === "history" || m === "ear") i.classList.add("calm"); return i; }), h("span.ellipsis", null, text)); }
     if (t.kind === "screen") { const b = node.querySelector('[aria-label="Klip"]'); b?.classList.toggle("on", V.clip === t.id); if (b) b.hidden = !clipAllowed(t.id); }
     if (video && video.srcObject !== (t.stream || null)) { video.srcObject = t.stream || null; video.hidden = !t.stream; if (t.stream) video.play().catch(() => {}); }
     node.classList.toggle("has-video", !!t.stream); node.classList.toggle("mirror", me && t.kind === "user" && t.stream?.getVideoTracks()[0]?.getSettings().facingMode !== "environment");
@@ -211,6 +223,7 @@ export function voiceStage(ch) {
       if (mode === "live") { fill(el, live); clock ||= setInterval(drawInfo, 1000); drawInfo(); }
       else { clear(); clearInterval(clock); clock = null; el.classList.remove("expanded"); if (document.fullscreenElement === el) document.exitFullscreen(); }
     }
+    seatTable();
     if (mode === "live") { drawBar(); drawTiles(); }
     else if (mode !== "none") {
       const people = states().map(s => user(s.user.id)), allowed = can(ch.server_id, PERM.CONNECT);
@@ -243,7 +256,7 @@ export function voiceStage(ch) {
     if (!W || !n) return;
     auto = order.find(t => t.kind === "watch")?.key || order.findLast(t => t.kind === "screen" && t.id !== S.me.id)?.key || order.find(t => t.kind === "board")?.key || null;
     // Yeni yer ve boy hemen yazılır, eskisinden oraya dönüşümle kayılır: kayarken yerleşim ve kapsayıcı sorguları yeniden hesaplanmaz
-    const main = focus === "" ? null : tiles.has(focus) ? focus : auto, put = (key, ...to) => {
+    const main = focus === "" ? null : tiles.has(focus) ? focus : table ? null : auto, put = (key, ...to) => {
       const node = tiles.get(key), st = node.style, [x, y, w, hh] = to.map(Math.round), was = node.box;
       node.classList.toggle("focused", key === main);
       if (was && was.x === x && was.y === y && was.w === w && was.h === hh) return;
@@ -255,6 +268,7 @@ export function voiceStage(ch) {
         const [cx, cy] = middle(node.box); node.glide = animate(node, [{ transform: `translate(${from.at[0] - cx}px, ${from.at[1] - cy}px) scale(${Math.sqrt(from.area / (w * hh))})` }, { transform: "none" }], { duration: 300, easing: GLIDE });
       }
     };
+    table?.show(!main); if (table && !main) return table.place(order, tiles, put, W, H, quietly);
     const rest = order.filter(t => t.key !== main).map(t => t.key);
     if (main) {
       if (!rest.length) return put(main, 0, 0, W, H);
@@ -312,7 +326,7 @@ export function voiceStage(ch) {
     else if (!drawing.open && grew) { grew = false; el.classList.remove("expanded"); emit("voice:stage"); }
     draw();
   });
-  listen("prefs", k => view === "live" && (["voiceMode", "quality"].includes(k) && drawBar(), ["hiddenCams", "localMuted", "hotkeys"].includes(k) && draw()));
+  listen("prefs", k => view === "live" && (["voiceMode", "quality"].includes(k) && drawBar(), ["hiddenCams", "localMuted", "hotkeys"].includes(k) && draw(), k === "voiceView" && seatTable()));
   listen("voice:hint retry offline voice:replay voice:mini", () => view === "live" && (drawBar(), drawInfo()));
   listen("user_update member_update", d => { const id = d.id || d.member?.user.id; if (states().some(s => s.user.id === id)) draw(); });
   listen("channel_update", d => { if (d.id === ch.id) { ch = channel(ch.id) || ch; draw(); } });
@@ -325,10 +339,10 @@ export function voiceStage(ch) {
   });
   listen("voice:ptt", down => c.talk.b.classList.toggle("down", down));
   listen("voice_emoji", d => mine(d) && float(d.user_id, emojiNode(d.emoji)));
-  listen("sound", d => { const s = mine(d) && (d.url ? { icon: "music", label: d.name } : SOUNDBOARD.find(s => s.id === d.sound)); if (s) float(d.user_id, h("span.chip", null, icon(s.icon, 15), s.label)); });
+  listen("sound", d => { const s = mine(d) && (d.url ? { icon: "music", label: d.name } : SOUNDBOARD.find(s => s.id === d.sound)); if (s && !table?.toss(d.user_id, icon(s.icon, 17), s.label)) float(d.user_id, h("span.chip", null, icon(s.icon, 15), s.label)); });
   const ro = new ResizeObserver(() => { quietly = true; place(); quietly = false; });
   ro.observe(board);
   document.addEventListener("fullscreenchange", drawBar);
   draw(); stageShown(1);
-  return { el, shrink() { if (el.classList.contains("expanded")) resize(); }, destroy() { stageShown(-1); offs.forEach(f => f()); ro.disconnect(); clear(); clearInterval(clock); cancelAnimationFrame(frame); document.removeEventListener("fullscreenchange", drawBar); } };
+  return { el, shrink() { if (el.classList.contains("expanded")) resize(); }, destroy() { stageShown(-1); view = ""; table?.destroy(); offs.forEach(f => f()); ro.disconnect(); clear(); clearInterval(clock); cancelAnimationFrame(frame); document.removeEventListener("fullscreenchange", drawBar); } };
 }

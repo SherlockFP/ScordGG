@@ -1,14 +1,14 @@
 // Ana sayfa: yeni gelene karşılama, sunucusu ya da arkadaşı olana o an ilgisini bekleyenler.
 import * as api from "../api.js";
-import { S, channelName, dmPeer, isMuted, isUnread, on, relation, user } from "../store.js";
-import { add, ago, avatar, busy, button, empty, fill, h, icon, iconButton, serverIcon, timeOf } from "../ui.js";
+import { S, channelName, crowd, dmPeer, isMuted, isUnread, on, relation, user } from "../store.js";
+import { add, ago, avatar, busy, button, demoTag, empty, fill, h, icon, iconButton, serverIcon, timeOf } from "../ui.js";
 import { go, goChannel, registerView } from "../router.js";
 import { openNav, openServer } from "../shell.js";
 import { batch, keyed, userSig } from "../keyed.js";
 import { scene } from "../art.js";
 import { flame, streakHint, streakOf } from "../streaks.js";
 import { inviteCode } from "../format.js";
-import { createServerFlow, openCatchup } from "../lazy.js";
+import { createServerFlow, enterServer, openCatchup } from "../lazy.js";
 import { activePanel, newDmModal, startDM } from "./friends.js";
 import { summary } from "./message.js";
 import { pulse } from "./pulse.js";
@@ -25,10 +25,10 @@ registerView("home", el => {
     if (settled() === was) return;
     was = settled(); live?.destroy(); live = null;
     root.classList.toggle("lively", was);
-    if (was) { live = dashboard(); fill(page, nav(), live.el, servers(), line.el, codeForm(), discover()); } else fill(page, nav(), hero(), codeForm(), cards(), line.el, discover());
+    if (was) { live = dashboard(); fill(page, nav(), !S.servers.size && demo(), live.el, servers(), line.el, codeForm(), discover()); } else fill(page, nav(), hero(), codeForm(), demo(), cards(), line.el, discover());
   };
   const servers = () => {
-    const box = h("section.home-list"), paint = () => fill(box, S.servers.size > 0 && [h("h3", null, "Sunucuların"), h("div.grid", null, [...S.servers.values()].map(s => tile(s, () => openServer(s.id), `${s.member_count} üye`)))]);
+    const box = h("section.home-list"), paint = () => fill(box, S.servers.size > 0 && [h("h3", null, "Sunucuların"), h("div.grid", null, [...S.servers.values()].map(s => tile(s, () => openServer(s.id), crowd(s))))]);
     paint(); live.offs.push(on("ready server_add server_remove server_update server_refresh member_add member_remove", paint));
     return box;
   };
@@ -38,7 +38,7 @@ registerView("home", el => {
 });
 
 const nav = () => iconButton("menu", "Menü", openNav, { class: "nav-toggle", style: { justifySelf: "start" } });
-const tile = (s, run, text) => h("button.home-server", { type: "button", onclick: run }, serverIcon(s, 42), h("span.grow", null, h("b.ellipsis", null, s.name), h("small", null, text)));
+const tile = (s, run, text) => h("button.home-server", { type: "button", onclick: run }, serverIcon(s, 42), h("span.grow", null, h("b.ellipsis", null, s.name), h("small", null, demoTag(s), " ", text)));
 const actions = () => h("div.home-actions", null, button("Sunucu oluştur", () => createServerFlow(), { kind: "primary", icon: "plus" }), button("Arkadaş ekle", () => go("arkadaslar/ekle"), { icon: "user-plus" }));
 const hero = () => h("header.home-hero", null, h("img", { src: "/static/logo.svg", width: 80, height: 80, alt: "" }), h("h1", null, "İyi sohbetler burada başlar."),
   h("p", null, "Arkadaşlarını bir araya getir. Kendine bir sunucu kur ya da bir davetle sohbete katıl."), actions());
@@ -53,11 +53,23 @@ function cards() {
     card("newspaper", "Neler oluyor?", "Gönderiler ve 24 saatlik hikâyeler akışta.", "akis"),
     card("compass", "Yeni yerler keşfet", "Herkese açık topluluklara göz at.", "kesfet"));
 }
+/** Sunucusu olmayana davet: botların konuştuğu demo sunucuları. Keşfet de kullanır; demo yoksa boş kalır. */
+export function demo(list = api.get("/discover")) {
+  const box = h("section.demo-card", { hidden: true });
+  Promise.resolve(list).then(all => {
+    const demos = all.filter(s => s.demo).sort((a, b) => b.bots - a.bots); if (!demos.length || S.servers.size) return;
+    const join = s => busy(async () => { const r = await api.post(`/servers/${s.id}/join`); await enterServer(r.id); });
+    box.hidden = false;
+    fill(box, h("div.grow", null, demoTag(demos[0]), h("h2", null, "SCORD'u boş bir sunucuda değil, akan sohbette dene"), h("p", null, "Bu sunucularda botlar gün boyu kendi aralarında konuşur. Yaz, tepki ver, ayarları kurcala. Botların hepsi BOT rozeti taşır, gerçek kişi sayılmaz.")),
+      h("div.demo-go", null, button("Canlı demoya göz at", join(demos[0]), { kind: "primary", icon: "sparkles" }), demos.slice(1).map(s => button(`${s.name}, ${s.bots} bot`, join(s)))));
+  }).catch(() => {}); // kart olmadan da sayfa tamdır
+  return box;
+}
 function discover() {
   const box = h("section.home-list");
   api.get("/discover").then(list => {
-    const others = list.filter(s => !s.joined).slice(0, 6);
-    if (others.length) fill(box, h("h3", null, "Aktif sunucular"), h("div.grid", null, others.map(s => tile(s, () => go("kesfet"), `${s.member_count} üye, ${s.online} çevrimiçi`))));
+    const others = list.filter(s => !s.joined && (S.servers.size || !s.demo)).slice(0, 6); // sunucusu olmayana demolar yukarıdaki kartta gösterilir
+    if (others.length) fill(box, h("h3", null, "Aktif sunucular"), h("div.grid", null, others.map(s => tile(s, () => go("kesfet"), `${crowd(s)}, ${s.online} çevrimiçi`))));
   }).catch(() => {}); // öneriler olmadan da sayfa tamdır
   return box;
 }

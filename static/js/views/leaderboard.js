@@ -2,7 +2,7 @@
 import * as api from "../api.js";
 import { S, display, on } from "../store.js";
 import { loadMembers } from "../socket.js";
-import { add, avatar, button, empty, fill, h, icon, spinner } from "../ui.js";
+import { add, avatar, button, empty, fill, h, icon, spinner, botTag } from "../ui.js";
 import { scene } from "../art.js";
 import { registerView } from "../router.js";
 import { openServer, topbar } from "../shell.js";
@@ -17,7 +17,7 @@ registerView("leaderboard", (el, { serverId }) => {
   const page = h("div.page-inner", null, spinner());
   let gone = false, timer, first = true;
   add(el, topbar("trophy", "Sıralama"), h("div.page", null, page));
-  const person = r => { const u = display(r.user, serverId); return h("button.lb-name", { type: "button", "data-profile": r.user.id, style: { color: u.color } }, h("span.ellipsis", null, u.name)); };
+  const person = r => { const u = display(r.user, serverId); return h("button.lb-name", { type: "button", "data-profile": r.user.id, style: { color: u.color } }, h("span.ellipsis", null, u.name), botTag(u)); };
   const plinth = r => h("li", { class: `place-${r.rank}` }, r.rank === 1 && icon("crown", 26), avatar(display(r.user, serverId), r.rank === 1 ? 84 : 64), person(r), h("small", null, `${num(r.xp)} XP`), h("div.plinth", null, h("b", null, r.rank), h("span", null, `Seviye ${r.level}`)));
   const row = r => h("li.lb-row", { class: r.user.id === S.me.id ? "me" : "" }, h("b.lb-rank", null, r.rank), avatar(r.user, 38, { status: true }),
     h("div.grow", null, h("div.lb-line", null, person(r), h("small", null, `${num(r.xp)} / ${num(need(r.level + 1))} XP`)), bar(r)), h("span.lb-level", null, h("small", null, "Seviye"), h("b", null, r.level)));

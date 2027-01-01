@@ -8,7 +8,7 @@ const settings = () => import("./views/settings.js"), server = () => import("./v
 const call = (load, name) => (...args) => load().then(m => m[name](...args)).catch(oops);
 
 export const openSettings = call(settings, "openSettings"), statusModal = call(settings, "statusModal"), setTheme = call(settings, "setTheme");
-export const openServerSettings = call(server, "openServerSettings"), createServerFlow = call(server, "createServerFlow"), inviteModal = call(server, "inviteModal"), createChannelModal = call(server, "createChannelModal"), channelSettings = call(server, "channelSettings");
+export const openServerSettings = call(server, "openServerSettings"), createServerFlow = call(server, "createServerFlow"), inviteModal = call(server, "inviteModal"), createChannelModal = call(server, "createChannelModal"), channelSettings = call(server, "channelSettings"), enterServer = call(() => import("./views/server-modals.js"), "enterServer");
 export const reportModal = call(reports, "reportModal"), warnModal = call(reports, "warnModal"), openStory = call(stories, "openStory");
 export const openCatchup = call(catchup, "openCatchup"), editImage = call(image, "editImage"), focusHours = call(hours, "focusHours");
 export const loadFeed = feed;

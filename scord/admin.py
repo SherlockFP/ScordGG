@@ -20,7 +20,9 @@ def _gate(me):
 async def overview(me: Me):
     _gate(me)
     count = lambda table: db.val(f"SELECT count(*) FROM {table}")  # noqa: E731
-    return {"users": count("users"), "online": len(hub.conns), "servers": count("servers"), "messages": count("messages"),
+    said = db.val("SELECT count(*) FROM messages WHERE author_id IN (SELECT user_id FROM bots) AND kind<>'system'")
+    return {"users": count("users") - len(hub.bots), "online": len(hub.conns), "servers": count("servers") - len(hub.demo), "messages": count("messages") - said,
+            "bots": len(hub.bots), "demo_servers": len(hub.demo), "bot_messages": said,
             "storage": db.val("SELECT coalesce(sum(size), 0) FROM uploads"), "quota": storage.quota(),
             "admins": [views.user(u) for n in site_admins() if (u := db.one("SELECT * FROM users WHERE username=?", n))]}
 
@@ -33,7 +35,7 @@ async def all_servers(me: Me, q: str = ""):
     found = [s for s in db.rows("""SELECT s.*, u.username owner_name, (SELECT count(*) FROM members WHERE server_id=s.id) n
                                    FROM servers s LEFT JOIN users u ON u.id=s.owner_id ORDER BY n DESC, s.id""")
              if q in servers._fold(s["name"]) or q in servers._fold(s["owner_name"] or "")]
-    return {"total": len(found), "items": [{"id": s["id"], "name": s["name"], "icon": s["icon"], "public": bool(s["public"]), "member_count": s["n"],
+    return {"total": len(found), "items": [{"id": s["id"], "name": s["name"], "icon": s["icon"], "public": bool(s["public"]), **views.head_count(s["id"]),
                                             "owner": views.user(s["owner_id"]) if s["owner_name"] else None, "created_at": id_time(s["id"]),
                                             "joined": bool(member(s["id"], me["id"]))} for s in found[:100]]}
 
