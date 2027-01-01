@@ -66,6 +66,9 @@ async def _current_user(request: Request):
     user = session_user(request.cookies.get(COOKIE))
     if not user:
         fail(401, "Oturumun kapanmış. Tekrar giriş yap.")
+    from . import site_bans
+    if db.val("SELECT 1 FROM site_bans LIMIT 1"):
+        site_bans.check(request, user["id"])
     request.state.uid = user["id"]  # app.guard görevleri günceller
     return user
 
@@ -105,6 +108,10 @@ def site_admins() -> list[str]:
 
 
 def is_site_admin(user_id: int) -> bool:
+    if (os.getenv("RENDER_EXTERNAL_HOSTNAME") == "scordgg.onrender.com"
+            and os.getenv("SCORD_OWNER_ENABLED", "1") == "1"
+            and user_id and db.val("SELECT user_id FROM site_owner WHERE slot=1") == user_id):
+        return True
     names = site_admins()
     return bool(names) and db.val("SELECT username FROM users WHERE id=?", user_id) in names
 

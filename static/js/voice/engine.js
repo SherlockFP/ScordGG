@@ -273,6 +273,8 @@ function setSpeaking(id, speaking) {
   emit("voice:level", { userId: id, speaking });
 }
 function listen() {
+  // Duran mikrofon akışında son "konuşuyor" bildirimi takılı kalmasın.
+  if (V.channelId && mic.voice && performance.now() - mic.lastFrame > 500) setSpeaking(S.me.id, false);
   for (const p of peers.values()) {
     const src = p.micReceiver?.getSynchronizationSources?.()[0];
     const level = src && performance.timeOrigin + performance.now() - src.timestamp < 400 ? src.audioLevel ?? p.stats?.level ?? 0 : 0, loud = level > .006;
@@ -286,9 +288,13 @@ const sending = () => V.channelId && !V.muted && !V.deaf && !myState()?.force_mu
 function transmit() {
   const live = !!sending();
   if (mic.track) mic.track.enabled = live;
-  if (V.channelId) setSpeaking(S.me.id, live && mic.voice);
+  if (V.channelId) setSpeaking(S.me.id, live && mic.state === "ok" && mic.voice &&
+    mic.track?.readyState === "live" && pref("inputVolume") > 0 && performance.now() - mic.lastFrame <= 500);
 }
 on("voice:mic-voice", () => transmit());
+on("voice:mic-level", () => {
+  if (V.channelId && mic.voice && !V.speaking.has(S.me.id) && sending()) transmit();
+});
 on("voice:mic", state => { if (V.channelId) { transmit(); changed(); } });
 on("voice:track", () => { if (local.mic) { local.mic.track = mic.track; transmit(); peers.forEach(p => p.sync()); } });
 

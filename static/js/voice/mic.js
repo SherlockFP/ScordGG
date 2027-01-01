@@ -7,7 +7,7 @@ import { threshold } from "./tune.js";
 const FAST = "MediaStreamTrackProcessor" in window && "MediaStreamTrackGenerator" in window;
 let raw = null, processed = null, source, gate, dest, loading, opening = 0, groupId = "", watching = false;
 /** state: idle | pending | ok | denied | missing | busy | insecure */
-export const mic = { state: "idle", track: null, voice: false, level: 0 };
+export const mic = { state: "idle", track: null, voice: false, level: 0, lastFrame: -Infinity };
 
 const music = () => pref("quality") === "muzik";
 const gated = () => pref("voiceMode") !== "ptt" && !music() && pref("sensitivity") > 0;
@@ -15,6 +15,7 @@ const gated = () => pref("voiceMode") !== "ptt" && !music() && pref("sensitivity
 function setState(state) { mic.state = state; emit("voice:mic", state); }
 function heard({ data }) {
   if (!raw) return;
+  mic.lastFrame = performance.now();
   mic.level = data.level;
   if (data.voice !== mic.voice) { mic.voice = data.voice; emit("voice:mic-voice", data.voice); }
   emit("voice:mic-level", data.level);
@@ -104,6 +105,7 @@ export async function open() {
 }
 
 function drop() {
+  mic.level = 0; mic.voice = false; mic.lastFrame = -Infinity;
   release(source); source = null;
   if (raw) { raw.onended = null; raw.stop(); raw = null; }
   const old = processed; processed = null;

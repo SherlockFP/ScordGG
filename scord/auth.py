@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 
-from . import db, hub, legacy, views
+from . import site_bans, db, hub, legacy, views
 from .core import COOKIE, SESSION_MS, Me, fail, hash_token, limit, new_id, open_session, site_admins, text
 
 api = APIRouter(prefix="/api/auth")
@@ -46,7 +46,9 @@ class Credentials(BaseModel):
 
 
 def _login(request: Request, response: Response, uid: int, *, guilds_json=None):
+    keys = site_bans.check(request, uid)
     token = open_session(uid, request.headers.get("user-agent", ""))
+    site_bans.remember(hash_token(token), keys)
     if guilds_json is not None:
         db.insert("discord_lists", token=hash_token(token), guilds=guilds_json)
     https = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
@@ -88,6 +90,7 @@ async def register(body: Credentials, request: Request, response: Response):
     password = await hash_password(body.password)
     if db.one("SELECT 1 FROM users WHERE username=?", username):
         fail(409, "Bu kullanıcı adı alınmış.")
+    site_bans.check(request)
     uid = new_id()
     accents = ["#f5a524", "#ff7a59", "#e5679a", "#9b8cff", "#4ea8f5", "#2fbfa7", "#7fb83d"]
     db.insert("users", id=uid, username=username, name=name, **{"pass": password}, accent=secrets.choice(accents))

@@ -11,7 +11,7 @@ export function connect() {
   ws.onmessage = e => { const { t, d } = JSON.parse(e.data); receive(t, d); };
   // Bazı ara sunucular (Render) açılır açılmaz gelen 4001 kapanışını iletmez: oturum HTTP ile de sorulur, "ready" gelmeyen bağlantı yenilenir
   const mine = ws;
-  fetch("/api/auth/me").then(r => { if (r.status === 401 && !stopped && ws === mine && !S.online) emit("unauthorized"); }).catch(() => {});
+  fetch("/api/auth/me").then(r => { if ([401, 403].includes(r.status) && !stopped && ws === mine && !S.online) emit("unauthorized"); }).catch(() => {});
   readyTimer = setTimeout(drop, 12_000);
   ws.onclose = e => {
     clearInterval(pingTimer); clearTimeout(readyTimer);
@@ -19,7 +19,7 @@ export function connect() {
     S.online = false; S.ping = null;
     if (stopped) return;
     if (was) emit("offline");
-    if (e.code === 4001 && !was) return emit("unauthorized");
+    if (e.code === 4003 || e.code === 4001 && !was) return emit("unauthorized");
     const wait = Math.min(15000, 500 * 2 ** retry++) * (0.7 + Math.random() * 0.6);
     S.retryAt = Date.now() + wait; emit("retry"); // ses paneli geri sayar
     reconnectTimer = setTimeout(connect, wait);

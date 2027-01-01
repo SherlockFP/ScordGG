@@ -478,7 +478,13 @@ function bildirim(el) {
   const hours = h("div"), drawHours = () => { const f = focusHour(); fill(hours, line("Odak saati", f ? `${timeOf(f.until)} saatine kadar açık.` : "Bir süre sessizlik; seçtiğin kişi ve sunucular yine haber verir, süre dolunca kendiliğinden biter.", button(f ? "Değiştir" : "Başlat", () => focusHours(), { icon: "moon-star" }))); };
   drawDesk(); drawMuted(); drawHours();
   const vol = range("Ses yüksekliği", pref("soundVolume"), { onchange: v => { setPref("soundVolume", v); play("message"); } });
-  const sound = h("div.set-sub", { inert: !pref("sounds") }, vol, h("div.row", null, [["message", "Mesaj"], ["mention", "Bahsetme"], ["call", "Arama"]].map(([id, l]) => button(l, () => play(id), { icon: "play", kind: "small" }))));
+  const pack = field("Ses paketi", select([["pulse", "Pulse · QuietStack"], ["classic", "Klasik · Tema sesleri"]], pref("effectPack"), value => {
+    setPref("effectPack", value); play("mention");
+  }));
+  const previews = [["message", "Mesaj"], ["dm", "Özel mesaj"], ["mention", "Bahsetme"], ["join", "Katılma"],
+    ["leave", "Ayrılma"], ["mute", "Mikrofon"], ["stream", "Yayın"], ["call", "Arama"]];
+  const sound = h("div.set-sub", { inert: !pref("sounds") }, pack, vol,
+    h("div.row", { style: { flexWrap: "wrap" } }, previews.map(([id, label]) => button(label, () => play(id), { icon: "play", kind: "small" }))));
   add(el, card(null, null, desk, toggle("Uygulama sesleri", pref("sounds"), v => { setPref("sounds", v); sound.inert = !v; }, "Bildirim, arama, mikrofon ve ses panosu efektleri."), sound),
     card("Neler için haber verilsin?", "Tek bir sohbet, kanal ya da sunucu için ayrı seçim de yapabilirsin.", prefToggle("notifyDm", "Özel mesajlar", "Birebir ve grup sohbetleri."), prefToggle("notifyMention", "Bahsetmeler ve yanıtlar", "Biri adını yazdığında ya da mesajını yanıtladığında."), prefToggle("notifyFriends", "Arkadaşlık", "İstekler, kabuller, sona eren arkadaşlıklar ve el sallamalar.")),
     card("Yokken ve odaklanırken", null, hours,

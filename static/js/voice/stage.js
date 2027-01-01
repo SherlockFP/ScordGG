@@ -196,6 +196,12 @@ export function voiceStage(ch) {
       onclick: e => { if (table?.click(t, node, e)) return; if (t.kind !== "ring" && !e.target.closest("button")) { focus = focus === t.key || focus === null && auto === t.key && !table ? "" : t.key; layout(); } },
       onkeydown: e => { if (e.target === node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); node.click(); } },
       oncontextmenu: e => { if (!me) userMenu(e, t.id, ch.server_id); } }, avatar(user(t.id), 88), video || null, label, meta || null, tools);
+    if (me && t.kind === "user") {
+      node.classList.add("self-tile");
+      node.append(h("span.self-speaking", { role: "status" },
+        h("span.self-bars", { "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"), h("i")),
+        h("span", null, "Konuşuyorsun")));
+    }
     if (screen) emit("voice:tile", { node, id: t.id });
     return node;
   }
@@ -338,7 +344,10 @@ export function voiceStage(ch) {
   let level = "";
   listen("voice:mic-level", v => { // saniyede 20 kez gelir: değişmediyse ya da pencere arkadaysa sayfaya dokunulmaz
     const now = V.muted || document.body.classList.contains("asleep") ? "0" : Math.min(1, Math.sqrt(v) * 1.7).toFixed(2);
-    if (view === "live" && now !== level) c.mic.b.style.setProperty("--level", level = now);
+    if (view !== "live" || now === level) return;
+    c.mic.b.style.setProperty("--level", level = now);
+    if (V.speaking.has(S.me.id) && !document.hidden)
+      tiles.get(String(S.me.id))?.style.setProperty("--voice-power", now);
   });
   listen("voice:ptt", down => c.talk.b.classList.toggle("down", down));
   listen("voice_emoji", d => mine(d) && float(d.user_id, emojiNode(d.emoji)));

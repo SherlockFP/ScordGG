@@ -1,0 +1,3 @@
+QuietStack Labs • CC0 Game UI SFX Starter
+https://quietstacklabs.itch.io/cc0-game-ui-sfx-starter
+Converted from identical stereo channels to mono PCM, gain adjusted for SCORD.

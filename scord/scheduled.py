@@ -96,6 +96,8 @@ async def delete(id_: int, me: Me):
 
 def _deliver(r) -> dict:
     """Gönderir ve listeden düşürür. Önce işaretlenir: arada bir şey ters giderse satır durur ama ikinci kez kendiliğinden gönderilmez."""
+    if db.val("SELECT 1 FROM site_bans WHERE kind='account' AND target=?", r["user_id"]):
+        fail(403, "Hesap SCORD genelinde yasaklı.")
     ch, p = messages.gate(r["channel_id"], r["user_id"], r["content"])
     items = [Attachment(**a) for a in json.loads(r["attachments"])]
     if items and not p & ATTACH:

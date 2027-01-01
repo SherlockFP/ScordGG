@@ -51,6 +51,19 @@ fn preview(root: &std::path::Path) -> std::io::Result<std::process::Child> {
     Ok(child)
 }
 
+fn device_id(origin: &str) -> windows::core::Result<String> {
+    use sha2::{Digest, Sha256};
+    use windows::{Storage::Streams::DataReader, System::Profile::SystemIdentification};
+    let buffer = SystemIdentification::GetSystemIdForPublisher()?.Id()?;
+    let mut bytes = vec![0; buffer.Length()? as usize];
+    DataReader::FromBuffer(&buffer)?.ReadBytes(&mut bytes)?;
+    let mut h = Sha256::new();
+    h.update(b"SCORD/v1/");
+    h.update(origin.as_bytes());
+    h.update(bytes);
+    Ok(format!("{:x}", h.finalize()))
+}
+
 fn main() -> wry::Result<()> {
     let events = EventLoop::new();
     let mut reader = png::Decoder::new(&include_bytes!("../../masaustu/simge.png")[..])
@@ -82,11 +95,12 @@ fn main() -> wry::Result<()> {
         .join("SCORD")
         .join(if local { "LocalWeb" } else { "Web" });
     let mut context = WebContext::new(Some(folder));
+    let start_url = home.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut context);
     let view = if failed {
         builder.with_html(r#"<meta charset="utf-8"><body style="background:#141526;color:white;font:18px system-ui;padding:10%"><h1>SCORD başlatılamadı</h1><p>Açık bir SCORD penceresi varsa kapat. ZIP dosyasının tamamını çıkardığını ve 8765 portunun boş olduğunu kontrol et.</p></body>"#)
     } else {
-        builder.with_url(home.as_str())
+        builder
     }
         .with_navigation_handler(move |link| inside(&link, &home))
         .with_new_window_req_handler(|link, _| {
@@ -94,6 +108,21 @@ fn main() -> wry::Result<()> {
             NewWindowResponse::Deny
         })
         .build(&window)?;
+    if !failed {
+        if let Ok(id) = device_id(start_url.as_str()) {
+            let cookie = wry::cookie::Cookie::build(("scord_device", id))
+                .domain(start_url.host_str().unwrap().to_string())
+                .path("/")
+                .secure(!local)
+                .http_only(true)
+                .same_site(wry::cookie::SameSite::Lax)
+                .build();
+            if let Err(e) = view.set_cookie(&cookie) {
+                eprintln!("{e}");
+            }
+        }
+        view.load_url(start_url.as_str())?;
+    }
     events.run(move |event, _, flow| {
         let _keep_alive = (&view, &window, &context);
         *flow = ControlFlow::Wait;
@@ -121,4 +150,13 @@ fn routes() {
     ));
     assert!(!inside("https://discord.com.example.org/login", &home));
     assert!(!inside("file:///C:/test", &home));
+}
+
+#[test]
+#[cfg(windows)]
+fn scoped_device() {
+    let a = device_id("https://scordgg.onrender.com/").unwrap();
+    assert_eq!(a.len(), 64);
+    assert_eq!(a, device_id("https://scordgg.onrender.com/").unwrap());
+    assert_ne!(a, device_id("http://127.0.0.1:8765/").unwrap());
 }

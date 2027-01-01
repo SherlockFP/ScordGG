@@ -1,4 +1,4 @@
-// Bütün sesler WebAudio ile üretilir; dosya yoktur.
+// Web Audio ile QuietStack CC0 örnekleri ve yerleşik sentez.
 import { S, on, pref } from "./store.js";
 import { ac, panner } from "./voice/ctx.js";
 
@@ -92,6 +92,33 @@ const UI = {
   card: () => noise({ len: .09, freq: 2600, to: 5200, q: .7, gain: .22, attack: .012 }),
   end: () => { tone(420, { len: .16, gain: .22 }); tone(310, { at: .17, len: .28, gain: .22 }); },
 };
+const sampleUrl = file => new URL("../sfx/" + file + ".wav", import.meta.url).href;
+const PACK = {
+  message: ["ui-click-04", .82], dm: ["ui-notification-04", 1.14],
+  mention: ["ui-notification-01", 1.08], join: ["power-up-01", 1.16],
+  leave: ["whoosh-01", 1.22], mute: ["ui-click-01", .78],
+  unmute: ["ui-click-01", 1.22], stream: ["power-up-05", 1],
+  streamEnd: ["whoosh-03", 1.25], friend: ["ui-notification-04", .86],
+  friendYes: ["power-up-01", .9], error: ["glitch-02", .94]
+};
+function sample(name) {
+  const [file, rate] = PACK[name], ctx = output();
+  let done = false;
+  const enabled = () => pref("effectPack") === "pulse" && pref("sounds") && pref("soundVolume");
+  // İlk indirme uzarsa aynı olayı iki kere duyurmadan senteze dön.
+  const fallback = () => {
+    if (!done && enabled()) UI[name]?.();
+    done = true;
+  };
+  const timer = setTimeout(fallback, 160);
+  decoded(sampleUrl(file)).then(buffer => {
+    clearTimeout(timer);
+    if (done || !enabled()) return;
+    const src = new AudioBufferSourceNode(ctx, { buffer, playbackRate: rate });
+    src.connect(bus); src.onended = () => src.disconnect(); src.start();
+    done = true;
+  }).catch(() => { clearTimeout(timer); fallback(); });
+}
 /** Arayüz sesi çalar. Bilinmeyen adlar sessizce geçilir. */
 let lastMessage = -Infinity;
 export function play(name) {
@@ -101,11 +128,16 @@ export function play(name) {
     if (now - lastMessage < 320) return;
     lastMessage = now;
   }
-  UI[name]?.();
+  if (pref("effectPack") === "pulse" && Object.hasOwn(PACK, name)) sample(name); else UI[name]?.();
 }
 on("server_add", () => play("serverJoin")); on("server_remove", () => play("serverLeave")); on("error", () => S.me && play("error"));
 
 const BOARD = {
+  parazit: ["Parazit", "zap", "glitch-06"],
+  darbe: ["Darbe", "drum", "impact-02"],
+  tokvurus: ["Tok vuruş", "drum", "impact-04"],
+  ucus: ["Uçuş", "rocket", "whoosh-03"],
+  sarj: ["Şarj", "sparkles", "power-up-05"],
   davul: ["Davul", "drum", () => { snare(0); snare(.14); kick(.28); noise({ at: .42, len: .9, freq: 7500, q: .4, gain: .35, type: "highpass" }); kick(.42); }],
   alkis: ["Alkış", "hand", () => { for (let i = 0; i < 70; i++) { const at = Math.random() * 2.1; noise({ at, len: .035 + Math.random() * .03, freq: 900 + Math.random() * 1500, q: 1.4, gain: .3 * Math.min(1, at * 4 + .2, (2.3 - at) * 1.4) }); } }],
   korna: ["Korna", "megaphone", () => { for (const [at, len] of [[0, .16], [.22, .8]]) for (const f of [349, 440, 523]) { tone(f, { at, len, type: "sawtooth", gain: .16, attack: .015 }); tone(f, { at, len, type: "square", gain: .05, detune: 9 }); } }],
@@ -133,7 +165,11 @@ async function decoded(url) {
 export async function playSound(id, url, at) {
   const level = soundLevel(id) / 100 * pref("boardVolume") / 100;
   if (!pref("sounds") || !pref("soundVolume") || !level || !url && !BOARD[id]) return;
-  const buffer = url && await decoded(url), ctx = output(), mix = new GainNode(ctx, { gain: level ** 1.5 });
+  const clip = BOARD[id]?.[2];
+  if (!url && typeof clip === "string") url = sampleUrl(clip);
+  const buffer = url && await decoded(url);
+  if (!pref("sounds") || !pref("soundVolume")) return;
+  const ctx = output(), mix = new GainNode(ctx, { gain: level ** 1.5 });
   if (at) mix.connect(panner(at)).connect(bus); else mix.connect(bus);
   if (!buffer) { target = mix; try { BOARD[id][2](); } finally { target = null; } return; }
   const src = new AudioBufferSourceNode(ctx, { buffer });

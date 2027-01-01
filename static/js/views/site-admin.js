@@ -1,4 +1,4 @@
-// Ayarlar > Site yönetimi: yalnızca SCORD_ADMINS'teki hesaplarda görünür, yetkiyi sunucu denetler (scord/admin.py).
+// Ayarlar > Site yönetimi: yalnızca site yöneticilerinde görünür, yetkiyi sunucu denetler (scord/admin.py).
 import * as api from "../api.js";
 import { S, crowd } from "../store.js";
 import { add, button, busy, confirmBox, dayOf, fileSize, fill, fullTime, h, icon, iconButton, oops, serverIcon, spinner, toast } from "../ui.js";
@@ -30,13 +30,70 @@ export function siteAdmin(el, { card, close }) {
       const items = await api.get("/admin/log", { before });
       if (!before) log.replaceChildren();
       add(log, items.map(x => h("div.set-item", null, h("div.grow", null, h("b", null, `${x.actor.name}: ${x.action}`), h("small", null, [x.server, x.detail].filter(Boolean).join(", "))), h("small", { title: fullTime(x.created_at) }, dayOf(x.created_at)))));
-      if (!log.children.length) fill(log, h("p.muted", null, "Başkalarının sunucularında henüz bir işlem yapılmadı."));
+      if (!log.children.length) fill(log, h("p.muted", null, "Henüz bir işlem yapılmadı."));
       fill(older, items.length === 50 && button("Daha eskiler", () => loadLog(items.at(-1).id), { kind: "small" }));
     } catch (e) { oops(e); }
   }
   add(el, h("p.ss-note", null, icon("crown", 18), h("span", null, "Site yöneticisisin. Bütün sunuculara girebilir, onları yönetebilir ve silebilirsin. Özel mesajlar bu yetkinin dışındadır.")),
-    tiles, card("Sunucular", null, search, total, list), card("Yönetici kaydı", "Site yöneticilerinin başkalarının sunucularında yaptıkları. Sunucu silinse de burada kalır.", log, older));
+    tiles, ...banCards(card, () => { overview(); loadLog(); }), card("Sunucular", null, search, total, list), card("Yönetici kaydı", "Genel yasaklar ve diğer sunuculardaki yönetici işlemleri.", log, older));
   overview(); load(); loadLog();
   return () => { turn++; clearTimeout(timer); };
 }
 export const isSiteAdmin = () => !!S.me?.site_admin;
+
+function banCards(card, changed) {
+  const labels = { account: "Hesap", ip: "IP adresi", device: "Windows cihazı" };
+  const search = h("input.input", { placeholder: "@kullanıcı", "aria-label": "Yasaklanacak kullanıcı", maxLength: 25, required: true });
+  const result = h("div"), active = h("div.set-list"), older = h("div");
+  let turn = 0;
+  async function load(before) {
+    const current = ++turn;
+    try {
+      const rows = await api.get("/admin/bans", { before });
+      if (current !== turn) return;
+      if (!before) fill(active);
+      add(active, rows.map(b => h("div.set-item", null, h("div.grow", { style: { overflowWrap: "anywhere" } },
+        h("b", null, "@" + b.username + " · " + labels[b.kind]), h("small", null, fullTime(b.created_at) + " · " + b.reason)),
+        button("Kaldır", busy(async () => {
+          if (!await confirmBox({ title: "Yasak kaldırılsın mı?", body: "@" + b.username + " için yalnızca şu yasak kaldırılacak — " + labels[b.kind], label: "Kaldır" })) return;
+          await api.del("/admin/bans/" + b.id);
+          changed(); load(); toast("Yasak kaldırıldı.", { kind: "ok" });
+        }), { kind: "small" }))));
+      if (!active.children.length) fill(active, h("p.muted", null, "Etkin yasak yok."));
+      fill(older, rows.length === 50 && button("Daha fazla", () => load(rows.at(-1).id), { kind: "small" }));
+    } catch (e) { fill(active, loadError(e, () => load())); }
+  }
+  async function lookup() {
+    const username = search.value.trim();
+    if (!username) return search.focus();
+    fill(result, spinner());
+    try {
+      const u = await api.get("/admin/ban-target", { username });
+      if (username !== search.value.trim()) return;
+      const checks = Object.entries(labels).map(([kind, label]) => {
+        const available = kind === "account" || u[kind];
+        const input = h("input", { type: "checkbox", checked: kind === "account", disabled: !available });
+        return { kind, input, node: h("label.row", null, input, label, !available && h("small.muted", null, "Son girişte bilgi yok")) };
+      });
+      const reason = h("input.input", { placeholder: "Yasak gerekçesi", "aria-label": "Yasak gerekçesi", maxLength: 250 });
+      fill(result, h("div.col", { style: { gap: "12px", marginTop: "12px" } },
+        h("b", null, u.name + " · @" + u.username), checks.map(c => c.node), reason,
+        button("Yasağı gözden geçir", busy(async () => {
+          const kinds = checks.filter(c => c.input.checked).map(c => c.kind);
+          if (!kinds.length) return toast("En az bir tür seç.");
+          const why = reason.value.trim();
+          if (!why) { reason.focus(); return toast("Gerekçe yaz."); }
+          const warning = kinds.includes("ip") ? " Aynı IP adresindeki diğer kullanıcılar da etkilenir." : "";
+          if (!await confirmBox({ title: "@" + u.username + " yasaklansın mı?", danger: true, label: "SCORD genelinde yasakla",
+            body: kinds.map(k => labels[k]).join(", ") + " · " + why + ". Eşleşen oturumlar kapatılacak." + warning })) return;
+          await api.post("/admin/bans", { user_id: u.id, kinds, reason: why });
+          search.value = ""; fill(result); changed(); load(); toast("Yasak uygulandı.", { kind: "ok" });
+        }), { kind: "danger" })));
+    } catch (e) { if (username === search.value.trim()) fill(result, h("p.muted", null, e.message)); }
+  }
+  search.oninput = () => fill(result);
+  load();
+  return [card("SCORD genelinde yasakla", "IP ve cihaz bilgileri son etkin oturuma aittir. Ortak ağ ve cihazlarda başka hesaplar da etkilenebilir.",
+    h("form.row", { onsubmit: e => { e.preventDefault(); lookup(); } }, search, h("button.btn", { type: "submit" }, "Bul")), result),
+    card("Etkin yasaklar", "Her yasak ayrı kaldırılır.", active, older)];
+}

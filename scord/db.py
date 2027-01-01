@@ -209,6 +209,16 @@ CREATE INDEX IF NOT EXISTS invites_server ON invites(server_id);
 -- Geçici ses kanalı sohbeti: since'ten sonra yazılanlar `minutes` dakika sonra silinir.
 CREATE TABLE IF NOT EXISTS ephemeral(channel_id INTEGER PRIMARY KEY REFERENCES channels ON DELETE CASCADE, minutes INTEGER NOT NULL, since INTEGER NOT NULL);
 -- Site yöneticisinin başkalarının sunucularında yaptıkları.
+CREATE TABLE IF NOT EXISTS site_owner(slot INTEGER PRIMARY KEY CHECK(slot=1), user_id INTEGER);
+CREATE TABLE IF NOT EXISTS ban_key(slot INTEGER PRIMARY KEY CHECK(slot=1), value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS login_marks(
+ token TEXT PRIMARY KEY REFERENCES sessions ON DELETE CASCADE, ip TEXT NOT NULL, device TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS marks_ip ON login_marks(ip);
+CREATE INDEX IF NOT EXISTS marks_device ON login_marks(device);
+CREATE TABLE IF NOT EXISTS site_bans(
+ id INTEGER PRIMARY KEY, target INTEGER NOT NULL, username TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('account','ip','device')), value TEXT NOT NULL,
+ reason TEXT NOT NULL, actor INTEGER NOT NULL, UNIQUE(kind,value));
 CREATE TABLE IF NOT EXISTS site_log(id INTEGER PRIMARY KEY, actor_id INTEGER NOT NULL, server TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
 
 -- Müzik botu. ref = "yt:kimlik" | "file:yükleme": geçmiş, silinen dosyayı temizlikten korumasın diye /uploads/ adresi yazılmaz.
@@ -282,6 +292,11 @@ def connect(path=None):
     for pragma in ("journal_mode=WAL", "synchronous=NORMAL", "foreign_keys=ON", "busy_timeout=5000", "cache_size=-32000"):
         con.execute(f"PRAGMA {pragma}")
     con.executescript(SCHEMA)
+    con.execute("INSERT OR IGNORE INTO ban_key VALUES(1, randomblob(32))")
+    # Bu dağıtıma özel, yalnız ilk geçişte zaten var olan hesabı sabitle.
+    if os.getenv("RENDER_EXTERNAL_HOSTNAME") == "scordgg.onrender.com":
+        con.execute("""INSERT OR IGNORE INTO site_owner VALUES(1,
+          (SELECT id FROM users WHERE username='sherlock' AND id NOT IN (SELECT user_id FROM bots)))""")
     con.execute("DELETE FROM sent WHERE message_id < (SELECT max(message_id) FROM sent) - ?", (7 * 86400_000 << 10,))  # bir haftadan eskiler
 
 

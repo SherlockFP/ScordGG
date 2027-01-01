@@ -2,7 +2,7 @@
 import json
 
 from . import cosmetics, db, focus, hub, progress, voice
-from .core import INVITE, MANAGE_MESSAGES, can_view, id_at, id_time, now, perms, site_admins
+from .core import INVITE, MANAGE_MESSAGES, can_view, id_at, id_time, now, perms, is_site_admin
 
 
 def user(uid_or_row) -> dict:
@@ -20,7 +20,7 @@ def user(uid_or_row) -> dict:
 
 def me(u) -> dict:
     return user(u) | {"needs_password": bool(db.val("SELECT needs_password FROM discord_accounts WHERE user_id=?", u["id"])),
-                      "site_admin": u["username"] in site_admins(), "status": u["status"], "banner": u["banner"], "bio": u["bio"], "pronouns": u["pronouns"],
+                      "site_admin": is_site_admin(u["id"]), "status": u["status"], "banner": u["banner"], "bio": u["bio"], "pronouns": u["pronouns"],
                       "birthday": u["birthday"], "dm_policy": u["dm_policy"], "settings": json.loads(u["settings"]), "focus": focus.of(u["id"])}
 
 

@@ -79,6 +79,7 @@ async def callback(request: Request, state: str = "", code: str = ""):
         return out
     uid = db.val("SELECT user_id FROM discord_accounts WHERE discord_id=?", did)
     if not uid:
+        auth.site_bans.check(request)
         password = await auth.hash_password(secrets.token_urlsafe(48))
         with db.tx():
             uid = db.val("SELECT user_id FROM discord_accounts WHERE discord_id=?", did)

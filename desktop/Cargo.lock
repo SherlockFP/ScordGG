@@ -1830,8 +1830,10 @@ version = "0.1.0"
 dependencies = [
  "open",
  "png",
+ "sha2",
  "tao",
  "url",
+ "windows",
  "winresource",
  "wry",
 ]

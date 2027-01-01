@@ -121,7 +121,7 @@ def _preview(s, online: int) -> dict:
 
 
 def _add_member(server_id: int, user_id: int):
-    if db.val("SELECT count(*) FROM members WHERE user_id=?", user_id) >= 100:
+    if db.val("SELECT count(*) FROM members WHERE user_id=?", user_id) >= 100 and not is_site_admin(user_id):
         fail(409, "En fazla 100 sunucuda olabilirsin.")
     muted = db.val("DELETE FROM timeouts WHERE server_id=? AND user_id=? RETURNING until", server_id, user_id)
     db.insert("members", server_id=server_id, user_id=user_id, joined_at=now(), timeout_until=muted or 0,

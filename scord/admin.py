@@ -24,7 +24,7 @@ async def overview(me: Me):
     return {"users": count("users") - len(hub.bots), "online": len(hub.conns), "servers": count("servers") - len(hub.demo), "messages": count("messages") - said,
             "bots": len(hub.bots), "demo_servers": len(hub.demo), "bot_messages": said,
             "storage": db.val("SELECT coalesce(sum(size), 0) FROM uploads"), "quota": storage.quota(),
-            "admins": [views.user(u) for n in site_admins() if (u := db.one("SELECT * FROM users WHERE username=?", n))]}
+            "admins": [views.user(u) for n in sorted(set(site_admins()) | {me["username"]}) if (u := db.one("SELECT * FROM users WHERE username=?", n))]}
 
 
 @api.get("/servers")

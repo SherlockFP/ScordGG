@@ -57,7 +57,12 @@ async def socket(ws: WebSocket):
         return await ws.close(4001)
     if len(hub.conns.get(u["id"], ())) >= MAX_TABS:
         return await ws.close(1013)
+    from . import site_bans
+    marks = site_bans.marks(ws)
+    if site_bans.denied(u["id"], *marks):
+        return await ws.close(4003)
     c = hub.Conn(u["id"], ws, hash_token(token))
+    site_bans.remember(c.session, marks)
     first = u["id"] not in hub.conns
     hub.conns.setdefault(u["id"], set()).add(c)
     c.send("ready", views.bootstrap(u) | {"config": community.client_config()})
@@ -67,6 +72,8 @@ async def socket(ws: WebSocket):
     try:
         while True:
             raw = await ws.receive_text()
+            if c.dead:
+                break
             if len(raw) > MAX_RAW:
                 await ws.close(1009)
                 break

@@ -23,7 +23,18 @@ Sunucu ekle → Discord sunucularım ekranında giriş anında üye olduğun en 
 - Yeni profillerde Netlik önceliklidir. Hızlı hareket için Akıcılık seçilebilir. Ekran paylaşımında 300 FPS deneysel bir istektir. Yayın kutusundaki istatistikler seçilen, yakalanan ve gönderilen değerleri ayırır. İşlemci, kodlayıcı, kaynak ve yükleme hızı sonucu sınırlar. Her izleyici ayrı bağlantı kullanır.
 - Arkadaşlık bildirimleri açıkken biri seni arkadaşlıktan çıkardığında çevrimiçiysen haber alırsın. Engelleme ve reddedilen istekler için bu uyarı çıkmaz.
 - Arkadaşlar listesi paylaşılan ses etkinliğinde erişebildiğin ortak SCORD sunucusunu ve kanalını gösterir. Engellenmiş kişinin sana iletilmiş mesajını Göster ve Tekrar gizle ile yönetebilirsin.
-- Bildirim sesleri Web Audio ile üretilir. Kısa aralıklarla gelen mesajlar tek sesle bildirilir.
+- Ayarlar → Bildirimler → Ses paketi altında Pulse veya Klasik seçilebilir. Pulse, [QuietStack Labs CC0](https://quietstacklabs.itch.io/cc0-game-ui-sfx-starter) efektlerini ilk kullanımda yükler. Yavaş bağlantıda yerleşik senteze döner. Ses panosunda Parazit, Darbe, Tok vuruş, Uçuş ve Şarj bulunur.
+- Mikrofon ses algıladığında kendi kutunda yeşil çerçeve, seviye çubukları ve **Konuşuyorsun** görünür. Gösterge yerel ses algısını bildirir. Karşı tarafın sesi duyduğunu doğrulamaz.
+
+## Site yönetimi
+
+Ayarlar → Site yönetimi → Sunucular bölümünden yönetici olarak katıl. Özel mesajlar kapsam dışındadır. SCORD genelinde yasakla bölümüne tam kullanıcı adını yaz, Bul düğmesini kullan, türleri seç ve gerekçe gir. Etkin yasaklar bölümünde her birini ayrı kaldırabilirsin. Kaldırmak eski oturumları yeniden açmaz. Yönetici işlemleri kayda geçer.
+
+IP ve cihaz seçimi için son geçerli oturumun güncel istemciyle açılmış olması gerekir. Bilgi eksikse ilgili seçim kapanır. IP yasağı tek adrese uygulanır. Aynı ağdaki başka kullanıcılar etkilenebilir. SCORD_IP_HEADER yalnız güvenilir vekil sunucunun her istekte yeniden yazdığı bir başlık olmalıdır.
+
+Windows istemcisi Windows SystemIdentification değerini SCORD adresine özgü bir özete dönüştürür. Sunucu IP ve cihaz işaretlerini anahtarlı özet olarak saklar. Ham donanım kimliği sunucuya gönderilmez. Cihaz sinyali istemciye bağlıdır. Tarayıcıda ve eski istemcilerde bulunmayabilir. Tüm erişimi engellemek için hesap yasağı da seçilmelidir.
+
+Yalnız scordgg.onrender.com dağıtımında ilk geçişte mevcut @sherlock hesabının sayısal kimliği sabitlenir. O sırada hesap yoksa gelecekte aynı adı alan birine otomatik yetki verilmez. SCORD_OWNER_ENABLED=0 bu atamayı kapatır. Diğer kurulumlarda mevcut SCORD_ADMINS ayarı geçerlidir. Yerel denemede önce hesabı oluştur, uygulamayı kapat ve PowerShell üzerinden $env:SCORD_ADMINS="sherlock" ayarıyla scord.exe dosyasını yeniden aç.
 
 ## Kaynaktan derleme
 
