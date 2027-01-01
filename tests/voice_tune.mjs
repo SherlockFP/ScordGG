@@ -100,4 +100,4 @@ assert.ok(howling(rows(() => ({ me: .4 }))) && !howling(rows(i => ({ me: i % 5 ?
 console.log("ses eklentileri: tamam");
 
 { const s = {}, run = (got, n) => { let r; while (n--) r = realFps(s, got, 300); return r; };
-  assert.equal(run(60, 3), 60); assert.equal(run(118, 1), 60); assert.equal(run(118, 5), 300); assert.equal(run(0, 9), 300); assert.equal(run(60, 1), 300); assert.equal(run(60, 6), 60); assert.equal(realFps({}, 200, 30), 30); }
+  assert.equal(run(60, 3), 60); assert.equal(run(118, 1), 60); assert.equal(run(118, 5), 118); assert.equal(run(115, 3), 118); assert.equal(run(0, 9), 118); assert.equal(run(60, 1), 118); assert.equal(run(60, 6), 60); assert.equal(run(302, 8), 300); assert.equal(realFps({}, 200, 30), 30); }

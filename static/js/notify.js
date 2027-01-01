@@ -69,6 +69,12 @@ on("call_busy", d => toast(`${d.user.name} şu an başka bir ses kanalında ya d
 
 // Yanıtlanan isteğin balonu ekranda kalmaz
 const requests = new Map();
+on("relation", d => {
+  if (d.ended && pref("notifyFriends") && !hushed(d.user.id)) {
+    show({ title: named(d.user), body: "Artık arkadaş listende değil.", who: d.user,
+      tag: "ended" + d.user.id, sound: "leave", run: () => { location.hash = "#/arkadaslar"; } });
+  }
+});
 on("relation", d => { if (d.kind !== "in") { requests.get(d.user.id)?.(); requests.delete(d.user.id); } });
 
 // Çalan telefonun arayüzü ve sesi views/voice.js'tedir; burada yalnızca arka plandaki pencere için haber verilir.

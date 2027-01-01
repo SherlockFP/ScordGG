@@ -19,7 +19,8 @@ def user(uid_or_row) -> dict:
 
 
 def me(u) -> dict:
-    return user(u) | {"site_admin": u["username"] in site_admins(), "status": u["status"], "banner": u["banner"], "bio": u["bio"], "pronouns": u["pronouns"],
+    return user(u) | {"needs_password": bool(db.val("SELECT needs_password FROM discord_accounts WHERE user_id=?", u["id"])),
+                      "site_admin": u["username"] in site_admins(), "status": u["status"], "banner": u["banner"], "bio": u["bio"], "pronouns": u["pronouns"],
                       "birthday": u["birthday"], "dm_policy": u["dm_policy"], "settings": json.loads(u["settings"]), "focus": focus.of(u["id"])}
 
 

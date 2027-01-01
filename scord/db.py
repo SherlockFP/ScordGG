@@ -239,6 +239,10 @@ CREATE TABLE IF NOT EXISTS word_plays(
   state TEXT NOT NULL DEFAULT 'playing', PRIMARY KEY(user_id, day)) WITHOUT ROWID;
 
 -- Canlı demo botları (bots.py). key: cast.json'daki karakter, "@meydan" gibi sunucu rehberi ya da boş (sessiz üye).
+CREATE TABLE IF NOT EXISTS discord_lists(
+ token TEXT PRIMARY KEY REFERENCES sessions ON DELETE CASCADE, guilds TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS discord_accounts(
+ discord_id TEXT PRIMARY KEY, needs_password INTEGER NOT NULL DEFAULT 1, user_id INTEGER UNIQUE NOT NULL REFERENCES users ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS bots(user_id INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS bot_servers(server_id INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE, key TEXT NOT NULL);
 -- Söylenenler: sahne kimliği ya da "r:kanal:tür:sıra" (hazır yanıt) → son söylendiği an, 0 = hiç. body: yapay zekânın yazdığı sahne. "ai:gün" satırında at o günkü çağrı sayısıdır.

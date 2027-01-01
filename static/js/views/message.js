@@ -59,8 +59,18 @@ export function messageEl(m, { compact = false, thread = false, preview = false,
   Object.assign(el, { m, inThread: thread, isPreview: preview });
   if (m.kind === "system") return systemRow(el, m, fresh);
   if (relation(m.author.id) === "blocked" && !preview) {
-    el.classList.add("blocked");
-    return fill(el, h("div.msg-gutter", null, icon("ban", 16)), h("div.msg-main", null, h("p.muted", null, "Engellediğin birinin mesajı. ", h("button.linkish", { type: "button", onclick: () => { el.classList.remove("blocked"); build(el, fresh); } }, "Göster"))));
+    function hide() {
+      el.classList.add("blocked");
+      el.classList.remove("pinged");
+      return fill(el, h("div.msg-gutter", null, icon("ban", 16)), h("div.msg-main", null,
+        h("p.muted", null, "Engellediğin birinin mesajı. ", h("button.linkish", { type: "button", onclick: reveal }, "Göster"))));
+    }
+    function reveal() {
+      el.classList.remove("blocked");
+      build(el, false);
+      el.querySelector(":scope > .msg-main").append(button("Tekrar gizle", hide, { kind: "small ghost" }));
+    }
+    return hide();
   }
   return build(el, fresh);
 }

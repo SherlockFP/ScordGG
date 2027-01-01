@@ -287,9 +287,11 @@ async def wave(uid: Id, me: Me):
 
 
 # ── Arkadaşlık ve engelleme ───────────────────────────────────────────────
-def _push_relation(uid: int, target: int):
+def _push_relation(uid: int, target: int, *, ended=False):
     r = db.one("SELECT kind, created_at FROM relations WHERE user_id=? AND target_id=?", uid, target)
     d = {"user": views.user(target), "kind": r["kind"] if r else None, "since": r["created_at"] if r else None}
+    if ended:
+        d["ended"] = True
     hub.push([uid], "relation", d)
     return d
 
@@ -364,11 +366,12 @@ async def accept_friend(uid: Id, me: Me):
 
 @api.delete("/friends/{uid}")
 async def remove_friend(uid: Id, me: Me):
+    ended = _kind(me["id"], uid) == "friend"
     if not db.run("DELETE FROM relations WHERE kind<>'blocked' AND ((user_id=?1 AND target_id=?2) OR (user_id=?2 AND target_id=?1))",
                   me["id"], uid).rowcount:
         fail(404, "Bu kişiyle arkadaşlığın ya da bekleyen isteğin yok.")
     db.run("DELETE FROM notifications WHERE kind='friend_request' AND ((user_id=?1 AND actor_id=?2) OR (user_id=?2 AND actor_id=?1))", me["id"], uid)
-    _push_relation(uid, me["id"])
+    _push_relation(uid, me["id"], ended=ended)
     _push_relation(me["id"], uid)
     return {"ok": True}
 

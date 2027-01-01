@@ -45,8 +45,10 @@ class Credentials(BaseModel):
     name: str = ""
 
 
-def _login(request: Request, response: Response, uid: int):
+def _login(request: Request, response: Response, uid: int, *, guilds_json=None):
     token = open_session(uid, request.headers.get("user-agent", ""))
+    if guilds_json is not None:
+        db.insert("discord_lists", token=hash_token(token), guilds=guilds_json)
     https = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(COOKIE, token, max_age=SESSION_MS // 1000, httponly=True, samesite="lax", secure=https)
     return views.me(db.one("SELECT * FROM users WHERE id=?", uid))

@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import (assets, auth, automod, bots, catchup, cloud, community, cosmetics, daily, db, dms, drafts, focus, gallery, games, legacy, looks, media, messages, moderation, music, p2p, party, progress, quests, recap, role_panels, saved, scheduled, server_backup, servers, social, sounds, storage, voice, ws)
+from . import (assets, discord, auth, automod, bots, catchup, cloud, community, cosmetics, daily, db, dms, drafts, focus, gallery, games, legacy, looks, media, messages, moderation, music, p2p, party, progress, quests, recap, role_panels, saved, scheduled, server_backup, servers, social, sounds, storage, voice, ws)
 from . import albums, ambience, availability, capsules, decide
 from . import admin  # servers, automod yüklendikten sonra içe aktarılabilir (döngü)
 from . import cup, curcuna, referee  # curcuna: party.py içine kendini yazar
@@ -91,7 +91,7 @@ async def guard(request: Request, call_next):
         r.headers["Cache-Control"] = assets.FOREVER
     elif path == "/static/logo.svg" or path.startswith("/static/hazir/"):
         r.headers["Cache-Control"] = "public, max-age=86400"
-    elif not path.startswith(("/uploads/", "/bots/")):
+    elif "Cache-Control" not in r.headers and not path.startswith(("/uploads/", "/bots/")):
         r.headers["Cache-Control"] = "no-cache"  # ETag ile doğrulanır, sürüm numarası gerekmez
     return r
 
@@ -114,7 +114,7 @@ async def not_text(_, exc):  # tek kalmış UTF-16 yarısı (\ud800) ne kaydedil
     return JSONResponse({"detail": "Metinde geçersiz bir karakter var."}, 422)
 
 
-for module in (auth, servers, messages, moderation, admin, server_backup, dms, social, community, automod, progress, role_panels, games, party, daily, media, music, voice, ws, saved, scheduled, gallery, storage, looks, catchup, drafts, focus, sounds, albums, availability, capsules, decide, cosmetics, quests, recap, cup, bots):
+for module in (auth, discord, servers, messages, moderation, admin, server_backup, dms, social, community, automod, progress, role_panels, games, party, daily, media, music, voice, ws, saved, scheduled, gallery, storage, looks, catchup, drafts, focus, sounds, albums, availability, capsules, decide, cosmetics, quests, recap, cup, bots):
     app.include_router(module.api)
 
 

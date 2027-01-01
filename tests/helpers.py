@@ -27,6 +27,7 @@ class ApiTest(unittest.TestCase):
                 os.remove(f"{_tmp.name}/{f}")
         cls.http = TestClient(app)
         cls.http.__enter__()
+        cls.addClassCleanup(lambda: db.con.close() if db.con else None)
         cls.addClassCleanup(cls.http.__exit__, None, None, None)
 
     def setUp(self):

@@ -1,11 +1,13 @@
 # SCORD
 
+[Rust Windows önizlemesi, Discord OAuth2 ve yerel kullanım](docs/SCORD-Windows.md)
+
 Arkadaş grupları için sohbet, ses ve paylaşım uygulaması. FastAPI + SQLite sunucu, derleme gerektirmeyen JavaScript arayüz.
 
 - **Sohbet:** özel mesaj ve gruplar (çevrimdışıyken de ulaşır, görüldü bilgisi), sunucular ve kanallar, konular, yanıtlar, tepkiler, anket, sesli mesaj, dosya, çıkartma, arama; kaydedilenler, hatırlatıcılar, zamanlanmış mesajlar, medya galerisi, sohbete özel bildirim düzeyi
 - **Kolaylıklar:** yokken kaçırdıklarının özeti, cevap bekleyen mesajlar, gönderdiğini 5 saniye içinde geri alma, cihazlar arasında eşitlenen taslaklar, süreli odak saati, kod ve Excel tablosu tanıyan yapıştırma, göndermeden önce fotoğrafta kırpma ve gizleme, metin kısayolları (`;adres`), favoriler, "buraya kadar okudum" işareti
 - **Hareket:** mesaj efektleri (konfeti, havai fişek, kalpler, biriken kar, farenin patlattığı balonlar, şimşek, fısıltı, çarpma, dev yazı; gönder düğmesine sağ tık, basılı tutma ya da `/efekt`), kutlama sözcükleri, kıpırdayan simgeler, yönlü geçişler, imleci izleyen maskot; yoğunluğu Sade, Normal ya da Coşkulu
-- **Ses ve görüntü:** susarken ya da ekrana bakılmazken veri harcamaz, doğrudan kişiden kişiye, kanal başına 256 kbps'e kadar, 360p'den 4K'ya ve 15'ten 300 FPS'e ekran paylaşımı (seçimler yayın kesilmeden değişir, gerçek değerler kutucukta yazar), kamera, birlikte YouTube izleme, ses efektleri, canlı ping ve paket kaybı
+- **Ses ve görüntü:** susarken ya da ekrana bakılmazken veri harcamaz, doğrudan kişiden kişiye, kanal başına 256 kbps'e kadar, 360p'den 4K'ya ve 15–300 FPS hedefli ekran paylaşımı (seçimler yayın kesilmeden değişir, gerçek değerler kutucukta yazar), kamera, birlikte YouTube izleme, ses efektleri, canlı ping ve paket kaybı
 - **Ses kolaylıkları:** ses dengeleme, kaçırılan lafı tekrar dinleme (Ne dedi?), yayından son 30 saniyelik klip, oyunun üstünde duran mini pencere (Chrome ve Edge), ses değiştirici, mikrofon kontrolü ve sorun ipuçları, kendi ses efektlerin, kişiye özel düzey ve bağlantı özeti, ayarlanabilir kısayollar
 - **Masa:** isteyen ses kanalını masa olarak görür. Herkes bir sandalyede oturur, yerini sürükleyerek değiştirir ve oturduğu yönden 3B duyulur (kulaklıkla). Beş sahne: kafe, kamp ateşi, toplantı, uzay, balkon gece. Birine eğilip fısıldayınca mikrofon yalnızca ona gönderilir
 - **Müzik botu:** `!çal şarkı`, `!geç`, `!dur`, `!sıra` (`!p`, `!skip`, `!stop` de olur) ya da çaların kendisi: YouTube ve bilgisayardaki ses dosyaları herkeste aynı anda, sürüklenen sıra, tekrar, karıştırma, oylama, DJ modu, çalma listeleri, geçmiş, dosyalarda ekolayzer

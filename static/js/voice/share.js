@@ -58,7 +58,7 @@ export function screenOptions() {
   };
   const drawNote = () => {
     const n = others(), total = (pref("screenKbps") || autoRate()) * n;
-    fill(note, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcın ve monitörünün yenileme hızı${hz ? ` (bu ekranda yaklaşık ${hz} Hz)` : ""} sınırlar. Chrome ekranı en çok ${CAPTURE_MAX} fps yakalar, üstünü seçersen buna iner.`, n > 1 ? ` Yayın her izleyiciye ayrı gider: ${n} kişi izlerse ${mbps(pref("screenKbps") ? total : total / Math.max(1, n / 2))} Mbps'ye kadar yükleme hızı kullanır.` : ""));
+    fill(note, icon("info", 16), h("span", null, `Gerçek kare hızını tarayıcın ve monitörünün yenileme hızı${hz ? ` (bu ekranda yaklaşık ${hz} Hz)` : ""} sınırlar. ${CAPTURE_MAX} FPS deneysel bir hedeftir. Gerçek hızı yayın istatistiklerinde görebilirsin.`, n > 1 ? ` Yayın her izleyiciye ayrı gider: ${n} kişi izlerse ${mbps(pref("screenKbps") ? total : total / Math.max(1, n / 2))} Mbps'ye kadar yükleme hızı kullanır.` : ""));
   };
   const drawSound = () => {
     const stuck = V.screen && !screenHasSound();

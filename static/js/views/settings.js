@@ -83,18 +83,19 @@ export const setTheme = (id, e) => reveal(e, () => { tryTheme(null, true); useTh
 
 // ── Hesabım ──
 function hesap(el) {
+  const first = S.me.needs_password;
   const current = h("input.input", { type: "password", autocomplete: "current-password", required: true }), next = h("input.input", { type: "password", autocomplete: "new-password", minLength: 8, maxLength: 200, required: true }), again = h("input.input", { type: "password", autocomplete: "new-password", required: true });
   const error = h("p.set-error", { role: "alert" });
   const form = h("form.set-form", { hidden: true, onsubmit: async e => {
     e.preventDefault(); error.textContent = "";
     if (next.value !== again.value) { error.textContent = "Yeni parolalar aynı değil."; return again.focus(); }
     save.disabled = true; save.classList.add("loading");
-    try { await api.post("/auth/password", { current: current.value, new: next.value }); form.reset(); showForm(false); toast("Parolan değişti. Diğer cihazlardaki oturumların kapatıldı.", { kind: "ok" }); loadSessions(); }
+    try { await api.post(first ? "/auth/discord/password" : "/auth/password", { current: current.value, new: next.value }); if (first) return location.reload(); form.reset(); showForm(false); toast("Parolan değişti. Diğer cihazlardaki oturumların kapatıldı.", { kind: "ok" }); loadSessions(); }
     catch (err) { error.textContent = err.message; } finally { save.disabled = false; save.classList.remove("loading"); }
-  } }, h("input", { hidden: true, autocomplete: "username", value: S.me.username }), field("Şu anki parola", current), h("div.set-two", null, field("Yeni parola", next, "En az 8 karakter"), field("Yeni parola, tekrar", again)), error);
-  const save = button("Parolayı değiştir", null, { kind: "primary" }); save.type = "submit";
-  const open = button("Değiştir", () => showForm(true));
-  const showForm = v => { form.hidden = !v; open.hidden = v; if (v) current.focus(); };
+  } }, h("input", { hidden: true, autocomplete: "username", value: S.me.username }), !first && field("Şu anki parola", current), h("div.set-two", null, field("Yeni parola", next, "En az 8 karakter"), field("Yeni parola, tekrar", again)), error);
+  const save = button(first ? "Parola oluştur" : "Parolayı değiştir", null, { kind: "primary" }); save.type = "submit";
+  const open = button(first ? "Oluştur" : "Değiştir", () => showForm(true));
+  const showForm = v => { form.hidden = !v; open.hidden = v; if (v) (first ? next : current).focus(); };
   add(form, h("div.row.end", null, button("Vazgeç", () => { form.reset(); error.textContent = ""; showForm(false); }, { kind: "ghost" }), save));
 
   const list = h("div.set-list", null, spinner());
@@ -123,7 +124,7 @@ function hesap(el) {
     h("div.quota", { role: "meter", "aria-label": "Dosya alanı", "aria-valuemin": 0, "aria-valuemax": quota, "aria-valuenow": used, class: used > quota * .9 ? "full" : "" }, used > 0 && h("i", { style: { "--p": Math.min(1, used / quota) } })))).catch(e => fill(space, h("p.muted", null, e.message)));
   add(el, h("section.set-card", null, who, h("hr"),
     line("Kullanıcı adı", "Arkadaşların seni bununla ekler. Değiştirilemez.", button(S.me.username, () => copy(S.me.username, "Kullanıcı adın kopyalandı").catch(oops), { icon: "copy", class: "secret" })),
-    line("Parola", "Değiştirince diğer cihazlardaki oturumların kapanır.", open), form),
+    line("Parola", first ? "Discord girişinden sonraki 5 dakika içinde ayrı bir SCORD parolası oluşturabilirsin." : "Değiştirince diğer cihazlardaki oturumların kapanır.", open), form),
     card("Dosya alanı", "Gönderdiğin fotoğraf, video ve dosyalar burada yer kaplar. Mesajı silince dosyası da silinir.", space),
     card("Açık oturumlar", "Tanımadığın bir cihaz görürsen hepsini kapat ve parolanı değiştir.", list, others),
     h("section.set-card", null, line("Çıkış yap", "Bu cihazdaki oturumun kapanır.", button("Çıkış yap", busy(async () => (await import("../main.js")).logout()), { icon: "log-out" })),
@@ -131,6 +132,7 @@ function hesap(el) {
   return on("me_update", drawWho);
 }
 function deleteAccount() {
+  if (S.me.needs_password) return toast("Hesabını silmek için önce Hesabım bölümünde bir SCORD parolası oluştur.");
   const password = h("input.input", { type: "password", autocomplete: "current-password" });
   modal({ title: "Hesabını sil", size: "small", body: [h("p", null, "Bu işlem geri alınamaz. Profilin, arkadaşların, gönderilerin ve hikâyelerin silinir. Yazdığın mesajlar adın olmadan kalır."), h("p", null, "Sahibi olduğun sunucuları önce devretmen ya da silmen gerekir."), field("Onaylamak için parolan", password)],
     actions: [{ label: "Vazgeç" }, { label: "Hesabımı sil", kind: "danger", run: async () => { if (!password.value) { password.focus(); return false; } try { await api.del("/me", { password: password.value }); } catch (e) { oops(e); return false; } localStorage.clear(); location.hash = ""; location.reload(); } }] });
@@ -478,7 +480,7 @@ function bildirim(el) {
   const vol = range("Ses yüksekliği", pref("soundVolume"), { onchange: v => { setPref("soundVolume", v); play("message"); } });
   const sound = h("div.set-sub", { inert: !pref("sounds") }, vol, h("div.row", null, [["message", "Mesaj"], ["mention", "Bahsetme"], ["call", "Arama"]].map(([id, l]) => button(l, () => play(id), { icon: "play", kind: "small" }))));
   add(el, card(null, null, desk, toggle("Uygulama sesleri", pref("sounds"), v => { setPref("sounds", v); sound.inert = !v; }, "Bildirim, arama, mikrofon ve ses panosu efektleri."), sound),
-    card("Neler için haber verilsin?", "Tek bir sohbet, kanal ya da sunucu için ayrı seçim de yapabilirsin.", prefToggle("notifyDm", "Özel mesajlar", "Birebir ve grup sohbetleri."), prefToggle("notifyMention", "Bahsetmeler ve yanıtlar", "Biri adını yazdığında ya da mesajını yanıtladığında."), prefToggle("notifyFriends", "Arkadaşlık", "İstekler, kabuller ve el sallamalar.")),
+    card("Neler için haber verilsin?", "Tek bir sohbet, kanal ya da sunucu için ayrı seçim de yapabilirsin.", prefToggle("notifyDm", "Özel mesajlar", "Birebir ve grup sohbetleri."), prefToggle("notifyMention", "Bahsetmeler ve yanıtlar", "Biri adını yazdığında ya da mesajını yanıtladığında."), prefToggle("notifyFriends", "Arkadaşlık", "İstekler, kabuller, sona eren arkadaşlıklar ve el sallamalar.")),
     card("Yokken ve odaklanırken", null, hours,
       line("Kaçırdıkların özeti", "Bu kadar uzak kalınca döndüğünde ne olduğunu kısaca söyler. Ctrl+K ile her zaman açabilirsin.", h("div.set-level", null, (() => { const s = select([[0, "Önerme"], [1, "1 saat"], [3, "3 saat"], [8, "8 saat"], [24, "1 gün"]], pref("catchupAfter"), v => setPref("catchupAfter", +v)); s.ariaLabel = "Özet önerme süresi"; return s; })()))),
     card("Sohbete özel bildirimler", null, muted));

@@ -115,13 +115,38 @@ class Cloud(unittest.TestCase):
         env = {**os.environ, **self.extra, "SCORD_DATABASE_FILE": f"{tmp.name}/rooms.json", "SCORD_DB": f"{tmp.name}/scord.db", "SCORD_UPLOADS": f"{tmp.name}/uploads",
                "SCORD_BACKUP_REPO": "ben/yedek", "SCORD_BACKUP_API": f"http://127.0.0.1:{self.fake.server_port}", "SCORD_BACKUP_TOKEN": key, "NO_PROXY": "127.0.0.1"}
         code = f"import scord.cloud as c; c.EVERY=c.POLL=.3; c.HANDOVER=4; import uvicorn; uvicorn.run('server:app', port={port}, log_level='critical')"
-        p = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, env=env, stderr=subprocess.DEVNULL)
+        # Windows'ta SIGTERM doğrudan TerminateProcess çağırır, kapanış kancası çalışmaz.
+        if os.name == "nt":
+            code = f"""
+import sys, threading, uvicorn
+import scord.cloud as c
+c.EVERY = c.POLL = .3
+c.HANDOVER = 4
+server = uvicorn.Server(uvicorn.Config('server:app', port={port}, log_level='critical'))
+def stop():
+    if sys.stdin.buffer.read(1):
+        server.should_exit = True
+threading.Thread(target=stop, daemon=True).start()
+server.run()
+"""
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, env=env, stderr=subprocess.DEVNULL,
+                             stdin=subprocess.PIPE if os.name == "nt" else None)
+        if p.stdin:
+            self.addCleanup(p.stdin.close)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
         http = httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=10)
         self.addCleanup(http.close)
         http.process = p
         return http
+
+    def graceful_stop(self, process):
+        if os.name == "nt":
+            process.stdin.write(b"x")
+            process.stdin.flush()
+        else:
+            process.send_signal(signal.SIGTERM)
+        process.wait(10)
 
     def until(self, fn, seconds=15):
         end = time.monotonic() + seconds
@@ -171,8 +196,7 @@ class Cloud(unittest.TestCase):
         self.assertEqual(b.get("/api/auth/me").status_code, 503)  # eskisi çekildi, artık yazamaz
 
         c.patch("/api/me", json={"bio": "kapanış"})
-        c.process.send_signal(signal.SIGTERM)
-        c.process.wait(10)
+        self.graceful_stop(c.process)
         self.assertFalse([n for n in Fake.assets if n.startswith("kilit-")])
         self.assertLessEqual(len([n for n in Fake.assets if n.startswith("db-")]), 6)
 
@@ -256,8 +280,7 @@ class Postgres(Cloud):
         self.until(lambda: b.patch("/api/me", json={"bio": "geç kalan"}).status_code == 503)  # boşta duran eski sunucu ilk yazmada çekilir, üstüne yazamaz
         time.sleep(1)
         c.patch("/api/me", json={"bio": "kapanış"})
-        c.process.send_signal(signal.SIGTERM)
-        c.process.wait(10)
+        self.graceful_stop(c.process)
         self.assertEqual(self.names("kilit-"), [])
         self.assertLessEqual(len(self.names("db-")), 6)
         self.sql("INSERT INTO scord_yedek SELECT %s, substring(data for 100) FROM scord_yedek WHERE name=%s", f"db-{time.time_ns()}.gz", self.names("db-")[-1])

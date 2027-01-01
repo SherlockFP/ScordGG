@@ -1,3 +1,4 @@
+httpx>=0.28,<1
 fastapi>=0.133,<1
 # 1.5 öncesi görsel ve videoları da gzip'ler, parçalı (206) yanıtı bozar
 starlette>=1.5,<2

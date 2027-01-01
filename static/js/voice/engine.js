@@ -213,7 +213,13 @@ on("voice_kicked", d => {
 on("error", d => { if (d.for === "voice_join" && !joined) leave(); }); // reddedilen geçişte sunucu bizi eski kanalda tutar: oradan da çık
 on("channel_update", replan);
 
+let measuring = false;
 async function tick() {
+  if (measuring) return;
+  measuring = true;
+  try { await measurePeers(); } finally { measuring = false; }
+}
+async function measurePeers() {
   const now = Date.now();
   if (S.online && joined) for (const s of others()) {
     const p = peers.get(s.user.id);
@@ -243,7 +249,7 @@ function captured(now) {
   for (const role of ["cam", "screen"]) {
     const track = local[role]?.track; if (!track) { delete counted[role]; continue; }
     const s = track.getSettings(), n = track.stats?.deliveredFrames, was = counted[role];
-    out[role] = { w: s.width || 0, h: s.height || 0, fps: n !== undefined && was?.track === track ? Math.round((n - was.n) / (now - was.at) * 1000) : null };
+    out[role] = { w: s.width || 0, h: s.height || 0, fps: n !== undefined && was?.track === track && now > was.at ? Math.round((n - was.n) / (now - was.at) * 1000) : null };
     counted[role] = { track, n, at: now };
   }
   return out;
@@ -268,7 +274,7 @@ function setSpeaking(id, speaking) {
 }
 function listen() {
   for (const p of peers.values()) {
-    const src = p.pc.getReceivers().find(r => r.track === p.media.mic)?.getSynchronizationSources?.()[0];
+    const src = p.micReceiver?.getSynchronizationSources?.()[0];
     const level = src && performance.timeOrigin + performance.now() - src.timestamp < 400 ? src.audioLevel ?? p.stats?.level ?? 0 : 0, loud = level > .006;
     if (pref("leveling")) { const s = levels.get(p.id) || levels.set(p.id, { gain: 1 }).get(p.id), g = levelGain(s, level, .09); if (Math.abs(g / s.gain - 1) > .01) { s.gain = g; applyVolume(p.id); } }
     if (loud) quiet.set(p.id, 0); else quiet.set(p.id, (quiet.get(p.id) ?? 9) + 1);
@@ -394,7 +400,7 @@ export function stopCamera() { stopCapture("cam"); publish(); }
 export async function startScreen() {
   const room = V.channelId, device = pref("screenDevice"), fast = !device && pref("screenFps") > 60;
   const stream = device ? await navigator.mediaDevices.getUserMedia({ video: { ...shape("screen"), deviceId: { exact: device } } }) : await navigator.mediaDevices.getDisplayMedia({
-    video: { ...shape("screen"), ...(fast && { frameRate: { ideal: Math.min(pref("screenFps"), CAPTURE_MAX) - 1 } }), cursor: "always" },
+    video: { ...shape("screen"), ...(fast && { frameRate: { ideal: Math.min(pref("screenFps"), CAPTURE_MAX) } }), cursor: "always" },
     audio: pref("screenAudio") && { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true }, // kendi sekmemizin sesi yankı yapmasın
     systemAudio: pref("screenAudio") ? "include" : "exclude", selfBrowserSurface: "exclude", surfaceSwitching: "include",
   });
@@ -404,7 +410,7 @@ export async function startScreen() {
   track.onended = stopScreen;
   local.screen = { track, stream };
   takeSound(); tuneVideo("screen"); publish();
-  if (fast) { await track.applyConstraints({ ...shape("screen"), resizeMode: { ideal: "crop-and-scale" } }).catch(() => {}); tuneVideo("screen"); } // bazı Windows 11 sürümlerinde yakalama 60'ta açılır; başladıktan sonra değişen istek hızı yeniden kurdurur
+  if (fast) { await track.applyConstraints(shape("screen")).catch(() => {}); if (local.screen?.track === track) tuneVideo("screen"); } // bazı Windows 11 sürümlerinde yakalama 60'ta açılır; başladıktan sonra değişen istek hızı yeniden kurdurur
 }
 on("voice_stop", d => { if (d.channel_id === V.channelId) d.what === "screen" ? stopScreen() : stopCamera(); }); // yetkili biri durdurdu
 export function stopScreen() { stopCapture("screen"); publish(); }

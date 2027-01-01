@@ -29,14 +29,18 @@ export function codecOrder(smooth, hw, fps = 30) {
   const fast = (smooth ? ["H264", "AV1", "VP9", "VP8"] : ["AV1", "VP9"]).filter(c => hw.includes(c));
   return [...new Set([...fast, ...base])];
 }
-/** Tarayıcı ekranı saniyede en çok bu kadar yakalar; fazlası istenirse buna iner. */
-export const CAPTURE_MAX = 120;
+/** Uygulamanın istek sınırı. Gerçek hız kaynağa ve kodlayıcıya bağlı. */
+export const CAPTURE_MAX = Math.max(...SCREEN_FPS);
 /** Yayının gerçekten hangi hızda yakalandığı: 60 üstü ancak ölçülünce geçerli olur. Yoksa 60 kare gelen ekran 300'e göre kodlanıp boşuna bulanır. s: durum */
 export function realFps(s, got, want) {
   if (want <= 60) return want;
   s.fast = got > 75 ? Math.min(3, (s.fast || 0) + 1) : got > 20 ? Math.max(-3, (s.fast || 0) - 1) : s.fast || 0; // duran ekranda kare gelmez, o sayılmaz
   if (s.fast >= 2) s.high = true; else if (s.fast <= -2) s.high = false;
-  return s.high ? want : 60;
+  if (!s.high) { delete s.rate; return 60; }
+  // 118 fps veren kaynağa 300 fps bütçesi ayırma. Küçük oynamalar kodeği yeniden seçtirmesin.
+  if (got > 75 && Number.isFinite(got) && (!s.rate || Math.abs(got - s.rate) > s.rate * .12))
+    s.rate = Math.round(got);
+  return Math.min(want, s.rate || 60);
 }
 /** Yakalanan kare 60'ı rahat geçtiği halde giden yaklaşık 60'ta mı takılıyor? Art arda dört ölçümde öyleyse true: kodek değiştirilmeli. s: durum */
 export function stuckAt60(s, v) {

@@ -32,6 +32,14 @@ function authScreen(mode = "login") {
   let face = null; // hazır profil resmi; hesap açılınca yazılır, fotoğraf sonra ayarlardan yüklenebilir
   const faceBtn = button("Profil resmi seç", async () => { const { pickReady } = await import("./views/hazir.js"), v = await pickReady("avatar", face); if (v) { face = v; faceBtn.replaceChildren(h("img", { src: v, width: 40, height: 40, alt: "", style: { borderRadius: "50%" } }), "Değiştir"); } }, { kind: "ghost", icon: "sparkles" });
   const error = h("p.auth-error", { role: "alert" });
+  if (new URLSearchParams(location.search).get("discord") === "error") {
+    error.textContent = "Discord girişi tamamlanamadı. Tekrar deneyebilirsin.";
+    history.replaceState(null, "", "/" + location.hash);
+  }
+  const discord = h("div", { hidden: true },
+    h("a.btn.wide.dc-login", { href: "/api/auth/discord/start" }, "Discord ile giriş yap"),
+    h("small.muted", null, "İlk girişte ayrı bir SCORD profili açılır."));
+  api.get("/auth/discord/status").then(r => { discord.hidden = !r.enabled; }).catch(() => {});
   const reveal = iconButton("eye", "Parolayı göster", () => {
     const shown = password.type === "text"; password.type = shown ? "password" : "text";
     reveal.setAttribute("aria-label", shown ? "Parolayı göster" : "Parolayı gizle"); setIcon(reveal, shown ? "eye" : "eye-off");
@@ -50,7 +58,7 @@ function authScreen(mode = "login") {
     field("Kullanıcı adı", username, register && "Küçük harf, rakam, nokta ve alt çizgi. En az 3 karakter."),
     register && field("Görünen ad", name), register && faceBtn,
     field("Parola", h("div.pass-wrap", null, password, reveal), register && "En az 8 karakter. Kurtarma e-postası olmadığı için bir yere not et."),
-    error, submit,
+    error, submit, discord,
     h("p.auth-switch", null, register ? "Zaten hesabın var mı? " : "Hesabın yok mu? ", h("button", { type: "button", onclick: () => authScreen(register ? "login" : "register") }, register ? "Giriş yap" : "Hesap oluştur")));
   fill(app, h("div.auth", null,
     h("section.auth-form", null, h("img", { src: "/static/logo.svg", width: 72, height: 72, alt: "" }), form)));

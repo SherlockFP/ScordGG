@@ -158,7 +158,8 @@ registerView("friends", (el, route) => {
     h("div.fr-actions", null, actions));
   const friendRow = u => {
     const room = u.activity?.type === "voice" && channel(u.activity.channel_id);
-    return row(u, subline(u) || h("small", null, statusName(u.status)),
+    const server = room && S.servers.get(room.server_id);
+    return row(u, server ? h("small.ellipsis", null, icon("volume-2", 14), " ", server.name, " · ", channelName(room)) : subline(u) || h("small", null, statusName(u.status)),
       room && V.channelId !== room.id && button("Sese katıl", () => { joinVoice(room.id); goChannel(room.id); }, { kind: "small", icon: "volume-2" }),
       iconButton("message-circle", "Mesaj", busy(() => startDM(u.id))), iconButton("phone", "Ara", busy(() => callUser(u.id))), iconButton("ellipsis-vertical", "Daha fazla", e => userMenu(e, u.id)));
   };
@@ -173,7 +174,7 @@ registerView("friends", (el, route) => {
     draw = () => {
       const query = fold(q.value.trim().replace(/^@/, "")), all = friendIds().map(user);
       const shown = all.filter(u => (tab === "tumu" || online(u)) && matches(u, query)).sort((a, b) => online(b) - online(a) || byName(a.name, b.name));
-      sync(shown, { key: u => u.id, sig: u => userSig(u) + (V.channelId === u.activity?.channel_id), make: friendRow });
+      sync(shown, { key: u => u.id, sig: u => userSig(u) + (V.channelId === u.activity?.channel_id) + (u.activity?.channel_id && S.servers.get(channel(u.activity.channel_id)?.server_id)?.name || ""), make: friendRow });
       q.parentElement.hidden = !all.length;
       if (shown.length) return fill(none);
       const toAdd = button("Arkadaş ekle", () => tabs.querySelector('[data-value="ekle"]').click(), { kind: "primary", icon: "user-plus" });

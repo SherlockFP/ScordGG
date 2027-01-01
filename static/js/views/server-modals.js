@@ -87,6 +87,7 @@ export function createServerFlow() {
         h("b", null, t[1]), h("small", null, t[2])))),
       h("form.flow-join", { onsubmit: e => { e.preventDefault(); const dc = discordCode(code.value), c = inviteCode(code.value); if (!c) return code.focus(); if (dc) return discordInvite(dc); box.close(); go(`davet/${encodeURIComponent(c)}`); } },
         h("b", null, "Davetin mi var?"), h("div.row", null, code, h("button.btn", { type: "submit" }, "Davete bak"))),
+      button("Discord sunucularım", discordServers, { icon: "external-link", kind: "wide" }),
       h("div.flow-restore", null, h("span.grow.muted", null, "Elinde bir sunucu yedeği mi var?"), button("Yedekten kur", busy(async () => { const { restoreFile } = await import("./server-backup.js"); if (await restoreFile()) box.close(); }), { kind: "small ghost", icon: "upload" })));
   }
   function details(t) {
@@ -103,6 +104,19 @@ export function createServerFlow() {
     input.focus();
   }
   pick();
+}
+
+async function discordServers() {
+  const list = h("div.dc-servers", null, spinner());
+  modal({ title: "Discord sunucularım", subtitle: "Giriş anındaki liste. Sohbet Discord’da açılır.", body: list, actions: [{ label: "Kapat" }] });
+  try {
+    const { guilds } = await api.get("/auth/discord/guilds");
+    const external = { target: "_blank", rel: "noopener noreferrer" };
+    fill(list, guilds?.length ? guilds.map(g => h("a.btn", { ...external, href: "https://discord.com/channels/" + g.id },
+      h("span.ellipsis", null, g.name), icon("external-link", 16))) :
+      h("p.muted", null, guilds ? "Discord hesabında sunucu bulunamadı." : "Liste için oturumu kapatıp Discord ile giriş yap. SCORD hesapları otomatik birleştirilmez."),
+      h("a.btn.primary", { ...external, href: "https://discord.com/servers" }, "Discord’da sunucu keşfet"));
+  } catch (e) { fill(list, h("p.muted", null, e.message)); }
 }
 
 // ── Discord daveti ──

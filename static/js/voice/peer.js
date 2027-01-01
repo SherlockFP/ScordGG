@@ -117,12 +117,14 @@ export class Peer {
     const media = {};
     this.pc.getTransceivers().forEach((t, i) => { if (this.ron.includes(ROLES[i])) media[ROLES[i]] = t.receiver.track; });
     this.media = media;
+    this.micReceiver = media.mic && this.pc.getReceivers().find(r => r.track === media.mic);
     this.setBuffer(this.in.target ?? baseBuffer(pref("latency")));
     this.host.media(this);
     if (this.again) this.offer();
   }
   setBuffer(ms) {
-    for (const r of this.pc.getReceivers()) if (r.track === this.media.mic) {
+    const r = this.micReceiver;
+    if (r) {
       if ("jitterBufferTarget" in r) r.jitterBufferTarget = ms; else if ("playoutDelayHint" in r) r.playoutDelayHint = ms / 1000;
     }
   }

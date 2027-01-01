@@ -82,3 +82,16 @@ body[data-focus] .side-panel.members { display: none; } @media (min-width: 861px
 .side-title small { display: block; } .side-banner.demo { height: 76px; margin: 0; mask: none; } /* iki satırlık başlık kapağın altında kalsın, üstünde okunmaz */
 .demo-card { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 22px; border-radius: var(--card, 16px); background: var(--bg-raise); border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line)); } .demo-card > .grow { flex: 1 1 300px; } .demo-card h2 { margin: 10px 0 6px; font-size: 19px; } .demo-card p { color: var(--text-2); max-width: 62ch; text-wrap: pretty; } .demo-card .btn:not(.primary) { background: var(--active); } .demo-go { display: grid; gap: 8px; flex: 0 1 auto; }
 @media (max-width: 640px) { .demo-go { width: 100%; } .demo-go .btn { min-height: 44px; } }
+
+.auth { background: #101539 url("/static/gece.webp") center / cover; }
+.auth-form { box-shadow: 0 24px 80px #04042080; }
+.auth-error:empty { display: none; }
+.auth-form .dc-login { background: #4954cf; color: white; margin-bottom: 6px; }
+.auth-form .dc-login:hover { background: #3842b8; }
+.dc-servers { display: grid; gap: 8px; max-height: 55dvh; overflow-y: auto; }
+.dc-servers .btn { justify-content: space-between; min-width: 0; }
+@media (max-width: 720px) {
+  .auth { background-image: url("/static/gece-small.webp"); align-items: safe center; }
+  .auth-form { padding: 22px 18px; gap: 12px; }
+  .auth-form form { gap: 12px; }
+}
