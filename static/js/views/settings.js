@@ -484,8 +484,8 @@ function bildirim(el) {
   const hours = h("div"), drawHours = () => { const f = focusHour(); fill(hours, line("Odak saati", f ? `${timeOf(f.until)} saatine kadar açık.` : "Bir süre sessizlik; seçtiğin kişi ve sunucular yine haber verir, süre dolunca kendiliğinden biter.", button(f ? "Değiştir" : "Başlat", () => focusHours(), { icon: "moon-star" }))); };
   drawDesk(); drawMuted(); drawHours();
   const vol = range("Ses yüksekliği", pref("soundVolume"), { onchange: v => { setPref("soundVolume", v); play("message"); } });
-  const pack = field("Ses paketi", select([["pulse", "Pulse · QuietStack"], ["classic", "Klasik · Tema sesleri"]], pref("effectPack"), value => {
-    setPref("effectPack", value); play("mention");
+  const pack = field("Ses paketi", select([["classic", "Klasik · Tema sesleri"], ["pulse", "Pulse · QuietStack"]], pref("effectPack"), value => {
+    setPref("effectPack", value); play("join");
   }));
   const previews = [["message", "Mesaj"], ["dm", "Özel mesaj"], ["mention", "Bahsetme"], ["join", "Katılma"],
     ["leave", "Ayrılma"], ["mute", "Mikrofon"], ["stream", "Yayın"], ["call", "Arama"]];

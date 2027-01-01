@@ -98,7 +98,7 @@ export const relation = id => S.relations.get(id)?.kind || null;
 export const DEFAULTS = {
   theme: "klasik", accent: "", density: "rahat", fontSize: 15, motion: "tam", background: "yok",
   enterSends: true, clock24: true, showXp: true, embeds: true, shrink: true, receipts: true,
-  sounds: true, effectPack: "pulse", soundVolume: 60, desktop: false, notifyDm: true, notifyMention: true, notifyFriends: true, muted: {}, notify: {},
+  sounds: true, effectPack: "classic", soundVolume: 60, desktop: false, notifyDm: true, notifyMention: true, notifyFriends: true, muted: {}, notify: {},
   micId: "", speakerId: "", cameraId: "", inputVolume: 100, outputVolume: 100, noise: true, echo: true, gain: true,
   voiceMode: "ses", pttKey: "Backquote", sensitivity: 35, quality: "yuksek", latency: "dusuk", userVolumes: {}, screenFps: 30,
   streamDraw: "arkadas", ambMix: {}, ambVolume: 60, // yayına kim çizebilir: kapali | arkadas | herkes; ambMix: {ortam sesi: 0-100}

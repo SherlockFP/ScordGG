@@ -77,7 +77,12 @@ const server = spawn(python, ["-m", "uvicorn", "server:app", "--port", String(po
     await badge.waitFor({state:"visible"});
     await p.evaluate(() => voiceTest.setPtt(false));
     await badge.waitFor({state:"hidden"});
+    assert.equal(await p.evaluate(() => prefsTest.pref("effectPack")), "classic");
+    await p.evaluate(() => { soundTest.play("join"); soundTest.play("leave"); });
+    await p.waitForTimeout(450);
+    assert.equal(downloaded.size, 0, "Klasik sesler örnek dosyası indirmemeli");
     await p.evaluate(async () => {
+      prefsTest.setPref("effectPack", "pulse");
       for (const id of ["message","dm","mention","join","leave","mute","stream","streamEnd","error"]) {
         soundTest.play(id); await new Promise(resolve=>setTimeout(resolve,340));
       }

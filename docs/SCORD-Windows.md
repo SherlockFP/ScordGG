@@ -23,7 +23,7 @@ Sunucu ekle → Discord sunucularım ekranında giriş anında üye olduğun en 
 - Yeni profillerde Netlik önceliklidir. Hızlı hareket için Akıcılık seçilebilir. Ekran paylaşımında 300 FPS deneysel bir istektir. Yayın kutusundaki istatistikler seçilen, yakalanan ve gönderilen değerleri ayırır. İşlemci, kodlayıcı, kaynak ve yükleme hızı sonucu sınırlar. Her izleyici ayrı bağlantı kullanır.
 - Arkadaşlık bildirimleri açıkken biri seni arkadaşlıktan çıkardığında çevrimiçiysen haber alırsın. Engelleme ve reddedilen istekler için bu uyarı çıkmaz.
 - Arkadaşlar listesi paylaşılan ses etkinliğinde erişebildiğin ortak SCORD sunucusunu ve kanalını gösterir. Engellenmiş kişinin sana iletilmiş mesajını Göster ve Tekrar gizle ile yönetebilirsin.
-- Ayarlar → Bildirimler → Ses paketi altında Pulse veya Klasik seçilebilir. Pulse, [QuietStack Labs CC0](https://quietstacklabs.itch.io/cc0-game-ui-sfx-starter) efektlerini ilk kullanımda yükler. Yavaş bağlantıda yerleşik senteze döner. Ses panosunda Parazit, Darbe, Tok vuruş, Uçuş ve Şarj bulunur.
+- Ayarlar → Bildirimler → Ses paketi altında varsayılan Klasik sesleri veya isteğe bağlı Pulse paketini seçebilirsin. Pulse, [QuietStack Labs CC0](https://quietstacklabs.itch.io/cc0-game-ui-sfx-starter) efektlerini ilk kullanımda yükler. Yavaş bağlantıda yerleşik senteze döner. Ses panosunda Parazit, Darbe, Tok vuruş, Uçuş ve Şarj bulunur.
 - Mikrofon ses algıladığında kendi kutunda yeşil çerçeve, seviye çubukları ve **Konuşuyorsun** görünür. Gösterge yerel ses algısını bildirir. Karşı tarafın sesi duyduğunu doğrulamaz.
 
 ## Site yönetimi
