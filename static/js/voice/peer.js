@@ -140,7 +140,7 @@ export class Peer {
         e.maxBitrate = Math.round(v.bitrate / (v.manual ? 1 : Math.max(1, viewers / 2)) * (this.out.video ?? 1)); // elle seçilen hız kalabalıkta bölünmez
         e.maxFramerate = v.fps;
         e.scaleResolutionDownBy = v.scale * (role === "screen" ? 1 : peers > 5 ? 2 : peers > 2 ? 1.5 : 1);
-        if (role === "screen") p.degradationPreference = v.smooth ? "maintain-framerate" : "maintain-resolution";
+        if (role === "screen") p.degradationPreference = v.balanced ? "balanced" : v.smooth ? "maintain-framerate" : "maintain-resolution";
         const codec = v.codecs && v.codecs.map(name => p.codecs?.find(c => c.mimeType === `video/${name}` && !/packetization-mode=0/.test(c.sdpFmtpLine))).find(Boolean);
         if (codec) { const { payloadType, ...c } = codec; e.codec = c; } else delete e.codec; // yeniden pazarlık istemeden kodek değişir; bilmeyen tarayıcı yok sayar
       }

@@ -5,7 +5,7 @@ import { ac, keepAwake } from "./ctx.js";
 import { close as closeMic, configure, devicesChanged, mic, open as openMic, prepare } from "./mic.js";
 import { Peer } from "./peer.js";
 import { Player, rerouteAll, resumeAll } from "./player.js";
-import { CAPTURE_MAX, SIZES, baseBuffer, codecOrder, downscale, levelGain, packetTime, stuckAt60, targetBitrate, videoBitrate } from "./tune.js";
+import { CAPTURE_MAX, SIZES, baseBuffer, codecOrder, downscale, levelGain, packetTime, realFps, stuckAt60, targetBitrate, videoBitrate } from "./tune.js";
 
 /** replay: "Ne dedi?" açık; clip: yayınından klip tamponu tuttuğum kişi; noclip: yayınımdan klip alınamaz.
  * status: idle | connecting | connected | reconnecting. media: kişi → {cam, screen} akışları; local: kendi görüntülerimiz. */
@@ -199,7 +199,11 @@ async function tick() {
   V.stats = { capture: captured(now), peers: Object.fromEntries(list.map(p => [p.id, p.stats])), rtt: live.length ? Math.round(avg("rtt")) : null, jitter: Math.round(avg("jitter")), loss: avg("loss"),
     bitrate: live.reduce((n, p) => n + p.stats.bitrate, 0), sent: live.reduce((n, p) => n + p.stats.sent, 0), relay: live.some(p => p.stats.relay) };
   const shot = shots.screen;
-  if (shot?.codecs && shot.fps > 60 && (shot.tried || 0) < 3 && stuckAt60(shot, list.map(p => p.stats?.video?.out.screen).filter(v => v?.kbps).sort((a, b) => b.fps - a.fps)[0])) {
+  if (shot) {
+    const got = V.stats.capture.screen?.fps ?? Math.max(0, ...list.map(p => p.stats.video?.out.screen?.source || 0)), real = realFps(shot.speed, got, shot.fps);
+    if (real !== shot.real) { shot.real = real; tuneVideo("screen"); }
+  }
+  if (shot?.codecs && shot.real > 60 && (shot.tried || 0) < 3 && stuckAt60(shot, list.map(p => p.stats?.video?.out.screen).filter(v => v?.kbps).sort((a, b) => b.fps - a.fps)[0])) {
     shot.tried = (shot.tried || 0) + 1; shot.codecs = [...shot.codecs.slice(1), shot.codecs[0]]; peers.forEach(p => p.applySenders());
   }
   emit("voice:stats", V.stats);
@@ -321,10 +325,10 @@ async function hardware(w, h, framerate, bitrate) {
 /** Yakalanan görüntüye göre bit hızı, kare sınırı, küçültme ve kodeği belirler, bağlantılara uygular. */
 async function tuneVideo(role) {
   const { track } = local[role] || {}; if (!track) return;
-  const { width = 1280, height = 720 } = track.getSettings(), screen = role === "screen", size = pref(`${role}Size`), fps = pref(`${role}Fps`), smooth = screen ? smoothScreen() : true;
+  const { width = 1280, height = 720 } = track.getSettings(), screen = role === "screen", size = pref(`${role}Size`), want = pref(`${role}Fps`), fps = screen ? shots.screen?.real ?? Math.min(60, want) : want, smooth = screen ? smoothScreen() : true;
   const scale = downscale(width, height, size), kbps = screen && pref("screenKbps"), [w, h] = [Math.round(width / scale), Math.round(height / scale)], bitrate = kbps ? kbps * 1000 : videoBitrate(w, h, fps, !screen);
   track.contentHint = smooth ? "motion" : "detail";
-  shots[role] = { bitrate, manual: !!kbps, fps, scale, smooth, codecs: shots[role]?.codecs };
+  shots[role] = { bitrate, manual: !!kbps, fps: want, scale, smooth, balanced: screen && pref("screenMode") === "oto" && smooth, codecs: shots[role]?.codecs, real: fps, speed: shots[role]?.speed || {} };
   peers.forEach(p => p.applySenders());
   if (!screen && h <= 720 && fps <= 30) { if (shots.cam.codecs) { shots.cam.codecs = null; peers.forEach(p => p.applySenders()); } return; } // sıradan kamerada tarayıcının varsayılanı en uyumlusu
   const mine = shots[role], codecs = codecOrder(smooth, await hardware(w, h, Math.min(fps, CAPTURE_MAX), bitrate), fps);
@@ -334,6 +338,7 @@ async function tuneVideo(role) {
 /** Süren yayını ya da kamerayı yeniden başlatmadan yeni ayara geçirir. */
 async function reshape(role, key) {
   const { track } = local[role] || {}; if (!track) return;
+  if (/Fps/.test(key) && shots[role]) { delete shots[role].real; shots[role].speed = {}; }
   if (/Size|Fps/.test(key)) await track.applyConstraints(shape(role)).catch(e => { if (role === "cam") return startCamera(); console.warn("Yakalama ayarı uygulanamadı:", e.message); }); // tarayıcı uygulayamazsa sınırı kodlayıcı koyar
   return tuneVideo(role);
 }

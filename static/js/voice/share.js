@@ -71,7 +71,7 @@ export function screenOptions() {
   drawSound();
   return follow(el, key => {
     if (key && !key.startsWith("screen")) return;
-    mode.textContent = `${pref("screenMode") === "oto" ? `Şu an ${smoothScreen() ? "akıcılık" : "netlik"}. ` : ""}${smoothScreen() ? "Bağlantı yetmezse çözünürlük düşer, hareket akıcı kalır." : "Bağlantı yetmezse kare hızı düşer, yazılar keskin kalır."}`;
+    mode.textContent = `${pref("screenMode") === "oto" ? `Şu an ${smoothScreen() ? "akıcılık" : "netlik"}. ` : ""}${smoothScreen() ? pref("screenMode") === "oto" ? "Bağlantı yetmezse çözünürlük ve hareket birlikte, azar azar düşer." : "Bağlantı yetmezse çözünürlük düşer, hareket akıcı kalır." : "Bağlantı yetmezse kare hızı düşer, yazılar keskin kalır."}`;
     drawRate(); drawNote();
   });
 }

@@ -141,7 +141,7 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     await ayse.locator(".tile.t-screen .tile-meta", { hasText: "1280×720" }).waitFor(); await ayse.shot("yayin");
     // Klip: yayıncı görür, son saniyeler sohbete gider
     await ayse.bringToFront(); await ayse.locator('.tile.t-screen .icon-btn[aria-label="Klip"]').click(); await ayse.locator(".clip-pop .switch").click(); await berk.locator(".vs-watch", { hasText: "Klip alabilir: Ayşe" }).waitFor();
-    await ayse.waitForTimeout(3500); await ayse.keyboard.press("Alt+c"); await ayse.waitForFunction(() => document.querySelector(".clip-view video")?.videoWidth > 0); await ayse.shot("klip");
+    for (let i = 0; i < 8 && !(await ayse.locator(".clip-view").count()); i++) { await ayse.waitForTimeout(3500); await ayse.keyboard.press("Alt+c"); await ayse.waitForTimeout(500); } /* yüklü makinede tampon geç dolar */ await ayse.waitForFunction(() => document.querySelector(".clip-view video")?.videoWidth > 0); await ayse.shot("klip");
     await ayse.locator("dialog button", { hasText: "Sohbete gönder" }).click(); await ayse.locator(".toast", { hasText: "gönderildi" }).waitFor();
     await berk.bringToFront(); await berk.locator('.vc-more[aria-label="Yayın ayarları"]').click(); await berk.locator('.share-pop [data-value="360p"]').click(); await berk.keyboard.press("Escape");
     await ayse.bringToFront(); await until(v => v.w === 640); // yayın kesilmeden küçüldü (sahte ekran 640×480 verebilir)

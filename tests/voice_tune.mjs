@@ -1,7 +1,7 @@
 // node tests/voice_tune.mjs
 import assert from "node:assert/strict";
 import { biquad, Gate } from "../static/js/voice/gate.js";
-import { MAX_KBPS, adaptBitrate, adaptBuffer, codecOrder, downscale, stuckAt60, targetBitrate, videoBitrate, threshold, tuneSdp } from "../static/js/voice/tune.js";
+import { MAX_KBPS, adaptBitrate, adaptBuffer, codecOrder, downscale, realFps, stuckAt60, targetBitrate, videoBitrate, threshold, tuneSdp } from "../static/js/voice/tune.js";
 
 const sdp = ["v=0", "m=audio 9 UDP/TLS/RTP/SAVPF 63 111", "a=rtpmap:63 red/48000/2", "a=fmtp:63 111/111", "a=rtpmap:111 opus/48000/2",
   "a=fmtp:111 minptime=10;useinbandfec=1", "a=ptime:20", "m=video 9 UDP/TLS/RTP/SAVPF 96", "a=rtpmap:96 VP8/90000", "a=fmtp:96 x=1", ""].join("\r\n");
@@ -42,9 +42,9 @@ run(r, 45, { loss: 0, rtt: 280 }); assert.equal(r.rate, 96000); // yol kalıcı 
 // Görüntü: önce o kısılır, ses tam hızda kalır; ortam düzelince geri gelir
 const both = (s, n, net) => { let low = Infinity; for (let i = 0; i < n; i++) low = Math.min(low, adaptBitrate(s, net, 96000, true)); return low; };
 const v = {}; both(v, 10, { loss: 0, rtt: 30 });
-assert.equal(both(v, 20, { loss: 0, rtt: 600 }), 96000); assert.ok(v.video < .3);
+assert.equal(both(v, 20, { loss: 0, rtt: 600 }), 96000); assert.ok(v.video < .5);
 both(v, 40, { loss: 0, rtt: 30 }); assert.equal(v.video, 1);
-assert.ok(both(v, 40, { loss: .3, rtt: 30 }) < 96000 && v.video === .1); // görüntü dipteyken hâlâ kötüyse ses de iner
+assert.ok(both(v, 40, { loss: .3, rtt: 30 }) < 96000 && v.video === .4); // görüntü dipteyken hâlâ kötüyse ses de iner
 
 assert.equal(videoBitrate(1920, 1080, 30), 6e6); assert.equal(videoBitrate(1920, 1080, 60), 9e6);
 assert.equal(videoBitrate(3840, 2160, 300), MAX_KBPS * 1000);
@@ -98,3 +98,6 @@ assert.ok(echoing(rows(i => ({ them: turn(i), me: turn(i - 2) && i > 2 ? .05 : .
 assert.ok(howling(rows(() => ({ me: .4 }))) && !howling(rows(i => ({ me: i % 5 ? .4 : .02 }))));
 { const x = new Float32Array(rate * 10); x.set(sine(300), rate * 4); x.set(sine(300), rate * 8); const y = squeeze(x, rate); assert.ok(Math.abs(y.length / rate - 2.7) < .1, y.length / rate); assert.ok(Math.abs(y[200]) > .01 || Math.abs(y[260]) > .01); }
 console.log("ses eklentileri: tamam");
+
+{ const s = {}, run = (got, n) => { let r; while (n--) r = realFps(s, got, 300); return r; };
+  assert.equal(run(60, 3), 60); assert.equal(run(118, 1), 60); assert.equal(run(118, 5), 300); assert.equal(run(0, 9), 300); assert.equal(run(60, 1), 300); assert.equal(run(60, 6), 60); assert.equal(realFps({}, 200, 30), 30); }

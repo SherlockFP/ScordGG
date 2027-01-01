@@ -31,6 +31,13 @@ export function codecOrder(smooth, hw, fps = 30) {
 }
 /** Tarayıcı ekranı saniyede en çok bu kadar yakalar; fazlası istenirse buna iner. */
 export const CAPTURE_MAX = 120;
+/** Yayının gerçekten hangi hızda yakalandığı: 60 üstü ancak ölçülünce geçerli olur. Yoksa 60 kare gelen ekran 300'e göre kodlanıp boşuna bulanır. s: durum */
+export function realFps(s, got, want) {
+  if (want <= 60) return want;
+  s.fast = got > 75 ? Math.min(3, (s.fast || 0) + 1) : got > 20 ? Math.max(-3, (s.fast || 0) - 1) : s.fast || 0; // duran ekranda kare gelmez, o sayılmaz
+  if (s.fast >= 2) s.high = true; else if (s.fast <= -2) s.high = false;
+  return s.high ? want : 60;
+}
 /** Yakalanan kare 60'ı rahat geçtiği halde giden yaklaşık 60'ta mı takılıyor? Art arda dört ölçümde öyleyse true: kodek değiştirilmeli. s: durum */
 export function stuckAt60(s, v) {
   s.stuck = v && v.source > 80 && v.fps > 20 && v.fps <= 66 && v.limit !== "bandwidth" ? (s.stuck || 0) + 1 : 0;
@@ -75,7 +82,8 @@ export function adaptBuffer(s, { concealed, jitter, loss }, base) {
  * Gönderici bit hızı (saniyede bir çağrılır). Şişen gecikme tıkanıklıktır: hızla düşer. Tek başına kayıp çoğunlukla kablosuz ağdandır,
  * RED onarır; ancak %10'u aşınca ve en çok 48 kbps'e kadar düşürülür. Aynı ölçüm raporu ~5 sn boyunca yinelendiği için
  * bir düşüşten sonraki 5 saniyede yeniden düşürülmez.
- * video: bu kişiye görüntü de gidiyor. Hattı dolduran odur, önce onun payı (s.video, 0,1-1) kısılır; ses ancak görüntü dibe inince düşer.
+ * video: bu kişiye görüntü de gidiyor. Hattı dolduran odur, önce onun payı (s.video, 0,4-1) kısılır; ses ancak görüntü dibe inince düşer.
+ * Görüntünün asıl hızını tarayıcının tıkanıklık denetimi bulur; daha çok kısmak yayını gereksiz yere bulandırır.
  */
 export function adaptBitrate(s, { loss, rtt }, full, video = false) {
   s.best = Math.min(rtt || Infinity, (s.best ?? Infinity) + Math.max(.5, (rtt - s.best) * .03 || 0)); // yol değişirse taban ~10 sn'de uyum sağlar
@@ -83,7 +91,7 @@ export function adaptBitrate(s, { loss, rtt }, full, video = false) {
   s.good = bad || loss > .05 ? 0 : (s.good || 0) + 1;
   s.rate = Math.min(full, s.rate ?? full);
   if (s.wait > 0) s.wait--;
-  else if (bad && video && (s.video ?? 1) > .1) { s.video = Math.max(.1, (s.video ?? 1) * .6); s.wait = 4; }
+  else if (bad && video && (s.video ?? 1) > .4) { s.video = Math.max(.4, (s.video ?? 1) * .75); s.wait = 4; }
   else if (bad) { s.rate = Math.max(Math.min(s.rate, slow ? 24000 : 48000), s.rate * .6); s.wait = 4; }
   if (s.good > 4) { if (s.rate < full) s.rate = Math.min(full, s.rate * 1.12); else s.video = Math.min(1, (s.video ?? 1) * 1.12); }
   return s.rate = Math.round(s.rate);
