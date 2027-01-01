@@ -1,7 +1,8 @@
 // Küçük arayüz takımı: öğe kurma, ikon, avatar, modal, menü, balon, bildirim.
 import { S, on } from "./store.js";
-import { flip, slide, spot } from "./motion.js";
+import { flip, slide, spot, still } from "./motion.js";
 import { dress } from "./decor.js";
+import { dragClose, onBack, phone, touchy } from "./touch.js";
 
 /** Öğe kurar. props: class, dataset, style (nesne), on* (dinleyici), html yoktur; metin her zaman güvenlidir. */
 export function h(tag, props, ...children) {
@@ -205,8 +206,30 @@ function place(el, x, y, { above = false } = {}) {
   el.style.left = `${Math.max(pad, Math.min(x, innerWidth - r.width - pad))}px`;
   el.style.top = `${Math.max(pad, Math.min(y, innerHeight - r.height - pad))}px`;
 }
-/** Kutuyu anchor (öğe ya da olay) yanında açar. side: bottom|top|right|left. {el, close} döndürür. */
-export function popover(anchor, content, { side = "bottom", class: cls = "", onclose } = {}) {
+const sheets = [];
+/** Telefonda açılır kutu: alttan çıkar, aşağı çekilince, dışına dokununca ya da Geri tuşuyla kapanır.
+    popover="manual": "auto" kutu, basılı tutarken açılırsa parmak kalktığı anda "dışarı dokunuldu" sayılıp kapanır. */
+function sheet(anchor, content, { class: cls = "", onclose }) {
+  const from = anchor instanceof Element ? anchor : anchor.target, back = document.activeElement;
+  for (const s of [...sheets]) if (!s.el.contains(from)) s.close();
+  const box = h("div.popover.sheet", { popover: "manual", class: cls, role: "dialog", tabIndex: -1 }, h("i.sheet-grip", { "aria-hidden": "true" }), content), scrim = h("div.sheet-scrim", { popover: "manual", onclick: e => { e.stopPropagation(); close(); } });
+  const close = () => {
+    const i = sheets.indexOf(me); if (i < 0) return; sheets.splice(i, 1); free();
+    if (box.contains(document.activeElement)) back?.focus?.({ preventScroll: true });
+    for (const el of [box, scrim]) if (el.matches(":popover-open")) el.hidePopover();
+    onclose?.(); setTimeout(() => { box.remove(); scrim.remove(); }, still() ? 0 : 300);
+  };
+  const me = { el: box, close }, free = onBack(close);
+  box.addEventListener("toggle", e => e.newState === "closed" && close());
+  topLayer().append(scrim, box); scrim.showPopover(); box.showPopover(); sheets.push(me); dragClose(box, close);
+  return me;
+}
+on("route", () => { for (const s of [...sheets]) s.close(); });
+
+/** Kutuyu anchor (öğe ya da olay) yanında açar; telefonda alttan çıkar. side: bottom|top|right|left. {el, close} döndürür. */
+export function popover(anchor, content, options = {}) {
+  if (phone()) return sheet(anchor, content, options);
+  const { side = "bottom", class: cls = "", onclose } = options;
   const box = h("div.popover", { popover: "auto", class: cls }, content);
   ((anchor instanceof Element && anchor.closest("dialog[open], .popover:popover-open")) || topLayer()).append(box);
   box.addEventListener("toggle", e => { if (e.newState === "closed") { box.remove(); onclose?.(); } });
@@ -248,19 +271,19 @@ export function menu(anchor, items, opts = {}) {
     btns.at((btns.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)) % btns.length)?.focus();
   });
   p = popover(anchor, list, { class: "menu-pop", ...opts });
-  list.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+  (phone() ? p.el : list.querySelector("button:not(:disabled)"))?.focus({ preventScroll: true });
   return p;
 }
 
 // ── İpucu: [data-tip] ──
 const tipEl = h("div.tip", { popover: "manual", role: "tooltip" });
 document.body.append(tipEl);
-let tipTimer;
+let tipTimer, touched = -1e4;
 const hideTip = () => { clearTimeout(tipTimer); if (tipEl.matches(":popover-open")) tipEl.hidePopover(); };
 document.addEventListener("pointerover", e => {
   const t = e.target.closest?.("[data-tip]");
   hideTip();
-  if (!t || e.pointerType === "touch") return;
+  if (!t || e.pointerType === "touch" || touchy() || performance.now() - touched < 1000) return; // dokunuştan sonra tarayıcı sahte fare olayı üretir
   tipTimer = setTimeout(() => {
     if (!t.isConnected) return;
     tipEl.textContent = t.dataset.time ? timeTip(+t.dataset.time) : t.dataset.tip;
@@ -271,7 +294,7 @@ document.addEventListener("pointerover", e => {
     tipEl.style.top = `${r.top - b.height - 8 < 4 ? r.bottom + 8 : r.top - b.height - 8}px`;
   }, 350);
 });
-document.addEventListener("pointerdown", hideTip, true);
+document.addEventListener("pointerdown", e => { if (e.pointerType === "touch") touched = performance.now(); hideTip(); }, true);
 on("route", hideTip); // sayfa değişince ipucu sahipsiz kalmasın
 
 // ── Zaman ──

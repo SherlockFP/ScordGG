@@ -21,6 +21,7 @@ import { CODE as THEME } from "../theme.js";
 import { themeCard } from "./theme-studio.js";
 import { albumItem, isLate, lateCard } from "../together.js";
 import { dress, watchEffect } from "../fx.js";
+import { phone } from "../touch.js";
 
 const STICKER = /^<sticker:([a-z0-9_-]+)>$/, GIF = /^https:\/\/[\w.-]+\.giphy\.com\/\S+$/;
 const POST = new RegExp(`${location.origin.replaceAll(".", "\\.")}/#/gonderi/(\\d+)`); // akıştan paylaşılan gönderi
@@ -408,8 +409,10 @@ export function messageMenu(e, el) {
   const picked = selected()?.el === el ? selected().text : ""; // menü açılınca seçim kaybolabilir
   if (e.type === "contextmenu") e.preventDefault();
   el.classList.add("held");
-  menu(anchor, [
-    !sys && canReact(m) && { label: "Tepki ekle", icon: "smile-plus", run: () => pickReaction(m, el.querySelector(".msg-tools") || el) },
+  const quick = phone() && !sys && canReact(m), sheet = menu(anchor, [
+    phone() && !sys && { title: `${display(m.author, serverId(m)).name}, ${fullTime(m.created_at)}` },
+    quick && h("div.sheet-react", { role: "group", "aria-label": "Hızlı tepki" }, quickEmojis().slice(0, 6).map(v => h("button", { type: "button", "aria-label": `${v} tepkisi ver`, "aria-pressed": String(!!m.reactions.find(r => r.emoji === v)?.users.includes(S.me.id)), onclick: () => { sheet.close(); react(el.m, v); } }, emojiNode(v))), iconButton("smile-plus", "Başka tepki", () => { sheet.close(); pickReaction(el.m, el); })),
+    !quick && !sys && canReact(m) && { label: "Tepki ekle", icon: "smile-plus", run: () => pickReaction(m, el.querySelector(".msg-tools") || el) },
     !sys && canWrite(m) && { label: "Yanıtla", icon: "reply", run: () => emit("chat:reply", { m, thread: el.inThread }) },
     !sys && canWrite(m) && !el.inThread && { label: "Konu aç", icon: "messages-square", run: () => emit("chat:thread", { m }) },
     m.kind === "text" && m.content && !STICKER.test(m.content) && canWrite(m) && { label: "Alıntıla", icon: "quote", run: () => emit("chat:quote", { m, thread: el.inThread, text: picked || m.content.replace(/<@&?\d+>|<#\d+>|<:\w+:\d+>/g, plain) }) },
@@ -420,6 +423,7 @@ export function messageMenu(e, el) {
     m.kind === "text" && urls(m.content).some(youtubeId) && { label: "Ses kanalında çal", icon: "disc-3", run: () => playText(urls(m.content).find(youtubeId)).catch(oops) },
     ["text", "voice"].includes(m.kind) && { label: "İlet", icon: "forward", run: () => forward(m) }, albumItem(m), !sys && "-",
     m.content && !STICKER.test(m.content) && { label: "Metni kopyala", icon: "copy", run: () => copy(picked || getSelection().toString() || m.content.replace(/<@&?\d+>|<#\d+>|<:\w+:\d+>/g, plain)) },
+    phone() && m.content && !STICKER.test(m.content) && { label: "Metni seç", icon: "type", run: () => modal({ title: "Metni seç", size: "small", body: h("div.msg-text.pick-text", null, format(m.content, { channelId: m.channel_id })) }) },
     m.kind === "text" && !STICKER.test(m.content) && /\p{L}/u.test(m.content.replace(/https?:\S+|<[^>]*>/g, "")) && { label: "Çevir", icon: "languages", run: () => translateMessage(el) },
     { label: "Bağlantıyı kopyala", icon: "link", run: () => copyLink(`k/${m.channel_id}/${m.id}`, "Mesajın bağlantısı") },
     !el.inThread && { label: "Buradan okunmadı say", icon: "mail-open", run: () => emit("chat:unread", { m }) },

@@ -1,4 +1,6 @@
 // Ayarlar penceresi, özel durum penceresi ve görsel kırpma. Tercihler anında, profil metni "Kaydet" ile yazılır.
+import { phone, touchy } from "../touch.js";
+import { install, installAsked, setInstallAsked } from "./phone.js";
 import * as api from "../api.js";
 import { DEFAULTS, S, channel, channelName, focusHour, on, pref, setPref } from "../store.js";
 import { $, add, ago, avatar, busy, button, confirmBox, copy, field, fileSize, fill, h, icon, iconButton, modal, oops, pickFile, range, segmented, select, serverIcon, spinner, statusName, timeOf, toast, toggle } from "../ui.js";
@@ -321,7 +323,7 @@ function gorunum(el) {
       toggle("Odak modu", focusMode(), setFocusMode, "Üye listesini gizler, sohbet genişler. Ctrl+Shift+F ile de açılır."),
       prefToggle("decor", "Başkalarının süslerini göster", "Koleksiyondan takılan çerçeve, ad efekti, kart ve baloncuklar. Kapalıyken yalnızca kendininkini görürsün."),
       prefToggle("focusSide", "Odak modunda kanal listesini de gizle"),
-      line("Yayıncı modu", "Kullanıcı adını, davet kodlarını ve davet bağlantılarını bulanıklaştırır. Üzerine gelince görünür.", segmented([["kapali", "Kapalı"], ["yayin", "Yayındayken"], ["acik", "Açık"]], pref("streamer"), v => setPref("streamer", v), "Yayıncı modu"))),
+      line("Yayıncı modu", `Kullanıcı adını, davet kodlarını ve davet bağlantılarını bulanıklaştırır. ${touchy() ? "Dokununca" : "Üzerine gelince"} görünür.`, segmented([["kapali", "Kapalı"], ["yayin", "Yayındayken"], ["acik", "Açık"]], pref("streamer"), v => setPref("streamer", v), "Yayıncı modu"))),
     card("Davranış", null,
       prefToggle("enterSends", "Enter ile gönder", "Kapalıyken Enter alt satıra geçer, Ctrl+Enter gönderir."),
       prefToggle("clock24", "24 saatlik saat", "Kapalıyken saatler ÖÖ ve ÖS ile yazılır."),
@@ -522,13 +524,17 @@ function desktopCard() {
   desk.settings().then(now => fill(body, toggle("Kapatınca çalışmaya devam etsin", now.tray, set("tray"), "Çarpıya basınca saatin yanındaki simgeye küçülür, bildirimler gelir."), toggle("Bilgisayar açılınca başlat", now.autostart, set("autostart"), "Pencere açmadan, simge olarak başlar.")), oops);
   return card("Masaüstü uygulaması", `Sürüm ${desk.version}`, body);
 }
+function phoneCard() {
+  return card("Telefonda SCORD", "Ana ekrandan açılınca adres çubuğu kalkar, uygulama tam ekran olur.", line("Ana ekrana ekle", "", button("Ekle", busy(install), { icon: "smartphone" })),
+    toggle("Kurulum önerisi", !installAsked(), v => setInstallAsked(!v), "Bir kez, kısa bir bildirimle hatırlatılır."));
+}
 function hakkinda(el) {
   const ping = h("b"), draw = () => { ping.textContent = S.ping === null ? "Bağlı değil" : `${S.ping} ms`; };
   const art = h("button.about-art", { type: "button", "aria-label": "Kutla", onclick: e => confetti(e.currentTarget) }, scene("giris", 260));
   draw();
   add(el, h("section.set-card.about", null, art, h("h3", null, "SCORD"), h("p", null, "Arkadaşlarınla yazıştığın, konuştuğun, oynadığın ve paylaştığın yer.")),
     card("Bağlantı", null, line("Sunucu gecikmesi", "Mesajların sunucuya gidip gelme süresi, beş saniyede bir ölçülür.", ping), line("Ses aktarma sunucusu", "Doğrudan bağlantı kurulamayan ağlarda (bazı iş yeri ve mobil ağlar) ses buradan geçer.", h("b", null, S.config.turn ? "Hazır" : "Kurulu değil"))),
-    desktopCard(),
+    phone() ? phoneCard() : desktopCard(),
     card("Açık kaynak", "SCORD bu çalışmaları kullanır, emeği geçenlere teşekkürler.", h("div.set-list", null, [["Onest", "Arayüz yazı tipi, SIL Open Font License"], ["Bricolage Grotesque", "Başlık yazı tipi, SIL Open Font License"], ["Lucide", "Simgeler, ISC lisansı"]].map(([a, b]) => h("div.set-item", null, h("div.grow", null, h("b", null, a), h("small", null, b)))))));
   return on("pong offline ready", draw);
 }

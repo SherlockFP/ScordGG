@@ -3,6 +3,7 @@ import { DEFAULTS, S, channel, emit, on, pref } from "./store.js";
 import { h } from "./ui.js";
 import { CHARACTERS, PARTS, PRESETS, THEMES, character, isLight, onAccent, preset, unpack, within } from "./theme.js";
 import { V } from "./voice/engine.js";
+import { phone } from "./touch.js";
 
 /** Giriş ekranında da geçerli olsun diye tarayıcıda da saklananlar. */
 const KEPT = ["theme", "accent", "density", "fontSize", "motion", "background", "themes", "themeAuto", "themeDay", "themeNight", "dayFrom", "dayTo", "font", "zoom", "contrast", "chatStyle", "bubble", "emojiSize", "perfMode", "themeFont", "moveLevel", "msgFx"];
@@ -94,7 +95,7 @@ export function applyPrefs() {
   if (char !== scene.isConnected) { char ? wall.append(scene) : scene.remove(); seat(); }
   if (char && get("themeSound")) root.dataset.sound = shown; else delete root.dataset.sound;
   paintFocus(); paintStreamer();
-  document.querySelector("meta[name=theme-color]").content = getComputedStyle(root).getPropertyValue("--bg").trim();
+  document.querySelector("meta[name=theme-color]").content = getComputedStyle(root).getPropertyValue(phone() ? "--bg-main" : "--bg").trim();
   if (S.me) localStorage.setItem("scord_look", JSON.stringify(Object.fromEntries(KEPT.map(k => [k, pref(k)]))));
 }
 on("prefs me_update ready", applyPrefs);

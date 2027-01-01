@@ -1,6 +1,6 @@
 // Ray, kenar çubuğu, kullanıcı çubuğu ve görünüm değiştirme.
 import * as api from "./api.js";
-import { PERM, S, can, canSend, channel, channelName, crowd, dmPeer, focusHour, isMuted, isUnread, memberOf, on, pref, relation, setLevel, user } from "./store.js";
+import { PERM, S, can, canSend, channel, channelName, crowd, dmPeer, emit, focusHour, isMuted, isUnread, memberOf, on, pref, relation, setLevel, user } from "./store.js";
 import { loadMembers } from "./socket.js";
 import { avatar, channelIcon, confirmBox, demoTag, copy, copyLink, fill, h, icon, iconButton, menu, oops, promptBox, serverIcon, statusName, timeOf } from "./ui.js";
 import { emojiNode } from "./format.js";
@@ -25,6 +25,8 @@ import { ambSlot } from "./together.js";
 import { named } from "./decor.js";
 import { enterFrom } from "./fx.js";
 import { face } from "./art.js";
+import { onBack, phone, swipeDrawer } from "./touch.js";
+import { phoneDock } from "./views/phone.js";
 
 const closed = new Set(JSON.parse(localStorage.getItem("scord_closed") || "[]"));
 let offs = [];
@@ -69,7 +71,7 @@ export function mountShell(root, layout) {
   let cleanup = null, shownKey = null, bar = null;
   const show = () => {
     let r = S.route; const ch = r.name === "channel" && channel(r.channelId);
-    if (ch?.server_id) { last[ch.server_id] = ch.id; localStorage.setItem(LAST, JSON.stringify(last)); }
+    if (ch?.server_id) { last[ch.server_id] = ch.id; last.son = ch.server_id; localStorage.setItem(LAST, JSON.stringify(last)); }
     const known = r.name === "channel" ? ch : (r.name === "events" || r.name === "leaderboard" || r.name === "server") ? S.servers.has(r.serverId) : true;
     if (!known) r = S.route = { name: "lost", what: r.name };
     nav?.before(r);
@@ -101,8 +103,12 @@ export function mountShell(root, layout) {
 function classic(root, main, listen) {
   const rail = h("nav.rail", { "aria-label": "Sunucular" }), side = h("aside.sidebar");
   const drawer = h("div.drawer", null, rail, side);
-  fill(root, drawer, h("div.scrim", { onclick: closeNav }), main, resizer({ key: "scord_sidebar_w", min: 200, max: 420, label: "Kenar çubuğu genişliği", from: "right", width: () => side.offsetWidth, apply: px => px ? root.style.setProperty("--side-w", `${px}px`) : root.style.removeProperty("--side-w") }));
+  const scrim = h("div.scrim", { onclick: closeNav });
+  fill(root, drawer, scrim, main, phoneDock(listen), resizer({ key: "scord_sidebar_w", min: 200, max: 420, label: "Kenar çubuğu genişliği", from: "right", width: () => side.offsetWidth, apply: px => px ? root.style.setProperty("--side-w", `${px}px`) : root.style.removeProperty("--side-w") }));
 
+  document.body.classList.add("docked");
+  const unswipe = swipeDrawer(root, drawer, scrim, { isOpen: navOpen, open: () => navOpen() || openNav(), close: closeNav });
+  offs.push(() => { unswipe(); closeNav(); document.body.classList.remove("docked", "strip-on"); });
   syncRail = keyed(rail, { move: true }); headSig = null;
   drawRail = frame(() => glide(rail, ".rail-item.active", "::before", renderRail, { size: false })); drawSide = frame(() => renderSide(side));
   listen("ready server_add server_remove server_update server_refresh channel_delete channel_update channel_create message message_delete read mention prefs dms voice relation notification seen", drawRail);
@@ -112,10 +118,20 @@ function classic(root, main, listen) {
   listen("focus-mode", drawRail);
 }
 
-export const openNav = () => nav ? nav.open() : document.body.classList.add("nav-open");
+export const navOpen = () => document.body.classList.contains("nav-open");
+// Telefonda çekmece gezdirir: sunucuya dokununca kanalları gelir, kanala dokununca gidilir. 0: ana sayfa
+let peek = 0, unback = null;
+const shown = () => phone() ? peek : activeServer();
+const browse = id => { peek = id; drawRail(); drawSide(); };
+export function openNav(at) {
+  if (nav) return nav.open();
+  browse(typeof at === "number" ? at : activeServer() || 0); document.body.classList.add("nav-open"); unback ||= onBack(closeNav); emit("nav");
+}
+/** Çekmeceyi son gezilen sunucuyla açar. */
+export const openServers = () => openNav(activeServer() || S.servers.has(last.son) && last.son || S.servers.keys().next().value || 0);
 /** Sokağı açar ya da kapatır; klasik arayüzde false. */
 export const toggleStreet = () => !!nav && (nav.toggle(), true);
-export const closeNav = () => document.body.classList.remove("nav-open");
+export const closeNav = () => { if (!navOpen()) return; document.body.classList.remove("nav-open"); unback?.(); unback = null; emit("nav"); };
 /** Her görünümün üst çubuğu: (ikon, başlık, sağdaki öğeler) — mobilde menü düğmesi içerir. */
 export const topbar = (ic, title, ...right) => h("header.topbar", null, iconButton("menu", "Menü", openNav, { class: "nav-toggle" }), ic && icon(ic), h("h1.ellipsis", null, title), h("span.grow"), right);
 
@@ -134,22 +150,24 @@ export const dragsServer = (el, s) => Object.assign(el, {
   ondragend() { dragServer = null; el.classList.remove("dragging"); },
   ondrop(e) {
     e.preventDefault();
-    const list = [...S.servers.values()], from = list.findIndex(x => x.id === dragServer); if (from < 0) return;
-    const [moved] = list.splice(from, 1); list.splice(list.findIndex(x => x.id === s.id), 0, moved);
-    S.servers = new Map(list.map(x => [x.id, x])); nav ? nav.draw() : renderRail();
-    api.put("/me/servers", { ids: list.map(x => x.id) }).catch(oops);
+    const ids = [...S.servers.keys()], from = ids.indexOf(dragServer); if (from < 0) return;
+    ids.splice(from, 1); ids.splice(ids.indexOf(s.id), 0, dragServer); orderServers(ids);
   } });
+function orderServers(ids) { S.servers = new Map(ids.map(id => [id, S.servers.get(id)])); nav ? nav.draw() : renderRail(); api.put("/me/servers", { ids }).catch(oops); }
+/** Parmakla sürüklenemediği için telefonda menüden bir sıra kaydırılır. */
+function moveServer(id, by) { const ids = [...S.servers.keys()], i = ids.indexOf(id); [ids[i], ids[i + by]] = [ids[i + by], ids[i]]; orderServers(ids); }
+const canMove = (id, by) => { const i = [...S.servers.keys()].indexOf(id) + by; return i >= 0 && i < S.servers.size; };
 function renderRail() {
-  const sid = activeServer(), home = !sid && S.route.name !== "discover";
+  const sid = shown(), home = !sid && S.route.name !== "discover", visit = (id, go) => phone() && shown() !== id ? browse(id) : go();
   const dms = [...S.dms.values()].filter(c => dmUnread(c) && c.id !== S.route.channelId).sort((a, b) => b.last_message_id - a.last_message_id).slice(0, 5);
   const requests = [...S.relations.values()].filter(r => r.kind === "in").length;
   paint(syncRail, [
     focusMode() && innerWidth > 860 && item("focus", 0, () => railItem("Odak modundan çık", icon("minimize", 22), () => setFocusMode(false))),
-    item("home", [home, requests, S.unseen], () => railItem("Ana sayfa", icon("home", 22), () => go(""), { active: home, badge: requests + S.unseen, cls: "home" })),
+    item("home", [home, requests, S.unseen], () => railItem("Ana sayfa", icon("home", 22), () => visit(0, () => go("")), { active: home, badge: requests + S.unseen, cls: "home" })),
     dms.map(c => item(`k${c.id}`, [channelName(c), dmUnread(c), c.kind === "dm" && userSig(user(dmPeer(c).id))], () => railItem(channelName(c), c.kind === "dm" ? avatar(user(dmPeer(c).id), 48) : icon("users"), () => goChannel(c.id), { badge: dmUnread(c) }))),
     item("hr", 0, () => h("hr")),
     [...S.servers.values()].map(s => { const state = { active: s.id === sid, unread: unreadOf(s), quiet: s.demo, badge: mentionsOf(s), live: s.channels.some(c => S.voice.has(c.id)) }; return item(s.id, [ref(s), s.name, s.icon, state], () => {
-      const item = railItem(s.demo ? `${s.name}, canlı demo` : s.name, serverIcon(s, 48), () => openServer(s.id), { ...state, oncontextmenu: e => serverMenu(e, s), draggable: true });
+      const item = railItem(s.demo ? `${s.name}, canlı demo` : s.name, serverIcon(s, 48), () => visit(s.id, () => openServer(s.id)), { ...state, oncontextmenu: e => serverMenu(e, s), draggable: true });
       return dragsServer(item, s);
     }); }),
     item("add", 0, () => railItem("Sunucu ekle", icon("plus", 22), () => createServerFlow())),
@@ -161,6 +179,7 @@ export function serverMenu(e, s) {
   menu(e, [
     { label: "Tümünü okundu say", icon: "check-check", run: () => api.post(`/servers/${s.id}/read`).catch(oops) },
     { label: "Bildirimler", icon: isMuted(s.id) ? "bell-off" : "bell", run: () => levelMenu(e, s.id) }, serverThemeItem(s), "-",
+    ...(phone() ? [["Yukarı taşı", "arrow-up", -1], ["Aşağı taşı", "arrow-down", 1]].map(([label, icon, d]) => ({ label, icon, disabled: !canMove(s.id, d), run: () => moveServer(s.id, d) })) : []),
     can(s.id, PERM.INVITE) && { label: "Davet et", icon: "user-plus", run: () => inviteModal(s.id) },
     { label: "Etkinlikler", icon: "calendar", run: () => go(`s/${s.id}/etkinlikler`) },
     { label: "Seviye sıralaması", icon: "trophy", run: () => go(`s/${s.id}/siralama`) },
@@ -183,7 +202,7 @@ export function meParts() {
 }
 function renderSide(el) {
   if (!el.isConnected) return; // arayüz değişirken sırada kalan çizim ses panelini geri almasın
-  const s = S.servers.get(activeServer()), sig = s ? JSON.stringify([ref(s), s.name, s.banner, can(s.id, PERM.INVITE), s.demo && crowd(s)]) : "home";
+  const s = S.servers.get(shown()), sig = s ? JSON.stringify([ref(s), s.name, s.banner, can(s.id, PERM.INVITE), s.demo && crowd(s)]) : "home";
   if (sig !== headSig) {
     const old = el.querySelector(".side-scroll"), scroll = el.dataset.for === String(s?.id || 0) ? old?.scrollTop : 0, list = h("div.side-scroll", { class: el.dataset.for && el.dataset.for !== String(s?.id || 0) ? "enter" : "" }), me = meParts();
     el.dataset.for = s?.id || 0; headSig = sig; syncSide = keyed(list, { move: true }); drawMe = me.draw;
@@ -208,10 +227,9 @@ export function favRow(key) {
   const unread = isUnread(c) && !isMuted(c.id);
   return item(key, [c.name, c.icon, s.name, unread, c.mentions], () => h("button.side-link.fav", { type: "button", class: unread ? "unread" : "", onclick: () => goChannel(c.id), oncontextmenu: e => menu(e, [favItem(key)]) }, channelIcon(c, c.kind === "voice" ? "volume-2" : c.view_roles.length ? "lock" : "hash", 18), h("span.name.ellipsis", null, c.name, h("small.ellipsis", null, s.name)), c.mentions ? h("span.badge", null, c.mentions) : null));
 }
-export function homeItems() {
-  const favs = pref("favs").map(favRow).filter(Boolean);
+/** Ana sayfadaki sayfa satırları; telefonda Sen sekmesinde de dizilir. */
+export function pageLinks() {
   const r = S.route.name, requests = [...S.relations.values()].filter(r => r.kind === "in").length;
-  const dms = [...S.dms.values()].sort((a, b) => Math.max(b.last_message_id, b.id) - Math.max(a.last_message_id, a.id));
   return [
     link("home", "Ana sayfa", "", { active: r === "home" }),
     link("users", "Arkadaşlar", "arkadaslar", { active: r === "friends", badge: requests }),
@@ -221,11 +239,19 @@ export function homeItems() {
     link("list-checks", "Görevler", "gorevler", { active: r === "quests" }),
     link("bell", "Bildirimler", "bildirimler", { active: r === "inbox", badge: S.unseen }),
     link("bookmark", "Kaydedilenler", "kaydedilenler", { active: r === "saved", badge: S.scheduled.filter(x => x.error).length }),
+  ];
+}
+/** Favoriler ve özel mesajlar; telefonda Mesajlar sekmesinde de dizilir. */
+export function chatItems() {
+  const favs = pref("favs").map(favRow).filter(Boolean);
+  const dms = [...S.dms.values()].sort((a, b) => Math.max(b.last_message_id, b.id) - Math.max(a.last_message_id, a.id));
+  return [
     favs.length > 0 && [item("favs", 0, () => h("div.side-group", null, h("span", null, "Favoriler"))), ...favs],
     item("dms", 0, () => h("div.side-group", null, h("span", null, "Özel mesajlar"), iconButton("plus", "Yeni sohbet", () => newDmModal(), { class: "small" }))),
     dms.length ? dms.filter(c => !isFav(favKey(c))).map(dmLink) : item("none", 0, () => h("p.muted", { style: { padding: "6px 10px" } }, "Bir arkadaşına yazdığında sohbetiniz burada görünür.")),
   ];
 }
+export const homeItems = () => [...pageLinks(), ...chatItems()];
 export function dmLink(c) {
   const peer = c.kind === "dm" ? user(dmPeer(c).id) : null, n = dmUnread(c), callable = V.channelId !== c.id && !(peer && relation(peer.id) === "blocked");
   return item(c.id, [ref(c), peer && userSig(peer), peer && streakSig(peer.id), channelName(c), c.icon, c.members.length, S.route.channelId === c.id, n, isMuted(c.id), S.voice.has(c.id), peer && relation(peer.id), V.channelId === c.id], () => h("div.dm-row", null, h("button.side-link.dm", { type: "button", class: [S.route.channelId === c.id && "active", n && "unread", isMuted(c.id) && "muted-ch"].filter(Boolean).join(" "), onclick: () => goChannel(c.id),
@@ -310,10 +336,10 @@ function meRow() {
     iconButton(V.deaf ? "headphone-off" : "headphones", V.deaf ? "Sesi aç" : "Sağırlaştır", toggleDeaf, { class: V.deaf ? "off" : "" }),
     iconButton("settings", "Ayarlar", () => openSettings()));
 }
+export const setStatus = status => api.patch("/me", { status }).catch(oops);
 function meMenu(anchor) {
-  const set = status => api.patch("/me", { status }).catch(oops);
   menu(anchor, [
-    ...["online", "idle", "dnd", "invisible"].map(s => ({ label: statusName(s), checked: S.me.status === s, run: () => set(s) })), "-",
+    ...["online", "idle", "dnd", "invisible"].map(s => ({ label: statusName(s), checked: S.me.status === s, run: () => setStatus(s) })), "-",
     focusHour() ? { label: "Odağı bitir", icon: "moon-star", run: () => api.del("/me/focus").catch(oops) } : { label: "Odak saati", icon: "moon-star", run: () => focusHours() },
     { label: "Özel durum ve etkinlik", icon: "smile", run: () => statusModal() },
     { label: "Profilimi gör", icon: "user", run: () => openProfile(S.me.id, anchor) },

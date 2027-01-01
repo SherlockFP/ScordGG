@@ -1,4 +1,5 @@
 // Kaydedilenler sayfası: kaydedilen mesajlar, hatırlatıcılar, zamanlanmış mesajlar. Zaman seçimi ve hatırlatma menüsü de buradadır.
+import { touchy } from "../touch.js";
 import * as api from "../api.js";
 import { S, channel, on } from "../store.js";
 import { add, ago, button, busy, confirmBox, empty, field, fill, h, icon, menu, modal, oops, segmented, spinner, timeOf, toast } from "../ui.js";
@@ -149,7 +150,7 @@ function scheduledTab(box) {
     [s.error && h("p.kept-error", { role: "alert" }, s.error), s.content && h("div.kept-text.msg-text", null, format(s.content, { channelId: s.channel_id })), s.attachments.length > 0 && files(s)],
     button("Düzenle", () => editScheduled(s), small), button("Şimdi gönder", busy(async () => { await api.post(`/scheduled/${s.id}/send`); toast("Mesaj gönderildi.", { kind: "ok" }); }), small),
     button("Sil", async () => { if (await confirmBox({ title: "Zamanlanmış mesaj silinsin mi?", body: "Mesaj gönderilmeyecek ve içindeki dosyalar silinecek.", label: "Sil", danger: true })) api.del(`/scheduled/${s.id}`).catch(oops); }, small)))
-    : empty(scene("etkinlik-yok", 170), "Zamanlanmış mesaj yok", "Mesajını yaz, gönder düğmesine sağ tıkla ya da basılı tut; istediğin saatte biz gönderelim."));
+    : empty(scene("etkinlik-yok", 170), "Zamanlanmış mesaj yok", `Mesajını yaz, gönder düğmesine ${touchy() ? "" : "sağ tıkla ya da "}basılı tut; istediğin saatte biz gönderelim.`));
   add(box, list); draw();
   return on("scheduled", draw);
 }

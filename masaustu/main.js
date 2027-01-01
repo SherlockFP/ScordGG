@@ -1,7 +1,7 @@
 // SCORD masaüstü kabuğu: siteyi açar, ekran kaynağını siteye tıklamayla verir. Kararlar core.js içindedir.
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, net, screen, session, shell } = require("electron");
 const fs = require("node:fs"), path = require("node:path");
-const { siteOf, originOf, outside, allowed, isSource, accelerator, onScreen, waiting } = require("./core.js");
+const { discordLogin, siteOf, originOf, outside, allowed, isSource, accelerator, onScreen, waiting } = require("./core.js");
 
 // Windows 11 24H2'de ekran WGC yerine DXGI ile yakalansın: WGC saniyede yaklaşık 60 karede kalıyor. Bu ad yalnızca Chromium 150 ve öncesinde
 // vardır (media/webrtc/webrtc_features.cc), bu yüzden Electron 43'te kalınıyor. Yükseltmeden önce README'deki "Sürüm" bölümünü okuyun.
@@ -118,7 +118,7 @@ function create() {
   win = new BrowserWindow({ ...at, minWidth: 400, minHeight: 500, show: !process.argv.includes(HIDDEN), backgroundColor: "#141519", title: "SCORD", icon: path.join(__dirname, "simge.png"), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, "preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true, additionalArguments: [`--scord-site=${SITE}`, `--scord-surum=${app.getVersion()}`] } });
   if (conf.buyuk && !process.argv.includes(HIDDEN)) win.maximize();
-  const wc = win.webContents, stay = e => { if (originOf(e.url) !== SITE) { e.preventDefault(); openOutside(e.url); } };
+  const wc = win.webContents, stay = e => { if (originOf(e.url) !== SITE && !discordLogin(e.url)) { e.preventDefault(); openOutside(e.url); } };
   wc.on("will-navigate", stay); wc.on("will-redirect", e => { if (e.isMainFrame) stay(e); });
   wc.on("will-attach-webview", e => e.preventDefault());
   wc.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });

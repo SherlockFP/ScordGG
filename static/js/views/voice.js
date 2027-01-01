@@ -262,7 +262,7 @@ export function voiceDock() {
   const notes = h("div.vd-notes", { role: "status" }); let noted = "", beat;
   const drawNotes = () => {
     const lost = lostText(), list = [lost && ["wifi-off", lost, ""], ...watchers()].filter(Boolean), sig = list.map(n => n[0] + n[1]).join(); if (sig === noted) return; noted = sig;
-    fill(notes, list.map(([ic, text, tip]) => h("p", { title: tip }, icon(ic, 14), h("span", null, text))), lost && !S.online && button("Şimdi dene", reconnect, { kind: "small" }));
+    fill(notes, list.map(([ic, text, tip]) => h("p", { title: tip, onclick: () => tip && toast(tip, { title: text, ms: 8000 }) }, icon(ic, 14), h("span", null, text))), lost && !S.online && button("Şimdi dene", reconnect, { kind: "small" }));
   };
   const el = h("section.voice-dock", { hidden: true, "aria-label": "Ses bağlantısı" },
     h("div.vd-top", null, h("div.vd-main", null, status, room), canMini && iconButton("picture-in-picture-2", "Mini pencere", toggleMini), iconButton("phone-off", "Ayrıl", leaveVoice, { class: "vd-leave" })), notes,

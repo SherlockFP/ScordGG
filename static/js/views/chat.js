@@ -15,6 +15,7 @@ import { directDock } from "./direct.js";
 import { gallery } from "./gallery.js";
 import { flame } from "../streaks.js";
 import { arayuz, dress, focusMode, setFocusMode } from "../look.js";
+import { phone } from "../touch.js";
 import { resizer } from "../resize.js";
 import { animate, flip, melt, still } from "../motion.js";
 import { gestures } from "../gestures.js";
@@ -315,7 +316,7 @@ function messageList(channelId, { threadId = null, intro } = {}) {
 
   gestures(msgs, { can: e => canReply(e.m), reply: e => emit("chat:reply", { m: e.m, thread: !!threadId }), react: e => { if (canReact(e.m)) react(e.m, pref("dblReact")); } });
   // Araç çubuğu ve klavye: liste tek dinleyiciyle çalışır
-  msgs.addEventListener("pointerover", e => { const m = e.target.closest(".msg"); if (m && !document.querySelector(".popover")) showToolbar(m); });
+  msgs.addEventListener("pointerover", e => { const m = e.target.closest(".msg"); if (m && !(e.pointerType === "touch" && phone()) && !document.querySelector(".popover")) showToolbar(m); }); // telefonda yeri basılı tutma menüsüdür
   scroller.addEventListener("pointerleave", e => { if (e.pointerType !== "touch" && !document.querySelector(".popover")) hideToolbar(); });
   msgs.addEventListener("contextmenu", e => { const m = e.target.closest(".msg"); if (m && !e.target.closest("a, textarea, .msg-name, .msg-avatar") && !e.defaultPrevented) messageMenu(e, m); });
   scroller.addEventListener("keydown", e => {
@@ -416,7 +417,7 @@ function chatView(id) {
     const top = h("div.thread-root", null, spinner()), tl = messageList(id, { threadId: rootId, intro: () => top }), tb = composer(ch(), { threadId: rootId, onup: tl.editLast });
     const el = h("aside.thread-panel", { "aria-label": "Konu" }, panelHead("Konu", channelName(ch())), tl.el, tb.el);
     openPanel({ kind: "thread", threadId: rootId, el, list: tl, box: tb, destroy() { offs.forEach(f => f()); tl.destroy(); tb.destroy(); } });
-    const show = m => { const e = messageEl(m, { thread: true }); e.addEventListener("pointerenter", () => showToolbar(e)); e.addEventListener("contextmenu", ev => !ev.defaultPrevented && messageMenu(ev, e)); fill(top, e); };
+    const show = m => { const e = messageEl(m, { thread: true }); e.addEventListener("pointerenter", ev => ev.pointerType === "touch" && phone() || showToolbar(e)); e.addEventListener("contextmenu", ev => !ev.defaultPrevented && messageMenu(ev, e)); fill(top, e); };
     const offs = [
       on("message_update", m => m.id === rootId && top.firstChild.m && updateMessage(top.firstChild, m)),
       on("reaction", d => { const e = top.firstChild; if (d.message_id === rootId && e.m) { e.m.reactions = d.reactions; paintReactions(e); } }),

@@ -1,4 +1,5 @@
 // Ayarlar > Sohbet ve çeviri.
+import { touchy } from "../touch.js";
 import { pref, setPref } from "../store.js";
 import { add, button, confirmBox, field, fill, h, icon, iconButton, modal, segmented, select, toast } from "../ui.js";
 import { emojiNode } from "../format.js";
@@ -19,7 +20,7 @@ export function sohbet(el, { card, line, prefToggle }) {
     snippets(card),
     card("Mesajlarda kısayollar", null, face,
       prefToggle("swipeReply", "Kaydırarak yanıtla", "Dokunmatik ekranda mesajı sağa kaydır."),
-      prefToggle("usedFirst", "Sık kullandıklarım menülerde başta", "Sağ tık menülerinde en çok seçtiğin üç eylem öne geçer. Silme gibi geri alınamayanlar yerinde kalır.")),
+      prefToggle("usedFirst", "Sık kullandıklarım menülerde başta", `${touchy() ? "Basılı tutunca açılan" : "Sağ tık"} menülerinde en çok seçtiğin üç eylem öne geçer. Silme gibi geri alınamayanlar yerinde kalır.`)),
     card("Bağlantılar", null,
       prefToggle("autoImages", "Görsel bağlantılarını kendiliğinden aç", "Kapalıyken tıklayınca açılır. Açıkken görselin durduğu site, mesajı gördüğün anda IP adresini öğrenir.")),
     card("Çeviri", "Çeviri yalnızca sen isteyince çalışır ve metin Google'a gönderilir. Mesaj menüsündeki Çevir'i ya da yazma kutusundaki dil düğmesini kullan.",

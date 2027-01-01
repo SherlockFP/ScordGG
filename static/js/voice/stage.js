@@ -3,7 +3,7 @@ import { entrance, named } from "../decor.js";
 import { PERM, S, can, channel, channelName, emit, on, pref, relation, setPref, user, display } from "../store.js";
 import { reconnect, send } from "../socket.js";
 import { GLIDE, animate } from "../motion.js";
-import { avatar, button, duration, empty, fill, h, icon, iconButton, menu, oops, popover, range, segmented } from "../ui.js";
+import { avatar, button, duration, empty, fill, h, icon, iconButton, menu, oops, popover, range, segmented, toast } from "../ui.js";
 import { emojiNode, plain } from "../format.js";
 import { pickEmoji, quickEmojis } from "../emoji.js";
 import { scene } from "../art.js";
@@ -93,7 +93,7 @@ export function lostText() {
 // ── Denetim çubuğu ──
 /** Durumu değişince simgesi yerinde değişen düğme. */
 function control(cls, onclick, more) {
-  const b = h("button.vc", { type: "button", class: cls, onclick });
+  const b = h("button.vc", { type: "button", class: cls, onclick, oncontextmenu: more && (e => { e.preventDefault(); more[1](e); }) });
   const el = more ? h("span.vc-split", null, b, h("button.vc-more", { type: "button", "aria-label": more[0], "data-tip": more[0], onclick: more[1] }, icon("chevron-up", 14))) : b;
   let shown;
   return { el, b, set(ic, label, state = "") {
@@ -116,11 +116,12 @@ export function voiceStage(ch) {
     watch: control("vs-wide", e => watchQueue(e.currentTarget)), music: control("vs-wide", () => openMusic("ekle")), replay: control("vs-wide", e => replayPop(e.currentTarget)), mini: control("vs-wide vs-mid", () => toggleMini()), draw: control("vs-wide", () => toggleBoard()), size: control("vs-wide", () => resize()), full: control("vs-wide", () => fullscreen()),
     more: control("vs-narrow", e => { const at = e.currentTarget; menu(at, [
       { label: V.deaf ? "Sesi aç" : "Sağırlaştır", icon: V.deaf ? "headphones" : "headphone-off", run: toggleDeaf }, { label: "Ses efektleri", icon: "music", run: () => soundboard(at) },
+      ...(!c.screen.el.hidden && !c.screen.el.offsetWidth ? [{ label: V.screen ? "Yayını durdur" : "Ekranını paylaş", icon: V.screen ? "monitor-off" : "monitor-up", run: () => toggleScreen() }, { label: "Yayın ayarları", icon: "sliders-horizontal", run: () => screenPop(at, beginScreen) }] : []),
       { label: "Birlikte izle", icon: "tv", run: () => watchQueue(at) }, { label: "Müzik çal", icon: "disc-3", run: () => openMusic("ekle") }, { label: "Ortam sesleri", icon: "waves", run: () => openAmbience() }, { label: V.replay ? "Ne dedi? Tekrar dinle" : "Ne dedi?", icon: "history", run: () => replayPop(at) }, { label: drawing.open ? "Tahtayı kapat" : "Çizim tahtası", icon: "brush", run: toggleBoard }, { label: el.classList.contains("expanded") ? "Sohbeti göster" : "Sahneyi büyüt", icon: "message-square-text", run: resize }, canMini && { label: "Mini pencere", icon: "picture-in-picture-2", run: toggleMini },
       document.fullscreenEnabled && { label: "Tam ekran", icon: "maximize", run: fullscreen }], { side: "top" }); }),
     leave: control("vc-leave", () => leaveVoice()),
   };
-  c.talk.b.append("Bas konuş");
+  c.screen.el.classList.add("vc-screen"); c.talk.b.append("Bas konuş");
   c.talk.b.setAttribute("aria-label", "Konuşmak için basılı tut");
   c.talk.b.onpointerdown = e => {
     c.talk.b.setPointerCapture(e.pointerId); setPtt(true);
@@ -163,7 +164,7 @@ export function voiceStage(ch) {
     if (notice.dataset.sig !== sig) { notice.dataset.sig = sig; fill(notice, n && [icon(n[0], 16), h("span"), n[2] && button(n[2], n[3], { kind: "small" })]); }
     const line = notice.querySelector("span"); if (line && line.textContent !== (n?.[1] || "")) line.textContent = n[1];
   }
-  const drawInfo = () => { const ms = V.stats.rtt; fill(info, h("span", null, duration((Date.now() - V.since) / 1000)), ms !== null && ms !== undefined ? h("span", null, `${ms} ms`) : V.status === "connected" && states().length < 2 && !ringing() && h("span", null, "Tek başınasın"), V.status !== "connected" && h("span.warn", null, V.status === "connecting" ? "Bağlanıyor…" : "Yeniden bağlanıyor…"), watchers().map(([ic, text, tip]) => h("span.vs-watch", { title: tip }, icon(ic, 14), h("span.ellipsis", null, text)))); if (V.status !== "connected") drawNotice(); };
+  const drawInfo = () => { const ms = V.stats.rtt; fill(info, h("span", null, duration((Date.now() - V.since) / 1000)), ms !== null && ms !== undefined ? h("span", null, `${ms} ms`) : V.status === "connected" && states().length < 2 && !ringing() && h("span", null, "Tek başınasın"), V.status !== "connected" && h("span.warn", null, V.status === "connecting" ? "Bağlanıyor…" : "Yeniden bağlanıyor…"), watchers().map(([ic, text, tip]) => h("span.vs-watch", { title: tip, onclick: () => toast(tip, { title: text, ms: 8000 }) }, icon(ic, 14), h("span.ellipsis", null, text)))); if (V.status !== "connected") drawNotice(); };
 
   // ── Kutucuklar ── konumları hesapla yazılır, öğeler hiç yer değiştirmez: video ve oynatıcı kesilmez
   const states = () => S.voice.get(ch.id) || [];

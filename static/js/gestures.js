@@ -2,6 +2,7 @@
 import { pref } from "./store.js";
 import { icon } from "./ui.js";
 import { animate } from "./motion.js";
+import { EDGE, phone } from "./touch.js";
 
 const BUSY = "a, button, input, textarea, select, video, audio, iframe, [role=slider], .msg-edit, .poll, .md-table, pre, .game";
 /** Nokta gerçekten bir harfin üstünde mi? Öyleyse çift tık sözcük seçer, tepki vermez. */
@@ -29,7 +30,7 @@ export function gestures(list, { react, reply, can }) {
   // Kaydırmayı tarayıcı yapar (touch-action: pan-y): dikey harekette pointercancel gelir, dinleyici listeyi bekletmez.
   list.addEventListener("pointerdown", e => {
     end(false); const m = e.pointerType === "touch" && e.isPrimary && e.target.closest(".msg");
-    if (m && pref("swipeReply") && !e.target.closest("video, iframe, textarea, [role=slider], .md-table, pre") && getSelection().isCollapsed && can(m)) start = { m, x: e.clientX, y: e.clientY };
+    if (m && !(e.clientX <= EDGE && phone() && document.querySelector(".docked")) && pref("swipeReply") && !e.target.closest("video, iframe, textarea, [role=slider], .md-table, pre") && getSelection().isCollapsed && can(m)) start = { m, x: e.clientX, y: e.clientY };
   });
   list.addEventListener("pointermove", e => {
     if (!start || e.pointerType !== "touch") return;

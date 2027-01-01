@@ -39,4 +39,8 @@ h1{font-size:24px;margin:10px 0 0}p{margin:0;max-width:44ch;color:#a9abbd;text-w
 i{width:44px;height:44px;border-radius:50%;border:4px solid #2c2e38;border-top-color:#8b6cff;animation:d 1s linear infinite}@keyframes d{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){i{animation-duration:6s}}</style>
 <i></i><h1>SCORD uyanıyor</h1><p>Site bir süre kullanılmayınca uykuya geçer, uyanması bir dakikayı bulabilir. Hazır olunca kendiliğinden açılır. Uzun sürerse internet bağlantını kontrol et.</p><a href="${site}/">Şimdi dene</a>`);
 
-module.exports = { CANLI, siteOf, originOf, outside, allowed, isSource, accelerator, onScreen, waiting };
+/** Discord'un giriş ve onay sayfaları: yalnızca bunlar uygulamanın içinde açılır. */
+function discordLogin(url) {
+  try { const u = new URL(url); return u.origin === "https://discord.com" && /^\/(oauth2\/|login|register|authorize)/.test(u.pathname); } catch { return false; }
+}
+module.exports = { discordLogin, CANLI, siteOf, originOf, outside, allowed, isSource, accelerator, onScreen, waiting };

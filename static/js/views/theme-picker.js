@@ -1,4 +1,5 @@
 // Tema seçici: gruplar, arama, yıldız, rastgele. Üzerine gelinen ya da odaklanan tema seçilmeden bütün uygulamada görünür.
+import { touchy } from "../touch.js";
 import { on, pref, setPref } from "../store.js";
 import { button, fill, h, icon, iconButton, oops, segmented, toast, toggle } from "../ui.js";
 import { CHARACTERS, PRESETS, THEMES, character, isLight } from "../theme.js";
@@ -31,7 +32,7 @@ export function themePicker(apply, leave) {
     if (id === over) return; over = id; clearTimeout(timer);
     timer = setTimeout(() => { const show = id && id !== activeTheme() ? id : null; tryTheme(show); note.textContent = show ? `Önizleme: ${nameOf(show)}. Kullanmak için tıkla.` : IDLE; }, wait);
   };
-  const IDLE = "Üzerine gelince bütün uygulamada önizlenir, tıklayınca seçilir."; note.textContent = IDLE;
+  const IDLE = touchy() ? "Dokununca seçilir. Göz düğmesi seçmeden uygulamada dener." : "Üzerine gelince bütün uygulamada önizlenir, tıklayınca seçilir."; note.textContent = IDLE;
   const pick = (id, e) => { clearTimeout(timer); over = id; apply(id, e); note.textContent = IDLE; };
 
   const card = ([id, name, hint]) => {

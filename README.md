@@ -144,7 +144,7 @@ node tests/plan.mjs && node tests/ink.mjs && node tests/ambience.mjs
 
 ```bash
 node tests/e2e.cjs && node tests/comfort.cjs && node tests/together.cjs && node tests/effects.cjs
-node tests/e2e.cjs && node tests/comfort.cjs && node tests/music_sim.cjs && node tests/street.cjs
+node tests/e2e.cjs && node tests/comfort.cjs && node tests/music_sim.cjs && node tests/street.cjs && node tests/mobile.cjs
 ```
 
 Hız ölçümü (ağır örnek veri, yavaşlatılmış işlemci):
