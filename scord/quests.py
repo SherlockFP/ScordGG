@@ -38,7 +38,7 @@ _SERVER = "SELECT 1 FROM members WHERE user_id=:uid"
 
 def _game(games: str = "") -> str:
     """Bugün açılıp bitmiş, kişinin oynadığı oyun."""
-    return f"""SELECT 1 FROM messages WHERE kind='game' AND id>=:since AND json_extract(meta, '$.state')='done' {games}
+    return f"""SELECT 1 FROM messages WHERE kind='game' AND id>=:since AND json_extract(meta, '$.state')='done' AND json_extract(meta, '$.bot') IS NULL {games}
                AND EXISTS(SELECT 1 FROM json_each(meta, '$.players') WHERE value=:uid)"""
 
 
@@ -186,7 +186,7 @@ async def quests(me: Me):
 def after(request):
     """app.guard her başarılı değişiklikten sonra çağırır; görev yüzünden asıl istek düşmez."""
     uid, end = getattr(request.state, "uid", None), request.scope.get("endpoint")
-    if not uid or not end:
+    if not uid or not end or getattr(request.state, "bot_game", False):  # botla rövanş görev saymaz
         return
     try:
         if key := SIGNALS.get((end.__module__, end.__name__)):

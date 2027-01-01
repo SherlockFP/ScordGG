@@ -1,8 +1,8 @@
 // Sohbet içi oyun kartları. Kart her güncellemede baştan kurulur; yalnızca son görülenden farklı olan parça canlanır.
 import * as api from "../api.js";
-import { S, channel, dmPeer, display, serverOf, user } from "../store.js";
+import { S, channel, dmPeer, display, named as botName, serverOf, user } from "../store.js";
 import { loadMembers } from "../socket.js";
-import { add, avatar, busy, button, field, fill, h, icon, modal, oops, segmented, select } from "../ui.js";
+import { add, avatar, botTag, busy, button, field, fill, h, icon, modal, oops, segmented, select } from "../ui.js";
 import { confetti } from "../art.js";
 import { go, goChannel } from "../router.js";
 import { fold } from "../emoji.js";
@@ -43,7 +43,7 @@ export function gameCard(m, big = false) {
   seen.set(m.id, structuredClone(g));
   if (seen.size > 300) seen.delete(seen.keys().next().value);
   const live = !!old && old.state !== "done" && g.state === "done";
-  const name = id => id === S.me.id ? "Sen" : display(user(id), sid).name;
+  const name = id => id === S.me.id ? "Sen" : botName(display(user(id), sid));
   const myTurn = g.state === "playing" && mine >= 0 && (g.game === "rps" ? !g.chosen[mine] : g.turn === S.me.id);
   const before = document.querySelector(`.game-card[data-game="${m.id}"]`), key = before?.contains(document.activeElement) ? document.activeElement.dataset.key : keyed?.id === m.id && document.activeElement === document.body ? keyed.key : null;
   const card = h("section.game-card", { class: `${g.game}${myTurn ? " my-turn" : ""}`, dataset: { game: m.id }, "aria-label": `${GAMES[g.game][0]} oyunu` });
@@ -59,7 +59,7 @@ export function gameCard(m, big = false) {
     const id = g.players[i], won = g.winner === id && id;
     return h("div.game-player", { class: [`p${i}`, g.state === "playing" && (g.game === "rps" ? !g.chosen[i] : g.turn === id) && "turn", won && "won"].filter(Boolean).join(" ") },
       id ? h("button.game-face", { type: "button", "data-profile": id, "aria-label": user(id).name }, avatar(user(id), 34)) : h("span.game-seat", null, icon("user-plus", 16)),
-      h("span.ellipsis", null, h("b.ellipsis", null, id ? name(id) : "Boş yer"), h("small", null, g.game === "rps" ? null : won ? "Kazandı" : g.game === "connect4" ? h("i.c4-dot") : i ? ring() : cross(), g.game === "rps" && h("span.g-pips", { "aria-label": `${g.score[i]} el` }, [0, 1, 2].map(n => h("i", { class: n < g.score[i] ? "on" : "" }))))));
+      h("span.ellipsis", null, h("b.ellipsis", null, id ? name(id).replace(/ \(bot\)$/, "") : "Boş yer"), h("small", null, id && botTag(user(id)), g.game === "rps" ? null : won ? "Kazandı" : g.game === "connect4" ? h("i.c4-dot") : i ? ring() : cross(), g.game === "rps" && h("span.g-pips", { "aria-label": `${g.score[i]} el` }, [0, 1, 2].map(n => h("i", { class: n < g.score[i] ? "on" : "" }))))));
   };
   add(card, h("header", null, icon("gamepad-2", 16), h("b.grow", null, GAMES[g.game][0]), g.state === "playing" && mine < 0 && h("span.chip", null, icon("eye", 13), "İzliyorsun")),
     h("div.game-players", null, side(0), h("span.versus", { "aria-hidden": "true" }, g.game === "rps" ? `${g.score[0]} : ${g.score[1]}` : icon("swords", 16)), side(1)), board, h("footer", null, status()));
@@ -125,7 +125,7 @@ export function startGameModal(channelId, opponentId, want = "") {
     const q = search.value.trim().toLocaleLowerCase("tr");
     const found = (people || []).filter(u => `${display(u, s?.id).name} ${u.username}`.toLocaleLowerCase("tr").includes(q)).sort((a, b) => (b.id === opponent) - (a.id === opponent) || (user(a.id).status === "offline") - (user(b.id).status === "offline")).slice(0, 40);
     search.hidden = (people?.length || 0) < 7;
-    fill(list, !q && option(null, h("span.game-seat", null, icon("users", 17)), "Herkese açık", "Kanaldan ilk katılan rakibin olur"), found.map(u => option(u.id, avatar(u, 34, { status: true }), display(u, s?.id).name, `@${u.username}`)), q && !found.length && h("p.muted.sel-none", null, "Kimse bulunamadı."));
+    fill(list, !q && option(null, h("span.game-seat", null, icon("users", 17)), "Herkese açık", "Kanaldan ilk katılan rakibin olur"), found.map(u => option(u.id, avatar(u, 34, { status: true }), botName(display(u, s?.id)), `@${u.username}`)), q && !found.length && h("p.muted.sel-none", null, "Kimse bulunamadı."));
   }
   const cards = h("div.game-cards", { role: "radiogroup", "aria-label": "Oyun" }, Object.entries(opponentId ? GAMES : CHOICES).filter(([k]) => k !== "turnuva" || s).map(([k, [title, text]]) => h("label.game-choice", null, h("input", { type: "radio", name: "oyun", checked: k === game, onchange: () => { game = k; drawExtra(); } }), h("span.game-thumb", { class: k, "aria-hidden": "true" }, thumb(k)), h("b", null, title), h("small", null, text))));
   const extra = h("div.col");

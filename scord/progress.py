@@ -59,7 +59,7 @@ BADGES = {
     "sunucu": (1, "SELECT count(*) FROM servers WHERE owner_id=?1"),
     "gonderi": (1, "SELECT count(*) FROM (SELECT 1 FROM posts WHERE author_id=?1 LIMIT ?2)"),
     "etkinlik": (1, "SELECT count(*) FROM (SELECT 1 FROM events WHERE creator_id=?1 LIMIT ?2)"),
-    "galip": (1, "SELECT count(*) FROM (SELECT 1 FROM messages WHERE kind='game' AND json_extract(meta, '$.winner')=?1 LIMIT ?2)"),
+    "galip": (1, "SELECT count(*) FROM (SELECT 1 FROM messages WHERE kind='game' AND json_extract(meta, '$.winner')=?1 AND json_extract(meta, '$.bot') IS NULL LIMIT ?2)"),
     "mesaj100": (100, f"SELECT count(*) FROM (SELECT 1 {_MINE} LIMIT ?2)"),
     "mesaj1000": (1000, f"SELECT count(*) FROM (SELECT 1 {_MINE} LIMIT ?2)"),
     "seri7": (7, _BEST), "seri30": (30, _BEST), "seri100": (100, _BEST),

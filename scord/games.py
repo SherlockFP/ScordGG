@@ -2,7 +2,7 @@
 import json
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from . import chess, core, db, hub, messages, progress, referee, social, tavla, views
@@ -16,6 +16,7 @@ BEATS = {"tas": "makas", "kagit": "tas", "makas": "kagit"}
 RPS_TARGET = 3
 ENGINES = {"satranc": chess, "tavla": tavla}  # kendi dosyasında kuralı olanlar: begin, move, end, timeout
 finished = []  # oyun bitince çağrılır: fn(kanal, mesaj kimliği, meta)
+changed = []  # oyun kurulunca ve durumu her değişince çağrılır: fn(kanal, mesaj kimliği, meta)
 
 
 def winning_line(board: list, w: int, h: int, k: int, cell: int) -> list[int] | None:
@@ -37,6 +38,8 @@ def _start(ch, me, game: str, players: list, options: dict | None = None, thread
     """options: minutes (kişi başına saat), target (tavlada kaça oynanır), cup ve pace (turnuva maçı)."""
     ready, options = None not in players, options or {}
     meta = {"game": game, "players": players, "state": "playing" if ready else "waiting", "winner": None, "turn": None}
+    if hub.bots.keys() & players:
+        meta["bot"] = True  # rozet, görev ve özet saymaz
     if "cup" in options:
         meta["legacy_author"] = "Turnuva"  # yazarı yoktur: oyuncu kendi maçını silip sonucu bozamasın
     if game in GRID:
@@ -54,6 +57,8 @@ def _start(ch, me, game: str, players: list, options: dict | None = None, thread
         referee.due[msg["id"]] = meta["deadline"]
     for p in players if "cup" not in meta else ():  # turnuva kendisi haber verir
         _notify(p, me["id"], msg["channel_id"], msg["id"], game)
+    for fn in changed:
+        fn(ch, msg["id"], meta)
     return msg
 
 
@@ -83,7 +88,10 @@ def _load(message_id: int, uid: int):
 
 def _save(ch, m, meta) -> dict:
     referee.arm(m["id"], meta)
-    return _write(ch, m, meta)
+    msg = _write(ch, m, meta)
+    for fn in changed:
+        fn(ch, m["id"], meta)
+    return msg
 
 
 def _write(ch, m, meta) -> dict:
@@ -103,8 +111,8 @@ async def new_game(channel_id: int, body: NewGame, me: Me):
     ch, _ = messages.gate(channel_id, me["id"])
     if body.opponent == me["id"]:
         fail(422, "Kendine karşı oynayamazsın.")
-    if body.opponent in hub.bots:
-        fail(422, "Botlar oyun oynamıyor. Gerçek bir rakip seç ya da oyunu herkese açık kur.")
+    if body.opponent in hub.bots and ch["server_id"] not in hub.demo:
+        fail(422, "Botlar yalnızca demo sunucularında oynar.")
     if body.opponent and (not core.can_view(ch, body.opponent) or core.blocked_between(me["id"], body.opponent)):
         fail(422, "Bu kişi burada oynayamaz.")
     return _start(ch, me, body.game, [me["id"], body.opponent or None], body.model_dump())
@@ -112,17 +120,24 @@ async def new_game(channel_id: int, body: NewGame, me: Me):
 
 @api.post("/messages/{message_id}/join")
 async def join(message_id: int, me: Me):
-    m, ch, meta = _load(message_id, me["id"])
-    core.channel(ch["id"], me["id"], core.SEND)
-    if me["id"] in meta["players"]:
+    return sit(message_id, me["id"])
+
+
+def sit(message_id: int, uid: int) -> dict:
+    """Boş yere oturur. Botlar da (bots.py) buradan girer."""
+    m, ch, meta = _load(message_id, uid)
+    core.channel(ch["id"], uid, core.SEND)
+    if uid in meta["players"]:
         fail(409, "Zaten bu oyundasın.")
     if meta["state"] != "waiting":
         fail(409, "Bu oyuna başkası katıldı.")
-    meta["players"][1] = me["id"]
+    meta["players"][1] = uid
     meta["state"] = "playing"
+    if uid in hub.bots:
+        meta["bot"] = True
     _begin(meta, m["id"])
     msg = _save(ch, m, meta)
-    _notify(meta["players"][0], me["id"], ch["id"], m["id"], meta["game"], joined=True)
+    _notify(meta["players"][0], uid, ch["id"], m["id"], meta["game"], joined=True)
     return msg
 
 
@@ -132,23 +147,28 @@ class Move(BaseModel):
 
 @api.post("/messages/{message_id}/move")
 async def move(message_id: int, body: Move, me: Me):
-    m, ch, meta = _load(message_id, me["id"])
-    if me["id"] not in meta["players"]:
+    return make_move(message_id, me["id"], body.move)
+
+
+def make_move(message_id: int, uid: int, what) -> dict:
+    """Kişinin ve botun tek hamle yolu."""
+    m, ch, meta = _load(message_id, uid)
+    if uid not in meta["players"]:
         fail(403, "Bu oyunda değilsin.")
     if meta["state"] != "playing":
         fail(409, "Oyun henüz başlamadı." if meta["state"] == "waiting" else "Bu oyun bitti.")
-    limit(f"move:{me['id']}", 30, 10)
-    side = meta["players"].index(me["id"])
+    limit(f"move:{uid}", 30, 10)
+    side = meta["players"].index(uid)
     if (meta.get("deadline") or core.now()) < core.now():  # hakem henüz uğramadı
         expire(m["id"])
         fail(409, "Süre doldu.")
     referee.charge(meta)
-    if body.move == "pes" and (meta["game"] in ENGINES or meta.get("cup")):
+    if what == "pes" and (meta["game"] in ENGINES or meta.get("cup")):
         meta |= _lost(meta, side, "pes")
     elif engine := ENGINES.get(meta["game"]):
-        engine.move(meta, side, body.move)
+        engine.move(meta, side, what)
     else:
-        (_grid_move if meta["game"] in GRID else _rps_move)(meta, side, body.move)
+        (_grid_move if meta["game"] in GRID else _rps_move)(meta, side, what)
     return settle(ch, m, meta)
 
 
@@ -168,7 +188,7 @@ def settle(ch, m, meta: dict) -> dict:
     """Yeni durumu yazar; oyun bittiyse rozete ve turnuvaya haber verir."""
     msg = _save(ch, m, meta)
     if meta["state"] in ("done", "cancelled"):
-        if meta["state"] == "done" and meta["winner"] != "draw":
+        if meta["state"] == "done" and meta["winner"] != "draw" and not meta.get("bot"):
             progress.check(meta["winner"], "galip")
         for fn in finished:
             fn(ch, m["id"], meta)
@@ -237,8 +257,9 @@ def _rps_move(meta: dict, side: int, pick):
 
 
 @api.post("/messages/{message_id}/rematch")
-async def rematch(message_id: int, me: Me):
+async def rematch(message_id: int, me: Me, request: Request):
     m, ch, meta = _load(message_id, me["id"])
+    request.state.bot_game = bool(meta.get("bot"))
     if me["id"] not in meta["players"]:
         fail(403, "Bu oyunda değilsin.")
     if meta["state"] not in ("done", "cancelled"):

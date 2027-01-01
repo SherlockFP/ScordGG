@@ -1,0 +1,42 @@
+Bot yüzlerinin ve demo sunucusu emojilerinin kaynakları (yuzler.json.xz). Kişi fotoğrafı, marka, oyun ya da film karakteri yoktur.
+Lisanslar 1 Ocak 2027'de kaynağında okundu; yalnızca Lorelei'ninki DiceBear'ın lisans sayfasından ve paketinden (Figma sayfası betiksiz okunamıyor).
+
+CC0 1.0 (kamu malı; atıf gerekmez, yine de teşekkürler): https://creativecommons.org/publicdomain/zero/1.0/
+  peep-*     Open Peeps, Pablo Stanley            https://www.openpeeps.com/
+  defter-*   Notionists, Zoish                    https://heyzoish.gumroad.com/l/notionists
+  cizgi-*    Lorelei, Lisa Wischofsky             https://www.figma.com/community/file/1198749693280469639
+  kisi-*     Jonna                                DiceBear ekibinin kendi çizimleri:
+  piksel-*   Pixel Art        voksel-* Voxel Art  https://www.dicebear.com/licenses/
+  kedi-*     Cats             kopek-*  Dogs       https://github.com/dicebear/styles/blob/main/LICENSE.md
+  ayi-*      Bears            filiz-*  Sprouts
+  yaratik-*  Critters         kil-*    Clay
+  sekil-*    Shape Face       bilye-*  Marbles
+  manzara-*  Landscape        sehir-*  Skyline
+  gezegen-*  Planets
+Çizimler @dicebear/core 11.2.1 (MIT) ve @dicebear/styles 11.2.1 ile üretildi, zemin rengi ve kadraj dışında değiştirilmedi.
+
+MIT: nesne-* ve simge-* (simge-cay ile simge-simit dışında; onlar SCORD'un kendi çizimidir)
+  Fluent Emoji, Microsoft: https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE
+  nesne-* çizimlerine zemin eklendi, hepsi küçültüldü.
+
+MIT License
+
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE

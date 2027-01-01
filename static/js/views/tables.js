@@ -1,8 +1,8 @@
 // Masa oyunları (satranç, tavla) ve turnuva: lazy.js üzerinden, sohbette ilk kart görülünce iner. Kart bir kez kurulur, sonra yerinde güncellenir:
 // taşlar eski yerinden kayar, odak ve sürükleme bozulmaz. Kuralların hepsi sunucudadır; yapılabilecek hamleler meta.legal içinde gelir.
 import * as api from "../api.js";
-import { S, channel, display, on, user } from "../store.js";
-import { add, avatar, busy, button, confirmBox, copy, fill, h, icon, iconButton, menu, modal, oops, toast } from "../ui.js";
+import { S, channel, display, named, on, user } from "../store.js";
+import { add, avatar, botTag, busy, button, confirmBox, copy, fill, h, icon, iconButton, menu, modal, oops, toast } from "../ui.js";
 import { confetti } from "../art.js";
 import { goChannel } from "../router.js";
 import { loadMembers } from "../socket.js";
@@ -34,7 +34,7 @@ export async function mount(el, last) {
 
 function table(el, m0) {
   const id = m0.id, [board, title, ic] = GAMES[m0.meta.game], sid = channel(m0.channel_id)?.server_id;
-  const name = uid => uid === S.me.id ? "Sen" : display(user(uid), sid).name;
+  const name = uid => uid === S.me.id ? "Sen" : named(display(user(uid), sid));
   const big = el.classList.contains("big");
   let g = null, sent = false;
   /** Hamleyi yollar; yanıt gelene dek ikinci hamle gitmez. Hata olursa tahta eski haline döner. */
@@ -68,7 +68,7 @@ function table(el, m0) {
     const uid = g.players[i], won = g.winner === uid && uid, b = bars[i];
     b.el.classList.toggle("turn", g.state === "playing" && g.turn === uid); b.el.classList.toggle("won", !!won);
     fill(b.el, uid ? h("button.game-face", { type: "button", "data-profile": uid, "aria-label": user(uid).name }, avatar(user(uid), 30)) : h("span.game-seat", null, icon("user-plus", 15)),
-      h("span.grow", null, h("b.ellipsis", null, uid ? name(uid) : "Boş yer", won && icon("crown", 14)), h("small.tb-sub", null, view.side(g, i))), g.clock && b.clock);
+      h("span.grow", null, h("b.ellipsis", null, uid ? name(uid).replace(/ \(bot\)$/, "") : "Boş yer", won && icon("crown", 14)), h("small.tb-sub", null, uid && botTag(user(uid)), view.side(g, i))), g.clock && b.clock);
   }
 
   function actions() {

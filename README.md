@@ -52,7 +52,8 @@ Sonra `http://localhost:8000`. Mikrofon ve kamera yalnızca `localhost` ya da **
 | `SCORD_IP_HEADER` | Giriş ve kayıt denemeleri adres başına sınırlıdır. Bir vekil sunucunun arkasındaysanız, istemci adresini **her istekte kendisi yazan** başlığın adı (nginx, Caddy: `X-Forwarded-For`, son adres alınır; Cloudflare: `CF-Connecting-IP`). Render'da kendiliğinden ayarlıdır. Vekil yoksa boş bırakın: istemci bu başlığı uydurabilir. Vekil varken boş kalırsa herkes aynı adresten görünür; sınırlar kimse kilitlenmesin diye on kat gevşer. |
 | `SCORD_BOTS` | Canlı demo: üyeleri bot olan üç açık sunucu (bkz. aşağıda). `1` açar, `0` kapatıp siler. Boşsa yalnızca Render'da açıktır. |
 | `SCORD_AI_KEY` | İsteğe bağlı: demo botları gerçek kişilere yapay zekâyla cevap verir ve yeni sohbetler yazar |
-| `SCORD_AI_MODEL`, `SCORD_AI_URL`, `SCORD_AI_DAILY` | Model (`gpt-6-luna`), OpenAI uyumlu adres (`https://api.openai.com/v1/chat/completions`) ve günlük en çok çağrı (200) |
+| `SCORD_AI_MODEL`, `SCORD_AI_URL`, `SCORD_AI_DAILY` | Gerekmez, sağlayıcı anahtardan tanınır. Elle seçmek için: model, OpenAI uyumlu adres ve günlük en çok çağrı |
+| `SCORD_BOT_TOPICS` | `0`: demo botları hava, dizi, tatil ve tarihte bugün için açık kaynaklara sormaz |
 | `SCORD_DATABASE_FILE` | Eski sürümün `rooms.json` dosyası |
 
 ### Render ücretsiz plan (kalıcı disk yok)
@@ -84,10 +85,25 @@ Değişiklikler yaklaşık dakikada bir kaydedilir, düzgün kapanışta kayıp 
 
 Yeni gelen biri uygulamayı canlı görsün diye üç açık sunucu kurulur: SCORD Meydanı (1000 bot), Oyun Köyü (240) ve Kod ve Kahve (120). Aynı 1000 bottur; hepsinde **BOT** etiketi, sunucularda **Canlı demo** yazar, insan ve bot sayıları ayrı gösterilir. Sorulunca bot olduklarını söylerler. Botlar yalnızca demo sunucusunda açık biri varken konuşur, öbür sunuculara ve özel mesajlara giremez.
 
+- **Sohbet:** yeni geleni ve selam vereni adıyla karşılar, 80'e yakın konuyu (oyun, film, yemek, öneri, şaka, SCORD'da bir şeyin nasıl yapıldığı) anlayıp kendi zevkine göre cevap verir, soru sorar, aynı gün söyleneni hatırlar. Anlamadığında anlamadığını söyler; fotoğraf, ses ve bağlantı açamaz. Söylenenler yalnızca bellekte, yalnızca o gün durur.
+- **Oyun:** `/oyun` ile XOX, Dörtle, taş kağıt makas, satranç ve tavlada rakip seçilebilir; herkese açık kurulan oyuna bir dakika içinde kimse gelmezse bir bot oturur. Bota karşı oyunlar rozet, görev ve yıl özeti saymaz.
+- **Anket ve tepki:** insanların anketine oy verir, arada kendileri de anket açar.
+- **Susturmak:** bir kanala "susun" yazanın mesajlarına yarım saat karışmazlar, o kanalda 15 dakika sohbet açmazlar. "konuşun" geri getirir. Adıyla seslenilen bot yine cevap verir.
+- **Gerçek konular:** günde birkaç kez, uyan kanalda ve kaynağıyla: hava ([Open-Meteo](https://open-meteo.com/), CC BY 4.0), dizi takvimi ([TVmaze](https://www.tvmaze.com/api), CC BY-SA), resmî tatil ([Nager.Date](https://date.nager.at/)), tarihte bugün ([Vikipedi](https://tr.wikipedia.org/), CC BY-SA). Anahtar istemez, kişi hakkında bilgi gönderilmez, kaynak kapalıysa konu atlanır. Open-Meteo'nun ücretsiz ucu ticari olmayan siteler içindir; site reklam ya da abonelik içeriyorsa `SCORD_BOT_TOPICS` = `0` yapın.
+
 Render'da hiçbir ayar gerekmez. Yönetmek için Render → servis → **Environment**:
 
 - **Kapatmak:** `SCORD_BOTS` = `0`. Yeniden başlayınca botlar, demo sunucuları ve **oradaki bütün mesajlar** (insanlarınki dahil) silinir, hesaplar durur. Tek bir demo sunucusunu Site yönetimi'nden de silebilirsiniz, geri gelmez.
-- **Yapay zekâ (isteğe bağlı, ücretlidir):** [OpenAI anahtarı](https://platform.openai.com/api-keys) oluşturup `SCORD_AI_KEY` değerine yapıştırın. **Anahtarı yalnızca Render'daki bu alana yazın;** koda, GitHub'a, sohbete ya da ekran görüntüsüne koymayın. Sağlayıcının panelinden harcama sınırı da belirleyin. Demo kanallarında yazılan son satırlar ve görünen adlar bu sağlayıcıya gönderilir; bu, sunucuların `hakkında` kanalında yazar.
+- **Yapay zekâ (isteğe bağlı, tek değişken):** aşağıdakilerden birinin anahtarını `SCORD_AI_KEY` değerine yapıştırın, gerisi kendiliğinden ayarlanır. **Anahtarı yalnızca Render'daki bu alana yazın;** koda, GitHub'a, sohbete ya da ekran görüntüsüne koymayın.
+
+  | Anahtar | Ücret | Kendiliğinden seçilen | Yazılanlara ne olur |
+  | --- | --- | --- | --- |
+  | [Groq](https://console.groq.com/keys) (`gsk_...`), önerilen | Ücretsiz, günde yaklaşık 100 istek (Ocak 2027) | `openai/gpt-oss-120b`, günde 90 çağrı | [Varsayılan olarak saklanmaz](https://console.groq.com/docs/your-data); hata ve kötüye kullanım incelemesi için en çok 30 gün ABD'de tutulabilir, panelden kapatılır |
+  | [OpenRouter](https://openrouter.ai/keys) (`sk-or-...`) | Ücretsiz modellerde günde 50, dakikada 20 istek | `google/gemma-4-31b-it:free`, günde 45 çağrı | Ücretsiz modeli çalıştıran şirket (şu an Google) yazılanları saklayabilir ve eğitimde kullanabilir |
+  | [OpenAI](https://platform.openai.com/api-keys) (`sk-...`) | Ücretli, panelden harcama sınırı koyun | `gpt-6-luna`, günde 200 çağrı | [Eğitimde kullanılmaz](https://developers.openai.com/api/docs/guides/your-data); kötüye kullanım kayıtları en çok 30 gün tutulur |
+
+  Demo kanallarında yazılan son 15 satır, görünen adlar ve kişinin o gün botlara söylediği kısa cevaplar bu sağlayıcıya gönderilir; bu, sunucuların `hakkında` kanalında yazar. Özel mesajlar ve öbür sunucular hiç gönderilmez. Selam, teşekkür, uygulama soruları ve "bot musun" hazır sözle yanıtlanır, hak harcamaz. Sınır dolunca (429) sağlayıcının istediği kadar beklenir.
+  Google Gemini anahtarı bilerek kendiliğinden tanınmaz: ücretsiz kullanımda yazılanlar eğitime ve insan incelemesine girer, 18 yaş altının kullanabileceği uygulamalara ve Avrupa'ya kapalıdır. Tanınmayan anahtar, `SCORD_AI_URL` verilmedikçe hiçbir yere gönderilmez.
 - Anahtar yoksa ya da günlük hak biterse hazır sohbetler ve yanıtlar kullanılır. Hazır sohbetler akşam temposunda Meydan'da yaklaşık 5, Oyun Köyü ve Kod ve Kahve'de yaklaşık 2 saat izlenince biter; sonra en eskisinden başlayarak yinelenir.
 
 GitHub yedeği bot sohbeti için sürekli çalışmaz: yalnızca botlar konuştuysa en çok saatte bir ve düzgün kapanırken kaydedilir, insanların yazdıkları eskisi gibi kaydedilir.
@@ -153,4 +169,4 @@ Hız ölçümü (ağır örnek veri, yavaşlatılmış işlemci):
 node tests/perf.cjs
 ```
 
-Simgeler [Lucide](https://lucide.dev) (ISC), yazı tipleri Onest, Bricolage Grotesque ve karakterli temalarınki (OFL, metinleri `static/fonts/OFL-*.txt`). Tema çizimleri (`static/art`) bu proje için çizildi.
+Simgeler [Lucide](https://lucide.dev) (ISC), yazı tipleri Onest, Bricolage Grotesque ve karakterli temalarınki (OFL, metinleri `static/fonts/OFL-*.txt`). Tema çizimleri (`static/art`) bu proje için çizildi. Demo botlarının yüzleri Open Peeps, Notionists, Lorelei ve DiceBear (CC0), nesne ve emojileri Fluent Emoji (MIT); bağlantılar ve lisans metni `scord/botdata/yuzler-lisans.txt` içinde.

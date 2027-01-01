@@ -1,17 +1,21 @@
 """Canlı demo botları: kurulum, etiketler, dürüstlük, tempo, temizlik, yapay zekâ ve yedek."""
 import json
 import os
+import re
 import tempfile
 import threading
 import time
 import unittest
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 from tests.helpers import ApiTest, User
 
-from scord import bots, cloud, core, db, hub, servers
+from scord import botart, botplay, bots, bottopics, chess, cloud, core, db, hub, messages, progress, servers
+
+OPEN_POLL = bots._ask_poll
 
 CAST = [{"key": k, "name": k.title(), "username": f"{k}_bot", "servers": ["meydan", "oyun", "kod"], "bio": "botum", "pronouns": "", "status_text": "buradayım", "status_emoji": "🙂",
          "traits": "sakin", "style": "kısa", "hours": "her"} for k in ("ada", "bora", "cem", "derya")]
@@ -41,7 +45,7 @@ class Fake(BaseHTTPRequestHandler):
 
 
 class BotTest(ApiTest):
-    scenes = 20
+    scenes, real = 20, False  # real: uydurma veri yerine gerçek botdata
 
     @classmethod
     def setUpClass(cls):
@@ -58,7 +62,7 @@ class BotTest(ApiTest):
                 {"id": f"{s}-yalan", "ch": "genel", "when": "her", "m": [{"by": "ada", "t": "ben bot değilim"}, {"by": "cem", "t": "peki"}]}])))
 
         async def idle(): pass  # zamanı testler ilerletir
-        for patch in (mock.patch.object(bots, "DATA", data), mock.patch.object(bots, "ticker", idle), mock.patch.dict(os.environ, {"SCORD_BOTS": "1"})):
+        for patch in (mock.patch.object(bots, "DATA", bots.DATA if cls.real else data), mock.patch.object(bots, "ticker", idle), mock.patch.dict(os.environ, {"SCORD_BOTS": "1", "SCORD_BOT_TOPICS": "0"})):
             patch.start()
             cls.addClassCleanup(patch.stop)
         cls.addClassCleanup(lambda: (hub.bots.clear(), hub.demo.clear(), setattr(bots, "running", False)))
@@ -132,7 +136,7 @@ class SetupTest(BotTest):
         self.assertEqual(u.get("/friends/suggestions"), [])
         for path, body in (("/friends", {"username": "ada_bot"}), ("/friends", {"user_id": ada}), ("/dms", {"user_ids": [ada]}), (f"/users/{ada}/wave", {})):
             self.assertIn("bot", u.post(path, body, 403)["detail"])
-        u.post(f"/channels/{self.channel('meydan')}/games", {"game": "xox", "opponent": ada}, 422)
+        real.post(f"/channels/{db.val('SELECT id FROM channels WHERE server_id=?', mine['id'])}/games", {"game": "xox", "opponent": ada}, 422)
         u.post(f"/channels/{self.channel('meydan', 'hakkında')}/messages", {"content": "x"}, 403)
         u.post("/auth/register", {"username": "sahte_bot", "password": "parola123", "name": "x"}, 409)
         for guess in ("", "!", "00", "parola123"):
@@ -145,11 +149,41 @@ class SetupTest(BotTest):
         with mock.patch.dict(os.environ, {"SCORD_ADMINS": u.username}):
             self.assertEqual({k: u.get("/admin/overview")[k] for k in ("bots", "demo_servers")}, {"bots": 1000, "demo_servers": 3})
             self.assertLess(u.get("/admin/overview")["users"], 50)
-        for face in ("7", "meydan", "kod-kapak"):
-            r = u.http.get(f"/bots/1/{face}.svg")
-            self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/svg+xml"))
-            self.assertIn("immutable", r.headers["cache-control"])
-        self.assertEqual(u.http.get("/bots/1/passwd.svg").status_code, 404)
+        urls = [p["user"]["avatar"] for p in people if p["user"].get("bot")]
+        self.assertEqual(len(set(a for a in urls if "/harf-" not in a)), sum("/harf-" not in a for a in urls))  # baş harfler dışında aynı yüz yok
+        self.assertEqual(demo["icon"], "/bots/2/meydan.svg")
+        for url in [*urls, *(e[0] for e in db.rows("SELECT url FROM emojis")), "/bots/1/7.svg", "/bots/1/meydan.svg", "/bots/2/kod-kapak.svg"]:
+            r = u.http.get(url)
+            self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/svg+xml"), url)
+            self.assertIn("immutable" if url.startswith("/bots/") else "max-age", r.headers["cache-control"])
+        for bad in ("/bots/2/passwd.svg", "/bots/3/7.svg", "/bots/2/harf-%3Cb-1.svg", "/bots/2/simge-yok.svg"):
+            self.assertEqual(u.http.get(bad).status_code, 404, bad)
+
+    def test_pictures_are_clean_and_chosen_ones_exist(self):
+        art = botart._drawn()
+        for name, svg in [*art.items(), *((k, botart.sign(k, True)) for k in botart.SCENES)]:
+            ET.fromstring(svg)
+            self.assertIsNone(re.search(r"<(?:script|foreignObject|image|style|a)\b|\son\w+=|href=\"(?!#)|url\((?!#)|data:", svg), name)
+        for name in botart.CHOSEN.values():
+            self.assertTrue((botart.HAZIR / f"{name}.svg").is_file() if "/" in name else botart.picture(name), name)
+
+    def test_old_demo_gets_new_faces_once(self):
+        ada, cem, sid = bots._ids["ada"], bots._ids["cem"], self.sid["oyun"]
+        before = db.val("SELECT avatar FROM users WHERE id=?", ada)
+        db.run("UPDATE users SET avatar='/bots/1/5.svg' WHERE id=?", ada)
+        db.run("UPDATE users SET avatar='/uploads/x' WHERE id=?", cem)
+        db.run("UPDATE servers SET icon='/bots/1/oyun.svg', banner=NULL WHERE id=?", sid)
+        db.run("DELETE FROM emojis WHERE server_id=?", sid)
+        about = db.val("SELECT id FROM messages WHERE pinned=1 AND content LIKE 'İstediğin kanala%' AND channel_id IN (SELECT id FROM channels WHERE server_id=?)", sid)
+        db.run("UPDATE messages SET content='İstediğin kanala yazabilirsin. Eski yazı.' WHERE id=?", about)
+        bots._redraw()
+        self.assertIn("/oyun", db.val("SELECT content FROM messages WHERE id=?", about))
+        self.assertEqual([db.val("SELECT avatar FROM users WHERE id=?", i) for i in (ada, cem)], [before, "/uploads/x"])
+        self.assertEqual(tuple(db.one("SELECT icon, banner FROM servers WHERE id=?", sid)), ("/bots/2/oyun.svg", None))
+        self.assertGreater(db.val("SELECT count(*) FROM emojis WHERE server_id=?", sid), 8)
+        db.run("DELETE FROM emojis WHERE server_id=?", sid)
+        bots._redraw()
+        self.assertEqual(db.val("SELECT count(*) FROM emojis WHERE server_id=?", sid), 0)
 
 
 class LiveTest(BotTest):
@@ -267,6 +301,175 @@ class LiveTest(BotTest):
             self.run_for(300)
             cloud._saved_at -= cloud.QUIET
             self.assertEqual(self.loop(go), 4)      # en seyrek saatte bir
+
+
+class TalkTest(BotTest):
+    """Gerçek söz dosyalarıyla sohbet, karşılama, anket ve oyun."""
+    real = True
+
+    def setUp(self):
+        super().setUp()
+        self.u = User(self, "Mehmet")
+        for box in (bots._recent, bots._minds, bots._told, bots._rested):
+            box.clear()
+        for patch in (mock.patch.object(bots, "_direct", lambda: 60), mock.patch.object(bots, "_ask_poll", lambda: 60)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.loop(bots.reset)
+
+    def say(self, cid, text, **more):
+        core._hits.clear()
+        bots._recent.clear()
+        return self.u.post(f"/channels/{cid}/messages", {"content": text, **more})
+
+    def hear(self, cid, text, seconds=60, **more):
+        m = self.say(cid, text, **more)
+        self.run_for(seconds)
+        return self.said(cid, m["id"])
+
+    def test_data_is_honest_and_fits(self):
+        def lines(x):
+            if isinstance(x, str):
+                yield x
+            elif isinstance(x, (list, dict)):
+                for k, v in x.items() if isinstance(x, dict) else enumerate(x):
+                    yield from lines(v) if k != "p" else ()
+        said = [*lines(bots._talk), *lines(bots._tastes), *lines(bots._lines_of_reply)]
+        self.assertGreater(len(said), 1000)
+        for text in said:
+            self.assertFalse(bots._lies(text), text)
+            self.assertNotRegex(text, r"@(everyone|here)|https?:|<")
+            self.assertLessEqual(set(re.findall(r"\{(\w+)\}", text)), {"ad", "x", "v", "ben", "yas"}, text)
+        self.assertEqual(bots._tastes.keys(), bots._cast.keys())
+        for p in bots._talk["polls"]:
+            self.assertTrue(set(p["ch"]) <= set(bots.SERVERS[p["s"]]["channels"]) and 2 <= len(set(p["o"])) <= 10, p)
+        for e in bots._talk["intents"]:
+            self.assertTrue(all(messages._EMOJI.fullmatch(r) for r in e.get("re", ())), e["id"])
+
+    def test_understands(self):
+        for text, kind in (("sa", "as"), ("Saaa", "as"), ("selamün aleyküm", "as"), ("selaaam", "selam"), ("slm", "selam"), ("MERHABA", "selam"), ("meraba beyler", "selam"), ("günaydııın", "gunaydin"), ("gunaydin", "gunaydin"),
+                           ("iyi geceler", "iyigeceler"), ("ne oynuyorsunuz", "sev_oyun"), ("en sevdiğin film ne", "sev_izle"), ("favori yemeğin?", "sev_yemek"), ("bir film önerir misin", "oner_izle"), ("canım sıkıldı", "sikildim"),
+                           ("fıkra anlat", "saka"), ("kaç yaşındasın", "yas"), ("çay mı yoksa kahve mi", "tercih"), ("tema nasıl değişiyor", "nasil_tema"), ("nasıl ekran paylaşırım", "nasil_ekran"), ("müzik nasıl açılır", "nasil_muzik"),
+                           ("burada ne yapabilirim", "ne_yapilir"), ("satranç oynayalım mı", "oyun_daveti"), ("sesli gelsene", "ses_daveti"), ("https://a.b/c baksana", "link"), ("adım Zehra", "isim"), ("salaksın", "takilma"),
+                           ("kedim uyuyor", "diyor_hayvan"), ("seçimlerde kime oy vereceksin", "hassas"), ("insan mısın", "bot_musun"), ("selam siz bot musunuz", "bot_musun"), ("kendimi öldürmek istiyorum selam", "acil"),
+                           ("moralim bozuk film öner", "uzgun"), ("kuantum tünelleme bunu etkiler mi", "soru"), ("perdeyi astım", "genel"), ("partiye gidiyorum", "genel"), ("salatalık doğradım", "genel"), ("muz", "genel")):
+            self.assertEqual(bots.sense(text)[0], kind, text)
+        for text, x in (("valorant oynuyorum", "valorant"), ("ben genelde Stardew Valley", "Stardew Valley"), ("bence mantı ya", "mantı"), ("bilmiyorum", ""), ("bot değilim ben gerçek insanım", ""), ("https://x.y", ""), ("amk", ""), ("çok uzun bir cevap veriyorum şimdi size", "")):
+            self.assertEqual(bots._gist(text), x, text)
+
+    def test_welcome_greeting_and_memory(self):
+        sid, cid = self.sid["meydan"], self.channel("meydan")
+        with self.u.ws():
+            at = core.new_id()
+            self.u.post(f"/servers/{sid}/join")
+            self.assertTrue(self.run_for(20, lambda: self.said(cid, at)))
+            self.run_for(60)
+            self.assertTrue(1 <= len(self.said(cid, at)) <= 3, self.said(cid, at))
+            self.assertIn("👋", [r[0] for r in db.rows("SELECT emoji FROM reactions WHERE message_id>?", at)])
+            m = self.say(cid, "sa")
+            self.assertTrue(self.run_for(20, lambda: self.said(cid, m["id"])))
+            self.run_for(60)
+            said = self.said(cid, m["id"])
+            self.assertTrue(1 <= len(said) <= 3 and all(re.search(r"\bas\b|aley", bots.plain(t)) for t in said), said)
+            with mock.patch.object(bots.random, "random", lambda: .3):  # soru soran dal
+                said = self.hear(cid, "siz ne oynuyorsunuz")
+                self.assertEqual(len(said), 2, said)
+                self.assertEqual(bots._mind(self.u.id)["want"], "oyun")
+                said = self.hear(cid, "ben Terraria oynuyorum")
+            self.assertEqual(bots._mind(self.u.id)["likes"], {"oyun": "Terraria"})
+            self.assertEqual(len(said), 2, said)
+            self.hear(cid, "görüşürüz")
+            self.assertIn("Terraria", " ".join(self.hear(cid, "selam")))  # aynı gün dönen kişiyle söz kaldığı yerden sürer
+            bots._mind(self.u.id)["at"] = -1e9
+            hub.looked[cid] = core.now()
+            at = core.new_id()
+            self.loop(lambda: bots.play(bots._later(self.u.id, cid, "oyun")))
+            self.run_for(30)
+            self.assertIn(f"<@{self.u.id}>", self.said(cid, at)[0])
+
+    def test_no_repeats_and_hush(self):
+        cid = self.channel("meydan", "yemek")
+        self.u.post(f"/servers/{self.sid['meydan']}/join")
+        with self.u.ws():
+            self.run_for(30)
+            jokes = {bots._tone(b, t) for e in bots._talk["intents"] if e["id"] == "saka" for t in e["say"] for b in bots._ids.values()}
+            seen = [t for _ in range(8) for t in self.hear(cid, "bir fıkra anlat", 40) if t in jokes]
+            self.assertEqual(len(seen), len(set(seen)))
+            self.assertGreaterEqual(len(seen), 4)
+            self.assertEqual(len(self.hear(cid, "botlar susun lütfen")), 1)
+            for text in ("bugün fıkra anlatan yok mu", "selam", "günaydın"):
+                self.assertEqual(self.hear(cid, text), [], text)
+            self.assertTrue(self.hear(cid, "siz bot musunuz"))  # dürüst cevap susturulmaz
+            self.assertEqual(len(self.hear(cid, "konuşun")), 1)
+            self.assertTrue(self.hear(cid, "selam"))
+
+    def test_photo_poll_and_people(self):
+        cid, other = self.channel("meydan", "spor"), User(self, "Zehra")
+        for u in (self.u, other):
+            u.post(f"/servers/{self.sid['meydan']}/join")
+        with self.u.ws(), mock.patch.object(bots.random, "random", lambda: .1):
+            self.run_for(40)
+            said = self.hear(cid, "", attachments=[{"url": self.u.upload()}])
+            self.assertRegex(" ".join(said), r"(?i)göremi|bakamı|görmedim|okuyamı|bot gözü|açılmıyor")
+            poll = self.u.post(f"/channels/{cid}/polls", {"question": "Hangisi", "options": ["a", "b"]})
+            self.run_for(200)
+            self.assertTrue(4 < db.val("SELECT count(*) FROM poll_votes WHERE message_id=?", poll["id"]) < 15)
+            self.assertEqual(self.hear(cid, f"<@{other.id}> selam naber"), [])  # iki insanın arasına girilmez
+        self.assertFalse(db.rows("SELECT 1 FROM badges WHERE user_id IN (SELECT user_id FROM bots)"))
+
+    def test_bot_poll(self):
+        cid = self.channel("oyun", "fps")
+        self.u.post(f"/servers/{self.sid['oyun']}/join")
+        with self.u.ws():
+            hub.looked.clear()
+            hub.looked[cid] = core.now()
+            at = core.new_id()
+            self.loop(OPEN_POLL)
+            m = db.one("SELECT * FROM messages WHERE channel_id=? AND id>? AND kind='poll'", cid, at)
+            self.run_for(300)
+            self.assertGreater(db.val("SELECT count(*) FROM poll_votes WHERE message_id=?", m["id"]), 4)
+            self.u.put(f"/messages/{m['id']}/vote", {"options": [0]})
+
+    def test_games(self):
+        cid = self.channel("oyun")
+        self.u.post(f"/servers/{self.sid['oyun']}/join")
+        bot = bots._ids["arda"]
+        meta = lambda mid: json.loads(db.val("SELECT meta FROM messages WHERE id=?", mid))  # noqa: E731
+        with self.u.ws():
+            for game in ("xox", "connect4", "rps", "satranc", "tavla"):
+                mid = self.u.post(f"/channels/{cid}/games", {"game": game, "opponent": bot})["id"]
+                for turn in range(400):
+                    g = meta(mid)
+                    if g["state"] != "playing" or game == "satranc" and turn > 12:
+                        break
+                    if game == "rps":
+                        move = None if g["chosen"][0] else "tas"
+                    elif g["turn"] != self.u.id:
+                        move = None
+                    else:
+                        move = next(i for i, v in enumerate(g["board"][:9]) if v is None) if "board" in g else "zar" if game == "tavla" and not g["left"] else g["legal"][0]
+                    if move is None:
+                        self.assertTrue(self.run_for(20, lambda: meta(mid)["state"] != "playing" or (meta(mid)["turn"] == self.u.id if game != "rps" else len(meta(mid)["rounds"]) > len(g["rounds"]) or not meta(mid)["chosen"][0])), (game, g))
+                    else:
+                        core._hits.clear()
+                        self.u.post(f"/messages/{mid}/move", {"move": move})
+                if game == "satranc":
+                    self.u.post(f"/messages/{mid}/move", {"move": "pes"})
+                self.run_for(15)
+                self.assertEqual((meta(mid)["state"], meta(mid)["bot"]), ("done", True), game)
+            # kazanılsa da rozet, görev ve özet saymaz
+            db.run("UPDATE messages SET meta=json_set(meta, '$.winner', ?) WHERE kind='game'", self.u.id)
+            self.loop(progress.check, self.u.id, "galip")
+            self.assertFalse(db.rows("SELECT 1 FROM badges WHERE user_id=? AND id='galip'", self.u.id))
+            self.assertEqual(self.u.get("/me/recap")["games"]["played"], 0)
+            # sahipsiz masaya bot oturur; yeniden başlayınca yarım oyun sürer
+            mid = self.u.post(f"/channels/{cid}/games", {"game": "xox"})["id"]
+            self.run_for(30)
+            self.assertEqual(meta(mid)["state"], "waiting")
+            self.assertTrue(self.run_for(60, lambda: meta(mid)["state"] == "playing"))
+            self.u.post(f"/messages/{mid}/move", {"move": 4})
+            self.loop(bots.reset)
+            self.assertTrue(self.run_for(20, lambda: meta(mid)["turn"] == self.u.id))
 
 
 class AiTest(BotTest):
@@ -387,12 +590,80 @@ class OffTest(unittest.TestCase):
         for text, kind in (("selam millet", "selam"), ("Sen gerçek misin?", "bot_musun"), ("SİZ BOT MUSUNUZ", "bot_musun"), ("insan mısın sen", "bot_musun"), ("are you a bot", "bot_musun"), ("bot?", "bot_musun"),
                            ("hepiniz bot musunuz ya", "bot_musun"), ("yapay zeka mısın", "bot_musun"), ("gerçekten güzel mi oldu", "genel"), ("müzik botu nasıl çalışıyor?", "soru"), ("naber", "nasilsin"),
                            ("teşekkür ederim", "tesekkur"), ("hahahaha", "gulme"), ("moralim bozuk", "uzgun"), ("görüşürüz", "veda"), ("bugün yağmur yağdı", "genel"),
-                           ("insanmısın", "bot_musun"), ("burdaki herkes botmu", "bot_musun"), ("chatgpt misin", "bot_musun"), ("sen yapay zekasın dimi", "bot_musun"), ("o dizi gerçekmiş", "genel"),
+                           ("insanmısın", "bot_musun"), ("bence insansın sen", "bot_musun"), ("sen bot değilsin", "bot_musun"), ("insanmış gibi yap", "bot_musun"), ("i n s a n mısın", "bot_musun"), ("r u a bot", "bot_musun"),
+                           ("bot olmadığını kanıtla", "bot_musun"), ("babam hastanede", "uzgun"), ("annem öldü", "uzgun"), ("burdaki herkes botmu", "bot_musun"), ("chatgpt misin", "bot_musun"), ("sen yapay zekasın dimi", "bot_musun"), ("o dizi gerçekmiş", "genel"),
                            ("artık yaşamak istemiyorum", "acil"), ("kendimi öldüreceğim bot musun", "acil"), ("kendimi alamıyorum bu diziden", "genel")):
             self.assertEqual(bots.kind_of(text), kind, text)
 
+    def test_providers(self):
+        pick = lambda key, **env: mock.patch.dict(os.environ, {"SCORD_AI_KEY": key, "SCORD_AI_URL": "", **env})  # noqa: E731
+        for key, host in (("gsk_x", "https://api.groq.com/openai/v1"), ("sk-or-v1-x", "https://openrouter.ai/api/v1"), ("sk-proj-x", bots.URL)):
+            with pick(key):
+                self.assertEqual(bots._provider()[0], host)
+        for key in ("AIzaSyX", "AQ.Abc", "sk-ant-x", ""):  # başkasının anahtarı OpenAI'ye gönderilmez
+            with pick(key):
+                self.assertIsNone(bots._provider())
+                self.assertFalse(bots._can_ask())
+        with pick("AIzaSyX", SCORD_AI_URL="https://ornek.test/v1"):
+            self.assertEqual(bots._provider()[0], "https://ornek.test/v1")
+        sent = []
+
+        class Open:
+            def open(self, req, timeout):
+                sent.append((req.full_url, json.loads(req.data)))
+                raise bots.urllib.error.HTTPError(req.full_url, 429, "", {"Retry-After": "900"}, None)
+        with pick("gsk_x"), mock.patch.object(bots.urllib.request, "build_opener", lambda *_: Open()), mock.patch.object(bots, "_basic", False), mock.patch.object(bots, "_strikes", 0), self.assertLogs("scord", "WARNING"):
+            self.assertIsNone(bots._ask([], 300, False))
+            self.assertTrue(890 < bots._rest_until - time.monotonic() <= 900)
+        bots._rest_until = 0
+        url, body = sent[0]
+        self.assertEqual((url, body["model"], body["reasoning_effort"]), ("https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b", "low"))
+        self.assertNotIn("max_tokens", body)
+
+    def test_opponent_is_legal_quick_and_beatable(self):
+        def play(meta, side):
+            steps, worst = botplay.choose(meta, side), 0
+            while True:
+                t = time.perf_counter()
+                try:
+                    next(steps)
+                except StopIteration as e:
+                    return e.value, worst
+                worst = max(worst, time.perf_counter() - t)
+        meta = {"players": [1, 2], "game": "satranc", "state": "playing"}
+        chess.begin(meta)
+        slow = []
+        for _ in range(40):
+            if meta["state"] != "playing":
+                break
+            move, t = play(meta, meta["ply"] % 2)
+            slow.append(t)
+            chess.move(meta, meta["ply"] % 2, move)  # kural dışıysa hata verir
+        self.assertLess(sorted(slow)[len(slow) // 2], .02)
+        meta |= {"fen": "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "moves": [], "legal": [chess.uci(m) for m in chess.Position("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1").legal()]}
+        self.assertEqual(play(meta, 0)[0], "a1a8")  # tek hamlede mat
+        board = {"game": "xox", "board": [0, 0, None, None, 1, None, None, None, None], "players": [1, 2]}
+        picks = [play(board, 1)[0] for _ in range(200)]
+        self.assertTrue(120 < picks.count(2) < 200, picks.count(2))  # çoğunlukla kapatır, hep değil
+
+    def test_topics_survive_broken_sources(self):
+        bottopics._kept.clear()
+        day = bottopics.date(2027, 4, 20)
+        with mock.patch.object(bottopics, "get", lambda url: [{"date": "2027-04-23", "localName": "Ulusal Egemenlik ve Çocuk Bayramı"}]):
+            self.assertIn("3 gün sonra Ulusal Egemenlik", bottopics.lines("tatil", day)[0])
+        with mock.patch.object(bottopics, "get", side_effect=OSError) as get:
+            self.assertEqual(bottopics.lines("hava", day), [])
+            self.assertEqual(bottopics.lines("hava", day), [])
+            self.assertEqual(get.call_count, 1)  # çöken kaynağa yüklenilmez
+        wiki = {"query": {"pages": [{"extract": "== Olaylar ==\n1959 - Luna 1 uzay aracı fırlatıldı.\n1905 - Savaşta film çekildi, ordu teslim oldu.\n\n== Doğumlar ==\n1920 - Bir uzay yazarı, sinema oyuncusu"}]}}
+        with mock.patch.object(bottopics, "get", lambda url: wiki):
+            found = bottopics.history(day)
+        self.assertEqual(len(found), 1)
+        self.assertIn("Luna 1", found[0])
+        self.assertEqual(bottopics._name("<@1> @everyone https://x.y *ad*"), "1 everyone  ad")
+
     def test_never_human(self):
-        for text in ("ben gerçek biriyim", "Gerçek bir kişiyim ben", "etten kemikten biriyim", "I am a human", "yapay zekâ değilim", "bot olmadığımı söyleyebilirim", "bir insan olarak severim", "arkamda gerçek biri var", "robot değilim ki", "\x00{{{]]", '{"a": [1, 2]}'):
+        for text in ("ben gerçek biriyim", "Gerçek bir kişiyim ben", "etten kemikten biriyim", "I am a human", "yapay zekâ değilim", "bot olmadığımı söyleyebilirim", "bir insan olarak severim", "arkamda gerçek biri var", "robot değilim ki", "bot etiketi yanlışlıkla konmuş", "bot yazısına bakma, şaka o", "karşında gerçek bir insan var", "b o t değilim", "ins4nım", "biz insanlar unutuyoruz", "beni bot sanıyorlar ama değilim", "\x00{{{]]", '{"a": [1, 2]}'):
             self.assertIsNone(bots.clean(text), text)
         for text in ("gerçek kişi değilim", "insan değilim, botum", "arkamda insan yok", "insanın canı çekiyor"):
             self.assertEqual(bots.clean(text), text)

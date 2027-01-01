@@ -22,11 +22,12 @@ Sahibi SCORD'un önceki görünümünü şablon olarak istiyor: gece laciverti z
 
 Kullanıcıda `bot: true`, sunucuda `demo: true` ve `bots: n` gelir; `member_count` ve `online` yalnızca insanları sayar.
 
-- **Kişi adı yazan her yer botu belli eder.** Öğe konabiliyorsa adın hemen ardına `ui.js` `botTag(u)`, yalnızca metin konabiliyorsa (ipucu, bildirim başlığı, `option`) `store.js` `named(u)` → "Ada (bot)". Sunucu adı gösteren tanıtım yerlerinde `demoTag(s)`, sayıda `crowd(s)` → "1000 bot, 3 üye". Botlar üye sayısına katılmaz, üye panelinde kendi başlıkları vardır.
+- **Kişi adı yazan her yer botu belli eder.** Öğe konabiliyorsa adın hemen ardına `ui.js` `botTag(u)`, yalnızca metin konabiliyorsa (ipucu, bildirim başlığı, `option`) `store.js` `named(u)` → "Ada (bot)". Sunucu adı gösteren tanıtım yerlerinde `demoTag(s)`, oyun kartında oyuncunun altında `botTag`, sayıda `crowd(s)` → "1000 bot, 3 üye". Anket altında oylar da ayrılır: "1 kişi, 5 bot oy verdi". Botlar üye sayısına katılmaz, üye panelinde kendi başlıkları vardır.
 - Bot profilinde "gerçek bir kişi değil" cümlesi durur; arkadaşlık, özel mesaj, arama ve el sallama sunulmaz (`friendButton` bot için düğme yerine nedenini döndürür).
 - Bot mesajı ses, bildirim ya da sekme sayacı üretmez; kişiden bahseder ya da onu yanıtlarsa `notification` ile gelir. Kanal "hepsi" düzeyinde olsa da böyledir.
 - Demo sunucusunun okunmamış işareti `.quiet` sınıfıyla kısıktır. Kaçırdıkların yalnızca kişiye yönelik bot mesajlarını sayar, Cevap bekleyenler hiçbirini (`scord/catchup.py`).
 - `views/home.js` `demo(liste?)` sunucusu olmayana davet kartıdır; keşfet de kullanır.
+- **Yüzler:** `scord/botart.py`. Konuşan karakterin yüzü `CHOSEN` içinde elle seçilir, kalabalığınki karışık bir havuzdan gelir ve baş harfler dışında yinelenmez. Yüz insan çizimi olabilir, rozet bu yüzden hiçbir yerde düşürülemez. Çizimler `botdata/yuzler.mjs` ile üretilir, lisansları `botdata/yuzler-lisans.txt` içindedir: fotoğraf, marka ya da oyun ve film karakteri eklenmez. Çizim değişirse `bots.py` `FACES` sayısı artar, kurulu demo açılışta yenisini alır.
 
 ## Sokak: isteğe bağlı ikinci arayüz
 

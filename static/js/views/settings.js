@@ -535,7 +535,7 @@ function hakkinda(el) {
   add(el, h("section.set-card.about", null, art, h("h3", null, "SCORD"), h("p", null, "Arkadaşlarınla yazıştığın, konuştuğun, oynadığın ve paylaştığın yer.")),
     card("Bağlantı", null, line("Sunucu gecikmesi", "Mesajların sunucuya gidip gelme süresi, beş saniyede bir ölçülür.", ping), line("Ses aktarma sunucusu", "Doğrudan bağlantı kurulamayan ağlarda (bazı iş yeri ve mobil ağlar) ses buradan geçer.", h("b", null, S.config.turn ? "Hazır" : "Kurulu değil"))),
     phone() ? phoneCard() : desktopCard(),
-    card("Açık kaynak", "SCORD bu çalışmaları kullanır, emeği geçenlere teşekkürler.", h("div.set-list", null, [["Onest", "Arayüz yazı tipi, SIL Open Font License"], ["Bricolage Grotesque", "Başlık yazı tipi, SIL Open Font License"], ["Lucide", "Simgeler, ISC lisansı"]].map(([a, b]) => h("div.set-item", null, h("div.grow", null, h("b", null, a), h("small", null, b)))))));
+    card("Açık kaynak", "SCORD bu çalışmaları kullanır, emeği geçenlere teşekkürler.", h("div.set-list", null, [["Onest", "Arayüz yazı tipi, SIL Open Font License"], ["Bricolage Grotesque", "Başlık yazı tipi, SIL Open Font License"], ["Lucide", "Simgeler, ISC lisansı"], ["Open Peeps, Notionists, Lorelei ve DiceBear", "Demo botlarının yüzleri: Pablo Stanley, Zoish, Lisa Wischofsky ve DiceBear, CC0 1.0"], ["Fluent Emoji", "Demo botlarının nesne çizimleri ve demo emojileri: Microsoft, MIT lisansı"]].map(([a, b]) => h("div.set-item", null, h("div.grow", null, h("b", null, a), h("small", null, b)))))));
   return on("pong offline ready", draw);
 }
 

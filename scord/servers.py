@@ -128,6 +128,9 @@ def _add_member(server_id: int, user_id: int):
               position=(db.val("SELECT max(position) FROM members WHERE user_id=?", user_id) or 0) + 1)
 
 
+joined = []  # biri sunucuya katılınca çağrılır: fn(sunucu, kişi)
+
+
 def join(s, me):
     sid, uid = s["id"], me["id"]
     if member(sid, uid):
@@ -145,6 +148,8 @@ def join(s, me):
     if ch:
         welcome = (s["welcome"] or "{ad} sunucuya katıldı.").replace("{sunucu}", s["name"]).replace("{ad}", me["name"])
         messages.system_message(ch, welcome, {"event": "join", "user_id": uid}, author_id=uid)
+    for fn in joined:
+        fn(sid, uid)
     return views.server(s, uid)
 
 

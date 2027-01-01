@@ -68,7 +68,7 @@ async def recap(me: Me, period: str = Query("", max_length=7)):
             loved = {"id": m["id"], "channel_id": m["channel_id"], "text": m["content"][:140], "count": r["n"]}
             break
     games = rows("""SELECT json_extract(meta, '$.winner') winner, json_extract(meta, '$.results') results FROM messages WHERE kind='game' AND id>=:a AND id<:b
-                    AND json_extract(meta, '$.state')='done' AND EXISTS(SELECT 1 FROM json_each(meta, '$.players') WHERE value=:uid)""")
+                    AND json_extract(meta, '$.state')='done' AND json_extract(meta, '$.bot') IS NULL AND EXISTS(SELECT 1 FROM json_each(meta, '$.players') WHERE value=:uid)""")
     first_place = lambda g: g["winner"] == uid or any(p["id"] == uid and p["rank"] == 1 for p in json.loads(g["results"] or "[]")) and len(json.loads(g["results"])) > 1  # noqa: E731
     words = rows("SELECT state FROM word_plays WHERE user_id=:uid AND day>=:af AND day<:bf AND state<>'playing'")
     return {

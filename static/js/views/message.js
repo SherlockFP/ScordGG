@@ -299,7 +299,7 @@ function pollCard(m) {
   const rows = m.meta.options.map((o, i) => h("button.poll-opt", { type: "button", role: multi ? "checkbox" : "radio", dataset: { i }, onclick: vote }, h("i.poll-mark", null, icon("check", 13)), h("span.poll-label", null, o), h("span.poll-faces"), h("b.poll-pct"), h("i.poll-bar")));
   el.update = next => {
     m = next;
-    const v = m.meta.votes, voters = new Set(v.flat()).size, top = Math.max(1, ...v.map(x => x.length)), closed = m.meta.closed || (m.meta.closes_at && m.meta.closes_at <= Date.now());
+    const v = m.meta.votes, ids = new Set(v.flat()), voters = ids.size, botVoters = [...ids].filter(id => user(id).bot).length, who = [voters > botVoters && `${voters - botVoters} kişi`, botVoters && `${botVoters} bot`].filter(Boolean).join(", "), top = Math.max(1, ...v.map(x => x.length)), closed = m.meta.closed || (m.meta.closes_at && m.meta.closes_at <= Date.now());
     el.classList.toggle("closed", !!closed); el.classList.toggle("voted", v.flat().includes(S.me.id));
     rows.forEach((r, i) => {
       const n = v[i]?.length || 0, pct = voters ? Math.round(n / voters * 100) : 0;
@@ -308,7 +308,7 @@ function pollCard(m) {
       roll(r.querySelector(".poll-pct"), pct, `%${pct}`); fill(r.querySelector(".poll-faces"), (v[i] || []).slice(-3).map(id => avatar(user(id), 20)));
     });
     const clock = h("span"); if (!closed && m.meta.closes_at) { clock.className = "poll-clock"; clock.tick = () => { if (m.meta.closes_at <= Date.now()) el.update(m); else clock.textContent = `${timeLeft(m.meta.closes_at)} kaldı`; }; clock.tick(); } else if (closed) clock.textContent = "Anket kapandı";
-    fill(foot, h("button.linkish", { type: "button", disabled: !voters, onclick: e => voterList(e.currentTarget, m) }, `${voters} kişi oy verdi`), multi && !closed && h("span", null, "Birden çok seçilebilir"), clock.textContent && clock,
+    fill(foot, h("button.linkish", { type: "button", disabled: !voters, onclick: e => voterList(e.currentTarget, m) }, `${who || "Kimse"} oy ver${voters ? "di" : "medi"}`), multi && !closed && h("span", null, "Birden çok seçilebilir"), clock.textContent && clock,
       !closed && (mine(m) || canModerate(m)) && h("button.linkish", { type: "button", onclick: async () => { if (await confirmBox({ title: "Anketi kapat", body: "Kapanan ankete artık oy verilemez.", label: "Kapat" })) api.post(`/messages/${m.id}/close-poll`).catch(oops); } }, "Anketi kapat"));
   };
   fill(el, h("header", null, icon("chart-column", 18), h("h3", null, m.meta.question)), h("div.poll-opts", { role: multi ? "group" : "radiogroup" }, rows), foot);

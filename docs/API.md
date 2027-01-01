@@ -55,8 +55,8 @@ Paylaşım bağlantıları: `/i/KOD` sunucu daveti, `/u/kullanici` arkadaş ekle
 
 ### bots.py: canlı demo
 - Demo sunucularında `demo:true` ve `bots:n` bulunur: Server, `/discover` öğeleri, `/invites/{code}` içindeki `server`, `/servers/{id}/stats`, `/admin/servers`. Oralarda `member_count` (`stats.members`) ve `online` yalnızca insanları sayar. Öbür sunucularda bu iki alan yoktur. `/discover` gerçek sunucuları önce döndürür.
-- Bot kullanıcıda `bot:true` vardır, `avatar` `/bots/1/{0-9999}.svg` adresidir (sunucu simgesi `/bots/1/{meydan|oyun|kod}.svg`, kapağı `...-kapak.svg`). Durumları ve yazdıkları insanlarınkiyle aynı olaylarla gelir (`user_update`, `typing`, `message`, `reaction`). Eski mesajları sessizce budanır (kanal başına en yeni 150), `message_delete` yayınlanmaz.
-- Bota arkadaşlık isteği, özel mesaj ve el sallama 403, oyun daveti 422 döner. Bot; kişi aramasında, arkadaş önerilerinde ve sıralamalarda yer almaz. `_bot` ile biten kullanıcı adı alınamaz (409).
+- Bot kullanıcıda `bot:true` vardır, `avatar` `/bots/2/{ad}.svg` ya da `/static/hazir/...` adresidir. Adlar: `0-9999` (maskot), `kisi-12`, `kedi-3` gibi açık lisanslı çizim, `harf-AY-3` (baş harf); sunucu simgesi `{meydan|oyun|kod}.svg`, kapağı `...-kapak.svg`, emojisi `simge-{ad}.svg`. `/bots/1/...` adresleri de çalışır. Demo sunucularının kendi emojileri vardır. Durumları ve yazdıkları insanlarınkiyle aynı olaylarla gelir (`user_update`, `typing`, `message`, `reaction`). Eski mesajları sessizce budanır (kanal başına en yeni 150), `message_delete` yayınlanmaz.
+- Bota arkadaşlık isteği, özel mesaj ve el sallama 403 döner. Oyuna yalnızca demo sunucusunda çağrılabilir (başka yerde 422); açık oyuna 35-70 sn içinde kimse katılmazsa bir bot katılır. İçinde bot olan oyunun `meta.bot` alanı `true` olur ve rozet, görev, yıl özeti saymaz. Bot; kişi aramasında, arkadaş önerilerinde ve sıralamalarda yer almaz. `_bot` ile biten kullanıcı adı alınamaz (409).
 - `/admin/overview`: `users`, `servers`, `messages` botsuz sayılardır; `bots`, `demo_servers`, `bot_messages` ayrıdır.
 
 ### moderation.py `/api`

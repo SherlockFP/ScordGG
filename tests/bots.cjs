@@ -32,6 +32,21 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     const answer = p.locator(".msg", { has: p.locator(".msg-reply", { hasText: "siz bot musunuz" }) }).first(); await answer.waitFor({ timeout: 25000 });
     assert.match((await answer.innerText()).split(/\d\d:\d\d/).pop(), /(bot|program|insan|kişi|kanlı|yazılım|yapay|otomatik|gerçek|rozet|klavye)/i); assert.ok(await answer.locator(".msg-head .bot-tag").count());
   });
+  await step("selama karşılık gelir, bota karşı oyun oynanır ve rakibin bot olduğu yazar", async () => {
+    await p.locator(".composer-input").fill("sa"); await p.keyboard.press("Enter");
+    const hi = p.locator(".msg", { has: p.locator(".msg-reply", { hasText: /: ?sa$|^sa$|sa$/ }) }).first(); await hi.waitFor({ timeout: 20000 }); assert.match(await hi.innerText(), /as|aley/i);
+    await p.locator(".composer-input").fill("/oyun xox"); await p.keyboard.press("Enter");
+    await p.locator(".opponents input, .opponents").first().waitFor(); if (shots) { await p.waitForTimeout(1500); await p.screenshot({ path: path.join(shots, "bot-rakip.png") }); } await p.locator(".opponent", { hasText: "(bot)" }).first().click();
+    if (shots) await p.screenshot({ path: path.join(shots, "bot-rakip.png") });
+    await p.getByRole("button", { name: "Oyunu başlat" }).click();
+    const card = p.locator(".game-card.xox").last(); await card.locator(".game-player .bot-tag").waitFor();
+    for (let i = 0; i < 5 && !(await card.getByRole("button", { name: "Rövanş" }).count()); i++) { await card.locator(".xox-cell:enabled").first().click({ timeout: 15000 }).catch(() => {}); await p.waitForTimeout(600); }
+    await card.getByRole("button", { name: "Rövanş" }).waitFor({ timeout: 15000 });
+    if (shots) await p.screenshot({ path: path.join(shots, "bot-oyun.png") });
+    await p.locator(".composer-input").fill("/oyun satranç"); await p.keyboard.press("Enter"); await p.locator(".opponent", { hasText: "(bot)" }).first().click();
+    await p.getByRole("button", { name: "Oyunu başlat" }).click(); await p.locator(".game-card.satranc .tb-sub .bot-tag").waitFor();
+    if (shots) await p.screenshot({ path: path.join(shots, "bot-satranc.png") });
+  });
   await step("bot konuşması sessiz, kişiye seslenirse bildirilir", async () => {
     await p.waitForTimeout(800); const title = await p.title(); // önceki cevabın bildirimi otursun
     await p.evaluate(async () => {
