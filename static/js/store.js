@@ -8,6 +8,7 @@ export const S = {
   streaks: new Map(),    // userId → {count, best, day, my_day, their_day}, bkz. streaks.js
   members: new Map(),    // serverId → Map(userId → Member), ilk ihtiyaçta yüklenir
   voice: new Map(),      // channelId → [VoiceState]
+  places: new Map(),     // userId → {voice, server_id, channel_id}: arkadaşların nerede
   unseen: 0,
   saved: new Set(),      // kaydedilen mesajların kimlikleri
   drafts: [],            // açılışta sunucudaki taslaklar, sonrası drafts.js'te
@@ -51,9 +52,15 @@ export function canSend(ch) {
   return !!(s.perms & PERM.ADMIN) || !ch.send_roles.length || ch.send_roles.some(r => s.my_roles.includes(r));
 }
 
-/** Kartı günceller ve en güncel halini döndürür. */
+/** Görmeme izin verilen yer (scord/nerede.py) → etkinlik. Ses kanalı elle yazılanın önüne geçer, açık sunucu arkasında kalır. */
+function whereIs(id, typed) {
+  const p = S.places.get(id), s = p && S.servers.get(p.server_id), c = p?.channel_id && channel(p.channel_id);
+  if (p?.voice && (c || s || !p.server_id)) return c ? { type: "voice", name: c.name, details: s?.name, channel_id: c.id } : { type: "voice", name: s?.name || "Özel arama", channel_id: null };
+  return typed || (s ? { type: "server", name: s.name, server_id: s.id } : null);
+}
+/** Kartı günceller ve en güncel halini döndürür. typed: kişinin elle yazdığı etkinlik. */
 export function putUser(u) {
-  if (u?.id) S.users.set(u.id, { ...S.users.get(u.id), ...u });
+  if (u?.id) { const next = { ...S.users.get(u.id), ...u }; if ("activity" in u) next.typed = u.activity; next.activity = whereIs(u.id, next.typed); S.users.set(u.id, next); }
   return S.users.get(u?.id) || u;
 }
 export const user = id => S.users.get(id) || { id, name: "Bilinmeyen", username: "?", accent: "#8a8f98", status: "offline", custom: { emoji: "", text: "" } };
@@ -70,7 +77,7 @@ export function display(u, serverId) {
 }
 
 /** Yalnızca metin konabilen yerlerde (ipucu, bildirim başlığı) bot adının yanına yazılır; öğe konabilen yerde ui.js botTag. */
-export const named = u => u.bot ? `${u.name} (bot)` : u.name;
+export const named = u => u.discord ? `${u.name} (Discord${u.bot ? " botu" : ""})` : u.bot ? `${u.name} (bot)` : u.name;
 /** Kaç kişi: botlar her zaman ayrı sayılır. */
 export const crowd = s => `${s.bots ? `${s.bots} bot, ` : ""}${s.member_count} üye`;
 
@@ -111,6 +118,8 @@ export const DEFAULTS = {
   moveLevel: "normal", msgFx: true, wordFx: true, // Hareket yoğunluğu: sade | normal | coskulu; mesaj efektleri ve kutlama sözcükleri (bkz. fx.js)
   decor: true, // başkalarının koleksiyon süsleri görünsün mü (decor.js)
   arayuzSoruldu: false, // Sokak bir kez önerildi mi; seçimin kendisi cihazdadır (look.js arayuz())
+  eklenti: null, eklentiAyar: {}, gifFavs: [], whereabouts: "friends", tz: null, // bkz. kanca.js; eklenti null = hazır "Sade" seçimi; whereabouts: everyone | friends | nobody (sunucu okur)
+  akisSira: "ilgi", gundemKapali: [], // Senin için sekmesi: ilgi | tarih; gösterilmeyen gündem kaynakları (bkz. views/feed-tools.js)
   perfMode: "oto", perfMeter: false, // Performans modu: kapali | oto | acik (bkz. perf.js)
 };
 export const pref = key => S.me?.settings?.[key] ?? DEFAULTS[key];

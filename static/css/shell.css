@@ -83,15 +83,25 @@ body[data-focus] .side-panel.members { display: none; } @media (min-width: 861px
 .demo-card { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 22px; border-radius: var(--card, 16px); background: var(--bg-raise); border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line)); } .demo-card > .grow { flex: 1 1 300px; } .demo-card h2 { margin: 10px 0 6px; font-size: 19px; } .demo-card p { color: var(--text-2); max-width: 62ch; text-wrap: pretty; } .demo-card .btn:not(.primary) { background: var(--active); } .demo-go { display: grid; gap: 8px; flex: 0 1 auto; }
 @media (max-width: 640px) { .demo-go { width: 100%; } .demo-go .btn { min-height: 44px; } }
 
-.auth { background: #101539 url("/static/gece.webp") center / cover; }
-.auth-form { box-shadow: 0 24px 80px #04042080; }
-.auth-error:empty { display: none; }
+/* ── Giriş: yaşayan tablo ── .tablo hep tablonun oranındadır ve ekranı kaplar; üstündeki her şey tablonun yüzdesiyle yerleşir, bu yüzden hiçbir ekran oranında kaymaz. Yalnızca transform ve opacity oynar; pencere arkadayken perf.js durdurur. */
+.auth { background: #0c0d33; } .auth-scene { position: fixed; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
+.tablo { --w: max(100vw, 177.69dvh); position: absolute; left: calc((100% - var(--w)) * .74); top: 50%; width: var(--w); aspect-ratio: 1672 / 941; translate: 0 -50%; background: url("/static/gece.webp") 0 0 / 100%; } .tablo > i { position: absolute; }
+.tablo > :is(.su, .isik) { inset: 0; background: url("/static/art/gece-su-a.svg") 0 0 / 100%; opacity: .5; animation: tb-su calc(4.6s * var(--speed)) ease-in-out infinite alternate; } .tablo > .su.b { background-image: url("/static/art/gece-su-b.svg"); animation-delay: calc(-4.6s * var(--speed)); animation-duration: calc(5.7s * var(--speed)); }
+.tablo > .isik { background-image: url("/static/art/gece-isik-a.svg"); animation: tb-isik calc(3.8s * var(--speed)) ease-in-out infinite alternate; } .tablo > .isik.b { background-image: url("/static/art/gece-isik-b.svg"); animation-duration: calc(5.3s * var(--speed)); animation-delay: calc(-5.3s * var(--speed)); }
+@keyframes tb-su { from { opacity: .08; transform: translateX(-.35%); } to { opacity: 1; transform: translateX(.35%); } } @keyframes tb-isik { from { opacity: .12; } to { opacity: 1; } }
+.tablo > .vapur { left: 34%; top: 37.15%; width: .75%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, #fff3cf 12%, #ffc36b8c 32%, #ff9d5200 70%); animation: tb-vapur calc(95s * var(--speed)) linear infinite; } .tablo > .vapur::after { content: ""; position: absolute; left: 42%; top: 70%; width: 18%; height: 260%; background: linear-gradient(#ffc36b99, #72ffe333 55%, #0000); } @keyframes tb-vapur { from { transform: translateX(0); opacity: 0; } 6%, 94% { opacity: 1; } to { transform: translateX(2950%); opacity: 0; } }
+.tablo > .guverte { left: 19.4%; top: 51.2%; width: 6.6%; height: 4.4%; background: radial-gradient(closest-side, #ffcf7d8c, #ffb05a00); opacity: .35; animation: tb-isik calc(2.9s * var(--speed)) ease-in-out infinite alternate; }
+.tablo > :is(.yama, .kuyruk) { left: 85.167%; top: 67.588%; width: 6.938%; height: 14.24%; background: url("/static/art/gece-yama.webp") 0 0 / 100% 100%; } .tablo > .kuyruk { background-image: url("/static/art/gece-kuyruk.webp"); transform-origin: 79% 16%; animation: tb-kuyruk calc(5.2s * var(--speed)) cubic-bezier(.45, 0, .4, 1) infinite alternate; } @keyframes tb-kuyruk { 0%, 12% { transform: rotate(-4deg); } 60% { transform: rotate(3deg); } 78% { transform: rotate(1deg); } 100% { transform: rotate(4.5deg); } }
+.tablo > .buhar { left: 81.7%; top: 54%; width: 2.9%; height: 6%; background: #cbbcf2; mask: url("/static/art/cay-buhar.svg") 50% / 100% 100% no-repeat; filter: blur(1.5px); opacity: 0; animation: tb-buhar calc(5s * var(--speed)) ease-in-out infinite; } .tablo > .buhar.b { left: 82.1%; animation-delay: calc(-2.5s * var(--speed)); } @keyframes tb-buhar { 0% { transform: translate(0, 42%) scale(.5, .4); opacity: 0; } 35% { opacity: .42; } 100% { transform: translate(-16%, -70%) scale(1.15, 1.25); opacity: 0; } }
+.tablo > .yildiz { left: 58%; top: 3%; width: 8.5%; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #fff, #c9b8ff80 30%, #0000); rotate: -24deg; opacity: 0; animation: tb-yildiz calc(17s * var(--speed)) ease-in calc(3s * var(--speed)) infinite; } @keyframes tb-yildiz { 0% { transform: translateX(0) scaleX(.2); opacity: 0; } 1% { opacity: 1; } 5% { transform: translateX(-170%); opacity: 0; } 100% { transform: translateX(-170%); opacity: 0; } }
+[data-lite] .tablo > i { display: none; }
+
+.auth-form { position: relative; margin-top: 40px; padding-top: 52px; border-color: #b9a2ff3d; box-shadow: 0 30px 90px #04042099, 0 0 0 6px #b9a2ff14; } .auth-form > img { position: absolute; top: -40px; width: 80px; height: 80px; filter: drop-shadow(0 12px 22px #0407209c); }
+.auth-error:empty { display: none; } .auth-form form > div > small { display: block; text-align: center; }
 .auth-form .dc-login { background: #4954cf; color: white; margin-bottom: 6px; }
 .auth-form .dc-login:hover { background: #3842b8; }
-.dc-servers { display: grid; gap: 8px; max-height: 55dvh; overflow-y: auto; }
+.dc-first { display: flex; align-items: center; gap: 16px; } .dc-servers { display: grid; gap: 8px; max-height: 55dvh; overflow-y: auto; }
 .dc-servers .btn { justify-content: space-between; min-width: 0; }
-@media (max-width: 720px) {
-  .auth { background-image: url("/static/gece-small.webp"); align-items: safe center; }
-  .auth-form { padding: 22px 18px; gap: 12px; }
-  .auth-form form { gap: 12px; }
-}
+@media (max-width: 720px) { .auth-form { padding: 50px 18px 20px; gap: 12px; } .auth-form form { gap: 12px; } }
+/* Telefon: tablonun sol yarısı (hilal, kule, cami) üstte kalır, kart altta durur. Yükseklik genişlikten azına inmez: klavye açılınca tablo yeniden ölçeklenmez. */
+@media (max-width: 600px) { .auth { align-items: safe end; padding: 24px 10px 12px; } .tablo { --w: max(293vw, 177.69dvh); left: calc(var(--w) * -.036); top: 0; translate: 0; background: url("/static/gece-dik.webp") 0 0 / 38.278% 100% no-repeat; } .tablo > :is(.yama, .kuyruk, .buhar, .yildiz) { display: none; } }

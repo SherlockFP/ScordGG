@@ -2,6 +2,7 @@
 // [dosya, ad, telefonda ortalanacak yer (%), hareketi, gece ve gün çiziminde yazının altına gelebilecek en koyu ve en açık renk]
 // Son iki alanı node tests/hazir_olc.cjs ölçer; çizim değişince yeniden çalıştırılır.
 export const ZEMIN = [
+  ["gece-bogazi", "Gece Boğazı", 97, null, "#07030d #f73f22", "#68686a #fed793", "webp"],
   ["yagmur", "Camda yağmur", 64, "yagmur", "#15122f #b25c62", "#b4bfd9 #f6f4f3"],
   ["sis-dag", "Sisli dağlar", 70, "sis", "#0c1737 #957685", "#788c94 #fbf9f4"],
   ["neon-sokak", "Neon sokak", 62, null, "#120f27 #b26f27", "#9d99b6 #fcf7f7"],
@@ -18,7 +19,7 @@ export const ZEMIN = [
   ["akiskan", "Akışkan", 50, null, "#18113d #aa6eaa", "#d1bae4 #f7f6ff"],
   ["kagit", "Kâğıt kesiği", 62, null, "#19194a #9d798c", "#9e95c2 #fdfdfd"],
   ["yildiz-haritasi", "Yıldız haritası", 63, null, "#11193d #a97046", "#f8d193 #fbf5e7"],
-].map(([id, name, at, move, gece, gun]) => ({ id, name, at, move, gece: gece.split(" "), gun: gun.split(" ") }));
+].map(([id, name, at, move, gece, gun, ext = "svg"]) => ({ id, name, at, move, gece: gece.split(" "), gun: gun.split(" "), ext })); // tablo tek dosyadır: gündüzü css/hazir.css aydınlatması verir
 const list = text => text.split("|").map(x => { const [id, name] = x.split(":"); return { id, name }; });
 /** Tür → seçenekler. Dosya adları sunucuda klasörden okunur (core.READY); tests/hazir.mjs ikisinin aynı olduğunu denetler. */
 export const READY = {
@@ -28,7 +29,7 @@ export const READY = {
   kanal: list("duyuru:Duyuru|saka:Şaka|oyun:Oyun|muzik:Müzik|film:Film|kitap:Kitap|cizim:Çizim|kamera:Fotoğraf|kod:Kod|robot:Bot|soru:Soru|fikir:Fikir|hedef:Hedef|takvim:Takvim|kahve:Kahve|yemek:Yemek|spor:Spor|kupa:Kupa|pati:Hayvanlar|harita:Gezi|pazar:Alışveriş|roket:Roket|gece:Gece|kalp:Kalp"),
   kapak: list("mor-tepeler:Mor tepeler|gece-sehri:Gece şehri|uzay:Uzay|retro:Retro|deniz-alti:Deniz altı|orman:Orman|kis:Kış|bulutlar:Bulutlar|cicekler:Çiçek tarlası|col:Çölde akşam|kaleler:Kaleler|cay-saati:Çay saati"),
 };
-export const urlOf = (kind, id) => `/static/hazir/${kind}/${id}.svg`;
+export const urlOf = (kind, id) => `/static/hazir/${kind}/${id}.${kind === "zemin" && ZEMIN.find(z => z.id === id)?.ext || "svg"}`;
 
 export const luma = c => { const [r, g, b] = c.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
 export const ratio = (a, b) => { const [x, y] = [luma(a), luma(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };

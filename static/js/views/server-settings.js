@@ -13,6 +13,7 @@ import { serverSounds } from "../voice/soundboard.js";
 import { reports, warnModal } from "./moderation.js";
 import { backup } from "./server-backup.js";
 import { rolePanelModal } from "./role-panel.js";
+import { discord } from "./discord.js";
 import { serverThemeField } from "./server-theme.js";
 import { miniTheme } from "./theme-studio.js";
 export { channelSettings, createChannelModal, createServerFlow, inviteModal };
@@ -30,11 +31,12 @@ const SECTIONS = [
   ["roller", "Roller", "shield", s => s.perms & PERM.MANAGE_ROLES, roles],
   ["uyeler", "Üyeler", "users", s => s.perms & PEOPLE, people],
   ["kanallar", "Kanallar", "hash", s => s.perms & PERM.MANAGE_CHANNELS, channels],
-  ["emojiler", "Emojiler", "smile", s => s.perms & PERM.MANAGE_SERVER, emojis],
+  ["emojiler", "Emoji ve çıkartmalar", "smile", s => s.perms & PERM.MANAGE_SERVER, emojis],
   ["sesler", "Ses ve efektler", "audio-lines", s => s.perms & (PERM.MANAGE_SERVER | PERM.TIMEOUT), serverSounds],
   ["raporlar", "Raporlar", "flag", s => s.perms & PERM.MANAGE_MESSAGES, reports],
   ["yasaklar", "Yasaklar", "ban", s => s.perms & PERM.BAN, ctx => { bans(ctx); ctx.on("member_remove", () => bans(ctx)); }],
   ["koruma", "Otomatik koruma", "shield-check", s => s.perms & PERM.MANAGE_SERVER, automod],
+  ["discord", "Discord köprüsü", "arrow-right-left", s => s.perms & PERM.MANAGE_SERVER, discord],
   ["kayitlar", "Denetim kaydı", "scroll-text", s => s.perms & PERM.MANAGE_SERVER, auditLog],
   ["istatistik", "Bilgiler ve istatistik", "chart-column", () => true, stats],
   ["yedek", "Yedek", "database-backup", s => s.owner_id === S.me.id, backup],
@@ -374,7 +376,8 @@ async function transfer(ctx, u) {
 function channels(ctx) {
   const list = h("div.ch-list");
   add(ctx.el, h("div.row", null, button("Yazı kanalı", () => createChannelModal(ctx.id, "", "text"), { icon: "plus" }), button("Ses kanalı", () => createChannelModal(ctx.id, "", "voice"), { icon: "plus" })),
-    h("p.muted", null, "Oklarla sırala ya da kenar çubuğunda sürükle. Konu, izinler ve yavaş mod dişli simgesindedir."), list);
+    h("p.muted", null, "Oklarla sırala ya da kenar çubuğunda sürükle. Konu, izinler ve yavaş mod dişli simgesindedir."), list,
+    ctx.server.perms & PERM.MANAGE_SERVER && h("div.srv-boxed", null, toggle("Kilitli kanalların adı görünsün", ctx.server.show_locked, v => api.put(`/servers/${ctx.id}/locked`, { show: v }).catch(oops), "Üyeler giremedikleri kanalların yalnızca adını kilit simgesiyle görür. Mesajlar, konu, kimlerin orada olduğu ve yeni mesaj gelip gelmediği görünmez. Kapalıyken bu kanalların varlığı hiç belli olmaz.")));
   const move = busy(async e => {
     const b = e.currentTarget, id = +b.closest("[data-id]").dataset.id, all = groups().flat(), i = all.findIndex(c => c.id === id), to = i + +b.dataset.move;
     const other = all[to], next = all.map(c => ({ id: c.id, category: c.category }));
@@ -397,6 +400,21 @@ function channels(ctx) {
   draw();
 }
 
+// ── Çıkartmalar ──
+const STICKER_MAX = 30;
+function stickerSection(ctx) {
+  const info = h("p.muted", { role: "status" }), grid = h("div.sticker-manage");
+  const draw = () => {
+    const list = ctx.server.stickers || []; info.textContent = `${list.length}/${STICKER_MAX} çıkartma. Üyeler özel mesajda ve başka sunucularda da kullanabilir. Hareketli GIF olur.`;
+    fill(grid, list.map(x => h("figure.emoji-card.big", null, h("img", { src: x.url, alt: "", loading: "lazy" }), h("figcaption.ellipsis", null, x.name), iconButton("trash-2", `${x.name} çıkartmasını sil`, async () => { if (await confirmBox({ title: `${x.name} silinsin mi?`, body: "Eski mesajlarda çıkartmanın yerine kısa bir not görünür.", label: "Sil", danger: true })) api.del(`/stickers/${x.id}`).catch(oops); }, { class: "small" }))));
+  };
+  const more = button("Çıkartma ekle", busy(async () => {
+    for (const file of (await pickFile("image/png,image/jpeg,image/webp,image/gif", true)).slice(0, STICKER_MAX)) await api.post(`/servers/${ctx.id}/stickers`, { name: file.name.replace(/\.[^.]+$/, "").slice(0, 24) || "Çıkartma", url: await uploadImage(file, 320) });
+  }), { icon: "plus" });
+  ctx.on("server_update server_refresh", draw); draw();
+  return h("section.ss-stickers", null, h("h3", null, "Çıkartmalar"), info, h("div.row", null, more), grid);
+}
+
 // ── Emojiler ──
 const EMOJI_MAX = 50;
 const emojiName = file => (file.toLocaleLowerCase("tr").replace(/\.[^.]+$/, "").replace(/[çğışöü]/g, c => ({ ç: "c", ğ: "g", ı: "i", ş: "s", ö: "o", ü: "u" })[c]).normalize("NFD").replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "emoji").padEnd(2, "_");
@@ -405,7 +423,7 @@ function emojis(ctx) {
   const info = h("p.muted", { role: "status" }), stage = h("div.emoji-stage"), grid = h("div.emoji-grid");
   const zone = h("button.emoji-drop", { type: "button", onclick: async () => choose(await pickFile("image/png,image/jpeg,image/webp,image/gif", true)) }, icon("upload", 22), h("b", null, "Görselleri seç ya da buraya bırak"), h("small", null, "PNG, JPG, WebP ya da GIF. Kare görseller en iyi sonucu verir."));
   dropFiles(zone, choose);
-  add(ctx.el, info, zone, stage, grid);
+  add(ctx.el, info, zone, stage, grid, stickerSection(ctx));
   const drop = x => { URL.revokeObjectURL(x.url); staged = staged.filter(y => y !== x); };
   ctx.cleanup(() => staged.forEach(x => URL.revokeObjectURL(x.url)));
   function choose(files) {

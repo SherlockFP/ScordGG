@@ -6,7 +6,7 @@ import { enterServer, loadError } from "./server-modals.js";
 
 const num = n => n.toLocaleString("tr-TR");
 export function siteAdmin(el, { card, close }) {
-  const tiles = h("div.stat-tiles", null, spinner()), list = h("div.set-list", { "aria-live": "polite" }), total = h("small", { role: "status" }), log = h("div.set-list"), older = h("div");
+  const tiles = h("div.stat-tiles", null, spinner()), list = h("div.set-list", { "aria-live": "polite" }), total = h("small", { role: "status" }), log = h("div.set-list"), posts = h("div.rp-list", { "aria-live": "polite" }), older = h("div");
   const tile = (label, value) => h("div.stat-tile", null, h("small", null, label), h("strong", null, value));
   const overview = () => api.get("/admin/overview").then(d => fill(tiles, tile("Hesap", num(d.users)), tile("Çevrimiçi", num(d.online)), tile("Mesaj", num(d.messages)), tile("Dosyalar", fileSize(d.storage)))).catch(e => fill(tiles, loadError(e, overview)));
   let timer, turn = 0;
@@ -35,8 +35,8 @@ export function siteAdmin(el, { card, close }) {
     } catch (e) { oops(e); }
   }
   add(el, h("p.ss-note", null, icon("crown", 18), h("span", null, "Site yöneticisisin. Bütün sunuculara girebilir, onları yönetebilir ve silebilirsin. Özel mesajlar bu yetkinin dışındadır.")),
-    tiles, ...banCards(card, () => { overview(); loadLog(); }), card("Sunucular", null, search, total, list), card("Yönetici kaydı", "Genel yasaklar ve diğer sunuculardaki yönetici işlemleri.", log, older));
-  overview(); load(); loadLog();
+    tiles, ...banCards(card, () => { overview(); loadLog(); }), card("Raporlanan gönderiler", "Akıştaki gönderiler bir sunucuya bağlı olmadığı için raporları buraya düşer.", posts), card("Sunucular", null, search, total, list), card("Yönetici kaydı", "Genel yasaklar ve diğer sunuculardaki yönetici işlemleri.", log, older));
+  overview(); load(); loadLog(); import("./feed-tools.js").then(m => m.postReports(posts)).catch(oops);
   return () => { turn++; clearTimeout(timer); };
 }
 export const isSiteAdmin = () => !!S.me?.site_admin;

@@ -43,6 +43,7 @@ function noise({ at = 0, len = .2, freq = 1000, to, q = 1, type = "bandpass", ga
 }
 /** Karakterli temanın çalgısı. Ezgi değişmez, yalnızca tınısı: hangi olay olduğu yine tanınır. */
 const VOICES = {
+  geceb: (f, at, g, len) => velvet(f, at, g, len),
   bogaz: (f, at, g, len) => { tone(f / 2, { at, len: len * 1.5, gain: g, attack: .03 }); tone(f, { at, len: len * 1.2, gain: g * .4, attack: .02, wobble: [5, 3] }); noise({ at, len: len * 1.6, freq: 500, to: 260, q: .5, gain: g * .18, attack: .08 }); },
   cay: (f, at, g, len) => { for (const [k, v] of [[1, .7], [2.76, .5], [5.4, .22]]) tone(f * k, { at, len: len * 1.5 / Math.sqrt(k), gain: g * v, attack: .001 }); },
   kaset: (f, at, g, len) => { for (const d of [-9, 9]) tone(f, { at, len, gain: g * .36, type: "triangle", detune: d, wobble: [6, 5] }); tone(f / 2, { at, len, gain: g * .5, type: "triangle" }); },

@@ -13,6 +13,7 @@ export const openSettings = call(settings, "openSettings"), statusModal = call(s
 export const openServerSettings = call(server, "openServerSettings"), createServerFlow = call(server, "createServerFlow"), inviteModal = call(server, "inviteModal"), createChannelModal = call(server, "createChannelModal"), channelSettings = call(server, "channelSettings"), enterServer = call(() => import("./views/server-modals.js"), "enterServer");
 export const reportModal = call(reports, "reportModal"), warnModal = call(reports, "warnModal"), openStory = call(stories, "openStory");
 export const openCatchup = call(catchup, "openCatchup"), editImage = call(image, "editImage"), focusHours = call(hours, "focusHours");
+export const bridgePop = call(() => import("./views/discord.js"), "bridgePop");
 export const loadFeed = feed, playEffect = call(effects, "play");
 
 // Biten görevin haberi

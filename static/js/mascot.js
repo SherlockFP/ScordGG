@@ -6,6 +6,7 @@ import { playEffect } from "./lazy.js";
 import { scene, sticker } from "./art.js";
 import { go, registerView } from "./router.js";
 import { topbar } from "./shell.js";
+import { M } from "./music.js";
 
 // ── Gözler ── Ekranda çizim yoksa fare hareketi tek bir uzunluk denetimidir
 const arts = document.getElementsByClassName("art"); let q = 0;
@@ -17,6 +18,9 @@ addEventListener("pointermove", e => {
     for (const [g, x, y] of turns) g.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
   });
 }, { passive: true });
+
+// ── Kulaklık ── Müzik botu çalarken tempo tutar (css/settings.css)
+on("voice:music", () => document.documentElement.toggleAttribute("data-muzik", !!M.state?.playing && !M.hushed));
 
 // ── Kutlama kartı ── Girişi kesmez, kendiliğinden kapanır
 let card = null;

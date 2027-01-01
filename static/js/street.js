@@ -251,7 +251,7 @@ export function street({ root, main, listen }) {
 
   // ── Olaylar ──
   const soon = frame(draw), fit = () => { const tall = innerHeight / scale(); html.dataset.sira = innerWidth <= 860 || tall < 640 ? 1 : tall < 900 ? 2 : 3; soon(); deckSoon(); };
-  listen("ready server_add server_remove server_update server_refresh channel_create channel_update channel_delete channels_order message message_delete read mention prefs dms voice voice:me voice:music relation notification seen scheduled me_update user_update member_update members streak focus-mode", soon);
+  listen("ready server_add server_remove server_update server_refresh channel_create channel_update channel_delete channels_order message message_delete read mention prefs dms voice voice:me voice:music relation notification seen scheduled me_update user_update member_update members streak focus-mode typers", soon);
   listen("voice:level", ({ userId, speaking }) => root.querySelectorAll(`.voice-person[data-id="${userId}"]`).forEach(e => e.classList.toggle("speaking", speaking)));
   listen("voice voice:me voice:watch voice:board-open voice:stage focus-mode channel_delete server_remove", deckSoon);
   listen("prefs", k => k === "zoom" && fit());

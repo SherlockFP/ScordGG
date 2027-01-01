@@ -44,6 +44,26 @@ const server = spawn(process.env.PYTHON || "python", ["-m", "uvicorn", "server:a
     const link = p.getByRole("link", {name:"Kafe"});
     assert.equal(await link.getAttribute("href"), "https://discord.com/channels/123");
     assert.equal(await link.getAttribute("target"), "_blank");
+    // Hesaba bağlama: parola sorulur, onay sayfası sunucudan gelen adrestir; dönüşte sonuç söylenir
+    const open = async (section, query = "") => {
+      await p.goto(url + "/" + query); await p.waitForSelector(".rail");
+      if (section) await p.evaluate(async s => (await import(document.querySelector("script[type=module]").src.replace("main.js", "lazy.js"))).openSettings(s), section);
+    };
+    await p.route("**/api/auth/discord/account", r => r.fulfill({ json: { enabled: true, linked: false } }));
+    await p.route("**/api/auth/discord/link", r => r.request().postDataJSON().password === "deneme1234" ? r.fulfill({ json: { url: url + "/?discord=taken" } }) : r.fulfill({ status: 403, json: { detail: "SCORD parolan yanlış." } }));
+    await open("hesap");
+    await p.getByRole("button", { name: "Bağla", exact: true }).click();
+    const password = p.getByLabel("SCORD parolan");
+    await password.fill("yanlis"); await p.getByRole("button", { name: "Discord'a git" }).click();
+    await p.getByText("SCORD parolan yanlış.").waitFor();
+    await password.fill("deneme1234"); await password.press("Enter");
+    await p.getByText("başka bir SCORD hesabına bağlı").waitFor();
+    await p.getByRole("heading", { name: "Hesabım" }).first().waitFor();
+    assert.equal(new URL(p.url()).search, "");
+    await p.route("**/api/auth/discord/avatar", r => r.fulfill({ status: 410, json: { detail: "Süresi doldu." } }));
+    await open(null, "?discord=new");
+    await p.getByRole("button", { name: "Resmimi getir" }).click();
+    await p.getByText("Süresi doldu.").waitFor();
     assert.deepEqual(errors, []);
     console.log("Discord paneli tamam");
   } finally { await browser.close(); }

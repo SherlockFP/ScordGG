@@ -1,7 +1,7 @@
 """Satırları istemciye giden JSON'a çevirir. Biçimlerin tamamı docs/API.md içinde."""
 import json
 
-from . import cosmetics, db, focus, hub, progress, voice
+from . import cosmetics, db, eklentiler, focus, hub, progress, voice
 from .core import INVITE, MANAGE_MESSAGES, can_view, id_at, id_time, now, perms, is_site_admin
 
 
@@ -50,6 +50,8 @@ def channel(ch, uid: int | None = None) -> dict:
          "owner_id": ch["owner_id"], "last_message_id": ch["last_message_id"], "background": None}
     if ch["server_id"] and (look := db.one("SELECT url, dim FROM channel_looks WHERE channel_id=?", ch["id"])):
         d["background"] = {"url": look["url"], "dim": look["dim"]}
+    d["discord"] = {"guild": dc["guild_name"], "name": dc["dc_name"], "paused": bool(dc["paused"])} if ch["server_id"] and (
+        dc := db.one("SELECT guild_name, dc_name, paused FROM bridges WHERE channel_id=?", ch["id"])) else None
     if ch["kind"] == "voice":
         d["expire"] = db.val("SELECT minutes FROM ephemeral WHERE channel_id=?", ch["id"]) or 0
         d["scene"] = db.val("SELECT scene FROM table_scenes WHERE channel_id=?", ch["id"])
@@ -91,6 +93,7 @@ def server(s, uid: int) -> dict:
             "my_roles": [r[0] for r in db.rows("SELECT role_id FROM member_roles WHERE server_id=? AND user_id=?", sid, uid)],
             "roles": [role(r) for r in db.rows("SELECT * FROM roles WHERE server_id=? ORDER BY position DESC, id", sid)],
             "emojis": [emoji(e) for e in db.rows("SELECT * FROM emojis WHERE server_id=? ORDER BY name", sid)], "voice_rules": sounds.rules(sid),
+            "stickers": eklentiler.stickers(sid), "show_locked": eklentiler.shows_locked(sid), "locked": eklentiler.locked(sid, uid),
             "channels": [channel(c, uid) for c in db.rows("SELECT * FROM channels WHERE server_id=? ORDER BY position, id", sid)
                          if can_view(c, uid)]}
 
@@ -100,6 +103,12 @@ def member(m) -> dict:
     return {"user": user(m["user_id"]), "nick": m["nick"], "joined_at": m["joined_at"], "xp": m["xp"],
             "timeout_until": m["timeout_until"] if m["timeout_until"] > now() else 0,
             "roles": [r[0] for r in db.rows("SELECT role_id FROM member_roles WHERE server_id=? AND user_id=?", m["server_id"], m["user_id"])]}
+
+
+def from_discord(r) -> dict | None:
+    """Köprüden gelen mesajın yazarı (bridge.py): SCORD hesabı yoktur, kartı mesajın kendisindedir."""
+    dc = json.loads(r["meta"]).get("discord") if r["author_id"] is None else None
+    return user(None) | {"username": "discord", "accent": "#5865f2", "discord": True} | dc if dc else None
 
 
 def messages(rs) -> list[dict]:
@@ -112,6 +121,8 @@ def messages(rs) -> list[dict]:
 
     def who(r):
         uid = r["author_id"]
+        if uid is None and (dc := from_discord(r)):
+            return dc
         if uid is None and (name := json.loads(r["meta"]).get("legacy_author")):
             return user(None) | {"name": name}  # eski sürümden aktarılan, sahibi henüz kayıt olmamış mesaj
         if uid not in users:
@@ -121,6 +132,10 @@ def messages(rs) -> list[dict]:
     reacts: dict[int, dict] = {}
     for r in db.rows(f"SELECT * FROM reactions WHERE message_id IN ({marks}) ORDER BY at, emoji, user_id", *ids):
         reacts.setdefault(r["message_id"], {}).setdefault(r["emoji"], []).append(r["user_id"])
+    dc_reacts: dict[int, dict] = {}
+    for r in db.rows(f"SELECT message_id, emoji, count(*) n FROM bridge_reactions WHERE message_id IN ({marks}) AND user_id<>0 GROUP BY 1, 2", *ids):
+        dc_reacts.setdefault(r["message_id"], {})[r["emoji"]] = r["n"]
+        reacts.setdefault(r["message_id"], {}).setdefault(r["emoji"], [])
     votes: dict[int, dict] = {}
     for r in db.rows(f"SELECT * FROM poll_votes WHERE message_id IN ({marks})", *ids):
         votes.setdefault(r["message_id"], {}).setdefault(r["option"], []).append(r["user_id"])
@@ -129,6 +144,7 @@ def messages(rs) -> list[dict]:
     reply_ids = [r["reply_to"] for r in rs if r["reply_to"]]
     replies = {r["id"]: r for r in db.rows(
         f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(reply_ids))})", *reply_ids)} if reply_ids else {}
+    lent = eklentiler.borrowed(rs, reacts)
     out = []
     for r in rs:
         meta = json.loads(r["meta"])
@@ -144,8 +160,8 @@ def messages(rs) -> list[dict]:
                           "attachments": len(json.loads(ref["attachments"]))} if ref
                          else {"id": r["reply_to"], "deleted": True} if r["reply_to"] else None),
             "thread_id": r["thread_id"], "thread": threads.get(r["id"]), "attachments": json.loads(r["attachments"]), "meta": meta,
-            "reactions": [{"emoji": e, "users": u} for e, u in reacts.get(r["id"], {}).items()],
-            "edited_at": r["edited_at"], "pinned": bool(r["pinned"]), "created_at": id_time(r["id"])})
+            "reactions": [{"emoji": e, "users": u} | ({"discord": n} if (n := dc_reacts.get(r["id"], {}).get(e)) else {}) for e, u in reacts.get(r["id"], {}).items()],
+            "edited_at": r["edited_at"], "pinned": bool(r["pinned"]), "created_at": id_time(r["id"])} | ({"emojis": lent[r["id"]]} if r["id"] in lent else {}))
     return out
 
 
@@ -171,7 +187,7 @@ def dms(uid: int) -> list[dict]:
 
 
 def bootstrap(u) -> dict:
-    from . import drafts, music, saved, scheduled  # messages → views döngüsü
+    from . import drafts, music, nerede, saved, scheduled  # messages → views döngüsü
     uid = u["id"]
     servers = [server(s, uid) for s in db.rows(
         "SELECT s.* FROM servers s JOIN members m ON m.server_id=s.id WHERE m.user_id=? ORDER BY m.position, m.joined_at", uid)]
@@ -179,5 +195,5 @@ def bootstrap(u) -> dict:
     seen = [c["id"] for s in servers for c in s["channels"]] + [c["id"] for c in dm_list]
     return {"me": me(u), "servers": servers, "dms": dm_list, "relations": relations(uid), "streaks": progress.streaks(uid),
             "unseen": db.val("SELECT count(*) FROM notifications WHERE user_id=? AND seen=0 AND kind<>'friend_request'", uid),  # istekler relations ile sayılır
-            "voice": {cid: voice.states(cid) for cid in seen if voice.rooms.get(cid)}, "music": music.briefs(seen),
+            "voice": {cid: voice.states(cid) for cid in seen if voice.rooms.get(cid)}, "music": music.briefs(seen), "places": nerede.seen_by(uid),
             "calls": voice.ringing(uid), "saved": saved.ids(uid), "reminders": saved.reminders(uid), "scheduled": scheduled.listing(uid), "drafts": drafts.listing(uid)}

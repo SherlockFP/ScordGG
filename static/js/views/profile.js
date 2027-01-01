@@ -1,6 +1,6 @@
 // Profil kartı, tam profil penceresi ve kişi menüsü.
 import * as api from "../api.js";
-import { PERM, S, can, canSend, channel, display, memberOf, on, pref, relation, user } from "../store.js";
+import { PERM, S, can, canSend, channel, channelName, display, memberOf, on, pref, putUser, relation, user } from "../store.js";
 import { loadMembers, send } from "../socket.js";
 import { add, ago, avatar, botTag, button, busy, confirmBox, copy, fill, h, icon, iconButton, menu, modal, oops, popover, promptBox, range, segmented, serverIcon, spinner, statusName, timeOf, toast, toggle } from "../ui.js";
 import { emojiNode, format } from "../format.js";
@@ -16,6 +16,7 @@ import { badgePage, badgeStrip } from "../badges.js";
 import { streakHint, streakOf } from "../streaks.js";
 import { cardFx, lookOf, named } from "../decor.js";
 import { favItem } from "../favs.js";
+import { acik } from "../kanca.js";
 
 const date = (ms, year = true) => new Date(ms).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: year ? "numeric" : undefined });
 export const birthdayText = md => date(new Date(`2000-${md}T12:00`), false);
@@ -57,8 +58,17 @@ export function friendButton(id, { small = false } = {}) {
   return button(label, busy(run), { icon: ic, kind: small ? `small ${kind && "soft"}` : kind, "data-tip": tip });
 }
 
+/** Saat dilimini paylaşan kişinin yerel saati. */
+function zoneLine(tz) {
+  try {
+    if (!tz) return null;
+    const clock = z => new Date(new Date().toLocaleString("en-US", { timeZone: z })), d = Math.round((clock(tz) - clock()) / 36e5 * 2) / 2;
+    return h("p.pf-line", null, icon("clock", 15), `Orada saat ${new Date().toLocaleTimeString("tr-TR", { timeZone: tz, hour: "2-digit", minute: "2-digit" })}${d ? `, senden ${String(Math.abs(d)).replace(".", ",")} saat ${d > 0 ? "ileride" : "geride"}` : ", seninle aynı"}`);
+  } catch { return null; } // tarayıcının tanımadığı dilim
+}
+
 // ── Profil kartı ──
-const ACTIVITY = { voice: ["volume-2", "Seste"], game: ["gamepad-2", "Oynuyor"], listen: ["music", "Dinliyor"], watch: ["tv", "İzliyor"] };
+const ACTIVITY = { voice: ["volume-2", "Seste"], game: ["gamepad-2", "Oynuyor"], listen: ["music", "Dinliyor"], watch: ["tv", "İzliyor"], server: ["building-2", "Sunucuda"] };
 export const activityMeta = a => ACTIVITY[a.type] || ["activity", "Şu an"];
 
 /** Kart ya da (full) tam profil içeriği → {el, destroy}. close: içinden gezinince kabı kapatır. */
@@ -84,11 +94,11 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
     fill(head,
       h("div.pf-name", null, h("h2", { ...named(shown), "data-text": shown.name }, shown.name), botTag(p), badges.map(([ic, tip]) => h("span.pf-badge", { "data-tip": tip, role: "img", "aria-label": tip }, icon(ic, 15)))),
       h("p.pf-user", { class: self ? "secret" : "" }, "@", p.username, m?.nick && m.nick !== p.name && ` · ${p.name}`, p.pronouns && ` · ${p.pronouns}`),
-      p.bot && h("p.pf-bot", null, "Bu bir SCORD botu, gerçek bir kişi değil.", h("small", null, "Arkadaş eklenemez, özel mesaj ve arama almaz.")),
+      p.bot && h("p.pf-bot", null, "SCORD botu"),
       p.status && h("span.sr-only", null, statusName(p.status)), p.quiet_until > Date.now() && h("p.pf-line", null, icon("moon-star", 15), `Odaklanıyor, bitiş ${timeOf(p.quiet_until)}`));
     const a = p.activity, ch = a?.type === "voice" && channel(a.channel_id);
     fill(live, a && h("div.pf-activity", null, h("span.pf-act-icon", null, icon(activityMeta(a)[0], 20)),
-      h("div.grow", null, h("small", null, activityMeta(a)[1]), h("b.ellipsis", null, a.name), a.details && h("small.ellipsis", null, a.details), a.since && Date.now() - a.since > 60_000 && h("small", null, `${ago(a.since)} önce başladı`), ch && ch.server_id && h("small.ellipsis", null, S.servers.get(ch.server_id)?.name)),
+      h("div.grow", null, h("small", null, activityMeta(a)[1]), h("b.ellipsis", null, a.name), a.details && h("small.ellipsis", null, a.details), a.since && Date.now() - a.since > 60_000 && h("small", null, `${ago(a.since)} önce başladı`)),
       ch && !self && V.channelId !== ch.id && button("Katıl", leave(() => { joinVoice(ch.id); goChannel(ch.id); }), { kind: "small" })));
   };
   const drawTools = () => {
@@ -101,6 +111,11 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
       !blocked && iconButton("phone", "Ara", busy(async () => { await callUser(id); close(); })),
       iconButton("ellipsis", "Daha fazla", e => userMenu(e, id, sid)),
     ]);
+  };
+  const followLine = () => {
+    const box = h("div.pf-follow", null, h("span.grow", null, h("b", null, p.followers), " takipçi", p.follows_me && ", seni takip ediyor"));
+    if (!self) import("./feed-tools.js").then(m => box.append(m.followButton(id, p.following))).catch(oops);
+    return box;
   };
   const drawRoles = () => {
     const s = S.servers.get(sid), m = sid && memberOf(sid, id);
@@ -133,16 +148,19 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
   };
   const about = () => [
     badgeStrip(p.badges || [], () => full ? body.querySelector('[data-value="rozetler"]').click() : leave(() => fullProfile(id, "rozetler"))()),
-    p.bio && h("div.pf-bio", null, format(p.bio)), live, streak, roles,
+    p.bio && h("div.pf-bio", null, format(p.bio)), loaded && !p.bot && relation(id) !== "blocked" && followLine(), live, streak, roles,
     h("div.pf-sec", null, full && h("h3", null, "Bilgiler"),
       p.birthday && h("p.pf-line", null, icon("cake", 15), `Doğum günü ${birthdayText(p.birthday)}`, !self && isToday(p.birthday) && button("Kutla", leave(() => birthdayModal(p, 0)), { kind: "small" })),
-      h("p.pf-line", null, icon("user-round", 15), `${date(p.created_at)} tarihinden beri SCORD'da`)),
+      h("p.pf-line", null, icon("user-round", 15), `${date(p.created_at)} tarihinden beri SCORD'da`),
+      !self && zoneLine(p.tz)),
     !self && noteBox(),
   ];
   const person = (u, sub) => h("button.pf-person", { type: "button", onclick: e => { close(); openProfile(u.id); } }, avatar(user(u.id), 36, { status: true }), h("span.grow", null, h("b.ellipsis", null, u.name), sub));
   const mutual = () => h("div.pf-mutual-all", null,
     h("div.pf-sec", null, h("h3", null, `Ortak arkadaşlar (${p.mutual_friends.length})`), p.mutual_friends.length ? h("div.pf-people", null, p.mutual_friends.map(f => person(f, h("small", null, "@", f.username)))) : h("p.muted", null, "Henüz ortak arkadaşınız yok.")),
-    h("div.pf-sec", null, h("h3", null, `Ortak sunucular (${p.mutual_servers.length})`), p.mutual_servers.length ? h("div.pf-people", null, p.mutual_servers.map(s => h("button.pf-person", { type: "button", onclick: leave(() => openServer(s.id)) }, serverIcon(s, 36), h("b.ellipsis", null, s.name)))) : h("p.muted", null, "Aynı sunucuda değilsiniz.")));
+    h("div.pf-sec", null, h("h3", null, `Ortak sunucular (${p.mutual_servers.length})`), p.mutual_servers.length ? h("div.pf-people", null, p.mutual_servers.map(s => h("button.pf-person", { type: "button", onclick: leave(() => openServer(s.id)) }, serverIcon(s, 36), h("b.ellipsis", null, s.name)))) : h("p.muted", null, "Aynı sunucuda değilsiniz.")),
+    acik("ortakGrup") && h("div.pf-sec", null, h("h3", null, `Ortak gruplar (${groups().length})`), groups().length ? h("div.pf-people", null, groups().map(c => h("button.pf-person", { type: "button", onclick: leave(() => goChannel(c.id)) }, h("span.avatar", { style: { "--size": "36px", "--accent-user": "#8fb7d9" } }, h("b", null, icon("users", 17))), h("b.ellipsis", null, channelName(c))))) : h("p.muted", null, "Birlikte olduğunuz bir grup yok.")));
+  const groups = () => [...S.dms.values()].filter(c => c.kind === "group" && c.members.some(m => m.id === id));
 
   const drawBody = () => {
     if (!full) {
@@ -176,11 +194,12 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
     fill(body, spinner());
     try {
       const [d] = await Promise.all([api.get(`/users/${id}`), sid && loadMembers(sid).catch(() => {})]);
-      p = d; loaded = true; drawTop(); drawRoles(); drawBody();
+      p = { ...d, activity: putUser(d).activity }; loaded = true; drawTop(); drawRoles(); drawBody();
     } catch (e) { fill(body, h("p.muted", null, e.message), button("Tekrar dene", load, { kind: "small" })); }
     onsize();
   };
   offs.push(on("user_update", u => { if (u.id === id) { Object.assign(p, u); drawTop(); } }),
+    on("follow", d => { if (d.id === id) Object.assign(p, d, { id }); }),
     on("relation", d => { if (d.user.id === id) { drawTop(); drawTools(); drawFriend(); drawStreak(); const send = el.querySelector(".pf-send"); if (send) send.hidden = d.kind === "blocked"; } }),
     on("member_update server_update server_refresh", d => { if ((d.server_id || d.id) === sid && loaded) { drawTop(); drawRoles(); } }));
   offs.push(on("streak", drawStreak));

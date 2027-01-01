@@ -32,6 +32,7 @@ export const PRESETS = [
 /** Karakterli temalar: renkleri buradan, biçimi (köşe, kenar, yazı tipi, zemin çizimi, süs) css/themes.css içindeki [data-char="kimlik"] kurallarından gelir.
  *  [kimlik, ad, açıklama, renkler, yazının altına gelebilecek en zor zemin rengi, arama sözcükleri]. */
 export const CHARACTERS = [
+  ["geceb", "Gece Boğazı", "Kulaklıklı kedi, erguvan, çay", "0b0928 120f36 17133f 2a2262 f6f1ff cfc4f3 cf8bff", "#54477f", "istanbul deniz köprü kedi mor lila koyu tablo"],
   ["bogaz", "Boğaz Gecesi", "Koyu su, köprü ışıkları", "06121c 0a1c2b 0b2133 15364d eaf3f9 9fbdd0 f6b95a", "#1d4761", "istanbul deniz vapur köprü lacivert koyu"],
   ["cay", "Çay Bahçesi", "İnce belli, kareli örtü", "ead9bd f5e8d0 fdf6e8 f3e2c6 3b1a12 703f31 b3261e", "#eebb9a", "kırmızı krem açık bardak"],
   ["kaset", "Kaset 90'lar", "Kalın çizgi, düz renk", "ffd05c a9e7dc fffaf0 ffe0ea 1c1433 4b4266 e8346f", "#c9bfd6", "retro müzik neşeli açık sarı nane"],

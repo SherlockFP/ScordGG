@@ -115,7 +115,7 @@ function create() {
   const languages = ["tr", "tr-TR", "en-US"].filter(l => ses.availableSpellCheckerLanguages.includes(l));
   if (languages.length) ses.setSpellCheckerLanguages(languages);
 
-  win = new BrowserWindow({ ...at, minWidth: 400, minHeight: 500, show: !process.argv.includes(HIDDEN), backgroundColor: "#141519", title: "SCORD", icon: path.join(__dirname, "simge.png"), autoHideMenuBar: true,
+  win = new BrowserWindow({ ...at, minWidth: 400, minHeight: 500, show: !process.argv.includes(HIDDEN), backgroundColor: "#060815", title: "SCORD", icon: path.join(__dirname, "simge.png"), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, "preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true, additionalArguments: [`--scord-site=${SITE}`, `--scord-surum=${app.getVersion()}`] } });
   if (conf.buyuk && !process.argv.includes(HIDDEN)) win.maximize();
   const wc = win.webContents, stay = e => { if (originOf(e.url) !== SITE && !discordLogin(e.url)) { e.preventDefault(); openOutside(e.url); } };

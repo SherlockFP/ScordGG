@@ -25,7 +25,9 @@ def on(name):
 
 def announce(uid: int):
     """Kullanıcının kartını (ad, avatar, durum, etkinlik) tanıyanlara yayınlar."""
+    from . import nerede  # nerede → ws döngüsü
     hub.push(hub.acquaintances(uid), "user_update", views.user(uid))
+    nerede.sync(uid)
 
 
 def presence_changed(uid: int):

@@ -16,11 +16,13 @@ import { sendDirect } from "./direct.js";
 import { MUSIC_COMMANDS, musicCommand } from "./music.js";
 import { plain } from "../format.js";
 import { clashOf, readDraft, settle, writeDraft } from "../drafts.js";
+import { toggleGif } from "../favs.js";
 import { EXT, LANGS, codeLang, isLong, loneUrl, tableOf, toMarkdown } from "../paste.js";
 import { formatBar, hideFormat } from "./format-bar.js";
 import { TOGETHER } from "../together.js";
 import { EFFECTS, effectCommand, effectGrid, matchEffects } from "../fx.js";
 import { langName, translate, translating, typingPop } from "./translate.js";
+import { acik, hooks, tint } from "../kanca.js";
 
 const MAX = 4000, MAX_FILES = 10;
 const CODE = /(```[^]*?```|`[^`\n]*`)/;
@@ -70,6 +72,7 @@ export const COMMANDS = [
     await api.patch("/me", { custom: { emoji: e.trim(), text: a.slice(e.length) } }); toast("Durumun güncellendi.", { kind: "ok" });
   } },
   { name: "hatirlat", args: "20 dk not", text: "Kendine hatırlatıcı kur", icon: "alarm-clock", run: (c, a) => remindText(parseWhen(a), a) },
+  { name: "sessiz", args: "mesaj", text: "Bildirim ve ses çıkarmadan gönder", icon: "bell-off" },
   { name: "efekt", args: "konfeti mesaj", text: "Mesajı efektle gönder", icon: "wand-sparkles" },
   { name: "omuz", args: "mesaj", text: "Mesajın sonuna ¯\\_(ツ)_/¯ ekle", icon: "circle-help", say: a => `${a} ${SHRUG}`.trim() },
   { name: "tablo", args: "mesaj", text: `Mesajın sonuna ${TABLE} ekle`, icon: "flame", say: a => `${a} ${TABLE}`.trim() },
@@ -184,11 +187,11 @@ on("ready", async () => { for (const m of [...outbox.values()]) if (m.lost) awai
 addEventListener("beforeunload", e => { if (outbox.size) e.preventDefault(); }); // gönderilmemiş mesaj sayfayla birlikte gitmesin
 
 /** p: {content, reply_to?: Message, thread_id?, files?: [yükleme], attachments?: [yüklenmiş dosya], voice?}. silent: listede bekleyen satır göstermez, hatayı fırlatır. */
-export async function sendMessage(channelId, { content = "", reply_to = null, thread_id = null, files = [], attachments = [], voice, effect, draft = false }, silent = false) {
+export async function sendMessage(channelId, { content = "", reply_to = null, thread_id = null, files = [], attachments = [], voice, effect, hush, draft = false }, silent = false) {
   const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const deliver = async () => {
     const sent = [...attachments, ...await Promise.all(files.map(f => f.ready()))].map(a => ({ url: a.url, w: a.w || undefined, h: a.h || undefined }));
-    return api.post(`/channels/${channelId}/messages`, { content, reply_to: reply_to?.id, thread_id, attachments: sent, nonce, voice, effect, draft });
+    return api.post(`/channels/${channelId}/messages`, { content, reply_to: reply_to?.id, thread_id, attachments: sent, nonce, voice, effect, silent: hush || undefined, draft });
   };
   if (silent) return deliver();
   const m = { id: `p${nonce}`, nonce, channel_id: channelId, thread_id, author: user(S.me.id), content, kind: voice ? "voice" : "text", reply_to: reply_to && { ...reply_to, attachments: reply_to.attachments.length }, attachments: files.map(f => ({ url: f.preview, name: f.file.name, size: f.file.size, type: f.file.type || "application/octet-stream", w: f.w, h: f.h })), meta: { ...voice, ...(effect && { effect }) }, reactions: [], thread: null, pinned: false, edited_at: null, created_at: Date.now(), pending: true };
@@ -212,7 +215,7 @@ function uploadItem(file, onchange) {
     const done = () => { const w = el.naturalWidth || el.videoWidth, hgt = el.naturalHeight || el.videoHeight; if (w && w <= 1e4 && hgt <= 1e4) Object.assign(item, { w, h: hgt }); resolve(); };
     el.onload = el.onloadedmetadata = el.onerror = done; setTimeout(done, 4000); el.src = item.preview;
   });
-  item.ready = () => item.task ||= Promise.all([api.photo(file).then(f => api.upload(f, p => { item.p = p; item.onprogress?.(); onchange?.(); })), measure()])
+  item.ready = () => item.task ||= Promise.all([api.photo(file).then(f => api.upload(acik("dosyaAdi") && !/^sesli-mesaj\./.test(f.name) ? new File([f], `${crypto.randomUUID().slice(0, 8)}${/\.[a-z0-9]{1,8}$/i.exec(f.name)?.[0] || ""}`, { type: f.type }) : f, p => { item.p = p; item.onprogress?.(); onchange?.(); })), measure()])
     .then(([up]) => { item.p = 1; item.error = null; onchange?.(); return { ...up, w: item.w, h: item.h }; }).catch(e => { item.task = null; item.error = e.message; onchange?.(); throw e; });
   item.ready().catch(() => {});
   return item;
@@ -236,12 +239,16 @@ function pollModal(channelId, question = "") {
 }
 
 // ── Emoji, çıkartma, GIF ──
-function stickerPane(pick) { return { el: h("div.sticker-grid", null, STICKERS.map(s => h("button", { type: "button", "aria-label": s.label, "data-tip": s.label, onclick: () => pick(`<sticker:${s.id}>`) }, sticker(s.id, 84)))) }; }
+function stickerPane(pick) { const own = [...S.servers.values()].filter(s => s.stickers?.length); return { el: h("div.sticker-pane", null, own.map(s => [h("h4", null, s.name), h("div.sticker-grid", null, s.stickers.map(x => h("button", { type: "button", "aria-label": `${x.name}, ${s.name}`, "data-tip": x.name, onclick: () => pick(`<sticker:s${x.id}>`) }, h("img", { src: x.url, alt: "", width: 84, height: 84, loading: "lazy" }))))]), own.length > 0 && h("h4", null, "SCORD"), h("div.sticker-grid", null, STICKERS.map(s => h("button", { type: "button", "aria-label": s.label, "data-tip": s.label, onclick: () => pick(`<sticker:${s.id}>`) }, sticker(s.id, 84))))) }; }
 function gifPane(pick) {
   const grid = h("div.gif-grid"), q = h("input.input", { type: "search", placeholder: "GIPHY'de ara", "aria-label": "GIF ara" }); let timer, turn = 0;
+  const own = () => acik("favoriGif") && !q.value.trim() ? pref("gifFavs") : [];
+  const tile = (g, kept) => h("div.gif-item", null, h("button", { type: "button", "aria-label": g.title || "GIF", onclick: () => pick(g.url) }, h("img", { src: g.preview || g.url, alt: "", loading: "lazy", referrerPolicy: "no-referrer" })),
+    acik("favoriGif") && iconButton(kept || pref("gifFavs").includes(g.url) ? "star-off" : "star", kept || pref("gifFavs").includes(g.url) ? "Favorilerden çıkar" : "Favorilere ekle", () => { toggleGif(g.url); load(); }, { class: "small" }));
   const load = async () => {
+    if (!S.config.gifs) { q.hidden = true; return fill(grid, own().map(u => tile({ url: u }, true))); }
     const mine = ++turn; fill(grid, Array.from({ length: 6 }, (_, i) => h("div.skeleton", { style: { height: `${90 + i % 3 * 30}px` } })));
-    try { const list = await api.get("/gifs", { q: q.value.trim() }); if (mine === turn) fill(grid, list.length ? list.map(g => h("button", { type: "button", "aria-label": g.title, onclick: () => pick(g.url) }, h("img", { src: g.preview, alt: "", loading: "lazy" }))) : h("p.ep-none", null, "Sonuç çıkmadı.")); }
+    try { const list = await api.get("/gifs", { q: q.value.trim() }); if (mine === turn) fill(grid, own().map(u => tile({ url: u }, true)), list.length ? list.filter(g => !own().includes(g.url)).map(g => tile(g)) : h("p.ep-none", null, "Sonuç çıkmadı.")); }
     catch (e) { if (mine === turn) fill(grid, h("div.ep-none", null, e.message, button("Tekrar dene", load, { kind: "small" }))); }
   };
   q.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
@@ -251,7 +258,7 @@ function expressions(anchor, tab, onemoji, onsend) {
   const body = h("div.expr-body"); let pane, pop;
   const send = v => { pop.close(); onsend(v); };
   const show = t => { pane?.destroy?.(); pane = t === "emoji" ? emojiPanel({ onpick: (v, keep) => { onemoji(v); if (!keep) pop.close(); } }) : t === "sticker" ? stickerPane(send) : gifPane(send); fill(body, pane.el); pane.start?.(); };
-  const head = segmented([["emoji", "Emoji"], ["sticker", "Çıkartma"], ...(S.config.gifs ? [["gif", "GIF"]] : [])], tab, show, "İfade türü");
+  const head = segmented([["emoji", "Emoji"], ["sticker", "Çıkartma"], ...(S.config.gifs || acik("favoriGif") && pref("gifFavs").length ? [["gif", "GIF"]] : [])], tab, show, "İfade türü");
   pop = popover(anchor, h("div.expr-tabs", null, head, body), { side: "top", class: "expr", onclose: () => pane?.destroy?.() });
   show(tab);
   return pop;
@@ -299,7 +306,7 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   const text = textInput(id, { label: title, placeholder: title, commands, onsubmit: submit, onup, onescape: () => { if (!offer.hidden) hideOffer(); else if (reply) setReply(null); else text.input.blur(); }, onchange(typed) {
     const v = text.input.value;
     sync();
-    if (typed && v && !v.startsWith("/") && Date.now() - lastTyping > 4000) { lastTyping = Date.now(); send("typing", { channel_id: id, thread_id: threadId }); }
+    if (typed && v && !v.startsWith("/") && Date.now() - lastTyping > 4000 && !acik("sessizYazma")) { lastTyping = Date.now(); send("typing", { channel_id: id, thread_id: threadId }); }
     clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 300);
   } });
   text.input.maxLength = MAX * 2; // görünen ad kimlikten uzun ya da kısa olabilir; asıl sınır gönderirken denetlenir
@@ -491,12 +498,15 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
       if (!spell.text && !files.length) return toast("Efektten sonra mesajını da yaz.");
       effect = spell.effect; content = spell.text;
     }
+    const hush = /^\/sessiz(?:\s+([^]*))?$/u.exec(content);
+    if (hush) { content = (hush[1] || "").trim(); if (!content && !files.length) return toast("/sessiz yazdıktan sonra mesajını da yaz."); }
     const song = musicCommand(content);
     if (song) { const old = content; text.set(""); saveDraft(); if (await run(song, song.args) === false) text.set(old); return; }
     const c = /^\/(\p{L}+)(?:\s+([^]*))?$/u.exec(content), cmd = c && commands.find(x => x.name === fold(c[1]));
     if (cmd?.run) { const old = content; text.set(""); saveDraft(); if (await run(cmd, (c[2] || "").trim()) === false) text.set(old); return; }
     if (cmd) content = cmd.say((c[2] || "").trim());
     else if (pref("emoticons")) content = emoticons(content);
+    for (const f of hooks.send) content = f(content);
     if (translating(id) && content) {
       if (busyLang) return;
       const typed = text.input.value; busyLang = true; sync();
@@ -507,7 +517,7 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
     }
     if (!content && !files.length) return;
     if (content.length > MAX) return toast(`Mesaj en fazla ${MAX} karakter olabilir, şu an ${content.length}.`, { kind: "error" });
-    if (!deliver({ content, files, effect, draft: true }, { content: written })) return;
+    if (!deliver({ content, files, effect, hush: !!hush, draft: true }, { content: written })) return;
     files = []; fill(tray); tray.hidden = true; text.set(""); saveDraft(); text.focus();
   }
   function setReply(m) {
@@ -519,9 +529,9 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
     slowTimer = setInterval(() => { sync(); if (slowUntil <= Date.now()) clearInterval(slowTimer); }, 500);
   }
   function paintTyping() {
-    const n = [...typing.keys()].map(u => named(display(user(u), ch().server_id)));
+    const ids = [...typing.keys()], n = ids.map(u => named(display(user(u), ch().server_id))), who = i => h("span", { style: tint(ids[i], ch().server_id) }, n[i]);
     typingEl.classList.toggle("on", n.length > 0);
-    fill(typingEl, n.length ? [h("span.typing-faces", null, [...typing.keys()].slice(0, 3).map(id => avatar(user(id), 16))), h("i.dots", { "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span.ellipsis", null, n.length > 3 ? "Birkaç kişi yazıyor" : `${n.length > 1 ? `${n.slice(0, -1).join(", ")} ve ${n.at(-1)}` : n[0]} yazıyor`)] : null);
+    fill(typingEl, n.length ? [h("span.typing-faces", null, [...typing.keys()].slice(0, 3).map(id => avatar(user(id), 16))), h("i.dots", { "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span.ellipsis", null, n.length > 3 ? "Birkaç kişi yazıyor" : [n.map((_, i) => [i ? i === n.length - 1 ? " ve " : ", " : "", who(i)]), " yazıyor"])] : null);
   }
   const stopTyping = uid => { clearTimeout(typing.get(uid)); if (typing.delete(uid)) paintTyping(); };
 

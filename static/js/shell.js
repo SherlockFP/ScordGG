@@ -2,7 +2,7 @@
 import * as api from "./api.js";
 import { PERM, S, can, canSend, channel, channelName, crowd, dmPeer, emit, focusHour, isMuted, isUnread, memberOf, on, pref, relation, setLevel, user } from "./store.js";
 import { loadMembers } from "./socket.js";
-import { avatar, channelIcon, confirmBox, demoTag, copy, copyLink, fill, h, icon, iconButton, menu, oops, promptBox, serverIcon, statusName, timeOf } from "./ui.js";
+import { avatar, channelIcon, confirmBox, demoTag, copy, copyLink, fill, h, icon, iconButton, menu, modal, oops, promptBox, serverIcon, statusName, timeOf } from "./ui.js";
 import { emojiNode } from "./format.js";
 import { flame, streakOf, streakSig } from "./streaks.js";
 import { keyed, userSig } from "./keyed.js";
@@ -27,6 +27,7 @@ import { enterFrom } from "./fx.js";
 import { face } from "./art.js";
 import { onBack, phone, swipeDrawer } from "./touch.js";
 import { phoneDock } from "./views/phone.js";
+import { tint } from "./kanca.js";
 
 const closed = new Set(JSON.parse(localStorage.getItem("scord_closed") || "[]"));
 let offs = [];
@@ -112,7 +113,7 @@ function classic(root, main, listen) {
   syncRail = keyed(rail, { move: true }); headSig = null;
   drawRail = frame(() => glide(rail, ".rail-item.active", "::before", renderRail, { size: false })); drawSide = frame(() => renderSide(side));
   listen("ready server_add server_remove server_update server_refresh channel_delete channel_update channel_create message message_delete read mention prefs dms voice relation notification seen", drawRail);
-  listen("ready server_add server_remove server_update server_refresh channel_create channel_update channel_delete channels_order message message_delete read mention prefs dms voice voice:me voice:music relation notification seen scheduled me_update user_update member_add member_remove member_update members streak", drawSide);
+  listen("ready server_add server_remove server_update server_refresh channel_create channel_update channel_delete channels_order message message_delete read mention prefs dms voice voice:me voice:music relation notification seen scheduled me_update user_update member_add member_remove member_update members streak typers", drawSide);
   listen("voice:level", ({ userId, speaking }) => side.querySelectorAll(`.voice-person[data-id="${userId}"]`).forEach(e => e.classList.toggle("speaking", speaking)));
 
   listen("focus-mode", drawRail);
@@ -269,10 +270,11 @@ export function dmLink(c) {
 }
 const el = id => document.querySelector(`[data-dm="${id}"]`);
 /** Kişinin alt satırı: etkinlik > özel durum. */
-export function subline(u) {
+export function subline(u, here) { // here: içinde bulunulan sunucunun listesi, "Sunucuda" orada yinelenmez
   if (u.quiet_until > Date.now()) return h("small.ellipsis.focus-line", null, icon("moon-star", 12), ` Odakta, bitiş ${timeOf(u.quiet_until)}`);
-  if (u.activity) return h("small.ellipsis", null, { voice: "Seste: ", game: "Oynuyor: ", listen: "Dinliyor: ", watch: "İzliyor: " }[u.activity.type] || "", u.activity.name, u.activity.details && `, ${u.activity.details}`);
-  return u.custom?.text || u.custom?.emoji ? h("small.ellipsis", null, u.custom.emoji && emojiNode(u.custom.emoji), " ", u.custom.text) : null;
+  const note = u.custom?.text || u.custom?.emoji; // açık sunucu, kişinin kendi yazdığı durumun önüne geçmez
+  if (u.activity && !(u.activity.type === "server" && (note || u.activity.server_id === here))) return h("small.ellipsis", null, { voice: "Seste: ", server: "Sunucuda: ", game: "Oynuyor: ", listen: "Dinliyor: ", watch: "İzliyor: " }[u.activity.type] || "", u.activity.name, u.activity.details && `, ${u.activity.details}`);
+  return note ? h("small.ellipsis", null, u.custom.emoji && emojiNode(u.custom.emoji), " ", u.custom.text) : null;
 }
 
 export const serverHead = s => [
@@ -292,13 +294,17 @@ export function serverItems(s) {
       const key = `${s.id}:${name}`, shut = closed.has(key);
       return [name && item(key, [shut, manage], () => h("div.side-group", { class: shut ? "closed" : "" }, h("button", { type: "button", "aria-expanded": String(!shut), onclick: () => { shut ? closed.delete(key) : closed.add(key); localStorage.setItem("scord_closed", JSON.stringify([...closed])); nav ? nav.draw() : renderSide(document.querySelector(".sidebar")); } }, icon("chevron-down", 14), h("span.ellipsis", null, name)),
         manage && iconButton("plus", "Kanal oluştur", () => createChannelModal(s.id, name), { class: "small" }))),
-      ...list.filter(c => !shut || c.id === S.route.channelId || isUnread(c) || S.voice.has(c.id)).flatMap(c => channelLink(s, c, manage))];
+      ...list.filter(c => !shut || c.id === S.route.channelId || isUnread(c) || S.voice.has(c.id)).flatMap(c => channelLink(s, c, manage)), ...(shut ? [] : lockedRows(s, name))];
     }),
+    // içinde görebildiğim kanal olmayan kategoriler
+    ...[...new Set((s.locked || []).map(c => c.category))].filter(n => !groups.has(n)).flatMap(n => [n && item(`${s.id}:${n}`, 0, () => h("div.side-group", null, h("span.ellipsis", null, n))), ...lockedRows(s, n)]),
   ];
 }
+/** Sunucu izin verdiyse göremediğim kanalların adı: içeriği ve etkinliği gelmez (scord/eklentiler.py). */
+const lockedRows = (s, category) => (s.locked || []).filter(c => c.category === category).map(c => item(`l${c.id}`, [c.name, c.kind], () => h("button.side-link.muted-ch", { type: "button", "aria-label": `${c.name}, kilitli`, onclick: () => modal({ title: `${c.kind === "voice" ? "" : "#"}${c.name}`, size: "small", body: [h("p", null, `Bu ${c.kind === "voice" ? "ses" : "yazı"} kanalı belirli rollere açık ve senin rollerin arasında onlardan biri yok.`), h("p.muted", null, "Yöneticiler kilitli kanalların adının görünmesine izin vermiş. İçindeki mesajları, kimlerin orada olduğunu ya da yeni bir şey yazılıp yazılmadığını göremezsin. Girmek istiyorsan bir yöneticiye sor.")], actions: [{ label: "Tamam", kind: "primary" }] }) }, icon("lock", 18), h("span.name.ellipsis", null, c.name))));
 let dragChannel = null, dragPerson = null; // dragPerson: {id, from}
 function channelLink(s, c, manage) {
-  const unread = isUnread(c) && !isMuted(c.id), people = S.voice.get(c.id) || [], active = S.route.channelId === c.id;
+  const unread = isUnread(c) && !isMuted(c.id), people = S.voice.get(c.id) || [], typing = S.typers?.get(c.id)?.size > 0, active = S.route.channelId === c.id;
   const ic = c.kind === "voice" ? "volume-2" : c.view_roles.length ? "lock" : c.send_roles.length ? "megaphone" : "hash";
   const make = () => { const row = h("div.side-link", { class: [active && "active", unread && "unread", s.demo && "quiet", c.mentions && "pinged", isMuted(c.id) && "muted-ch"].filter(Boolean).join(" "), role: "link", tabIndex: 0,
     onclick: () => { if (c.kind === "voice" && V.channelId !== c.id) joinVoice(c.id); goChannel(c.id); },
@@ -320,12 +326,12 @@ function channelLink(s, c, manage) {
       list.splice(list.findIndex(x => x.id === c.id), 0, { ...moved, category: c.category });
       api.put(`/servers/${s.id}/channels/order`, { items: list.map(x => ({ id: x.id, category: x.category })) }).catch(oops);
     } },
-    channelIcon(c, ic, 18), h("span.name.ellipsis", null, c.name),
+    channelIcon(c, ic, 18), h("span.name.ellipsis", null, c.name), typing && h("span.ch-typing", { role: "img", "aria-label": "yazıyor", "data-tip": [...S.typers.get(c.id).keys()].map(id => user(id).name).join(", ") + " yazıyor" }, h("i"), h("i"), h("i")),
     c.mentions ? h("span.badge", null, c.mentions) : null,
     h("span.tools", null, manage && iconButton("settings", "Kanal ayarları", e => { e.stopPropagation(); channelSettings(c.id); }, { class: "small" })));
     return row; };
-  return [item(c.id, [ref(s), ref(c), c.name, ic, active, unread, isMuted(c.id), c.mentions, manage], make), people.length ? item(`v${c.id}`, [can(s.id, PERM.MOVE), ...people].map(v => v.user && [userSig(user(v.user.id)), v.screen, v.video, v.muted, v.deaf, v.replay]).concat(botSig(c.id)), () => h("div.voice-people", null, botOf(c.id) && botRow(c.id), people.map(v => h("button.voice-person", { type: "button", "data-id": v.user.id, draggable: v.user.id === S.me.id || can(s.id, PERM.MOVE), ondragstart: e => { e.stopPropagation(); e.dataTransfer.effectAllowed = "move"; dragPerson = { id: v.user.id, from: c.id }; }, ondragend: () => { dragPerson = null; }, onclick: e => openProfile(v.user.id, e.currentTarget), oncontextmenu: e => userMenu(e, v.user.id, s.id) },
-    avatar(user(v.user.id), 22), h("span.grow.ellipsis", null, h("span", named(user(v.user.id)), user(v.user.id).name)), v.screen && h("span.live-tag", null, "YAYINDA"), v.video && icon("video", 14), v.muted && icon("mic-off", 14), v.deaf && icon("headphone-off", 14), v.replay && icon("history", 14))))) : null];
+  return [item(c.id, [ref(s), ref(c), c.name, ic, active, unread, isMuted(c.id), c.mentions, manage, typing], make), people.length ? item(`v${c.id}`, [can(s.id, PERM.MOVE), ...people].map(v => v.user && [userSig(user(v.user.id)), tint(v.user.id, s.id).color, v.screen, v.video, v.muted, v.deaf, v.replay]).concat(botSig(c.id)), () => h("div.voice-people", null, botOf(c.id) && botRow(c.id), people.map(v => h("button.voice-person", { type: "button", "data-id": v.user.id, draggable: v.user.id === S.me.id || can(s.id, PERM.MOVE), ondragstart: e => { e.stopPropagation(); e.dataTransfer.effectAllowed = "move"; dragPerson = { id: v.user.id, from: c.id }; }, ondragend: () => { dragPerson = null; }, onclick: e => openProfile(v.user.id, e.currentTarget), oncontextmenu: e => userMenu(e, v.user.id, s.id) },
+    avatar(user(v.user.id), 22), h("span.grow.ellipsis", null, h("span", { ...named(user(v.user.id)), style: tint(v.user.id, s.id) }, user(v.user.id).name)), v.screen && h("span.live-tag", null, "YAYINDA"), v.video && icon("video", 14), v.muted && icon("mic-off", 14), v.deaf && icon("headphone-off", 14), v.replay && icon("history", 14))))) : null];
 }
 
 function meRow() {

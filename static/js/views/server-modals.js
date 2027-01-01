@@ -127,7 +127,7 @@ function discordInvite(code) {
   modal({ title: "Discord sunucusu", size: "small", body, actions: [{ label: "Kapat" }] });
   api.get(`/discord/${code}`).then(d => fill(body, d.icon ? h("img", { src: d.icon, alt: "", width: 72, height: 72 }) : serverIcon({ id: 235, name: d.name }, 72), h("h3", null, d.name), d.description && h("p", null, d.description),
     h("div.srv-counts", null, h("span", null, h("i.dot.on"), `${d.online.toLocaleString("tr-TR")} çevrimiçi`), h("span", null, h("i.dot"), `${d.members.toLocaleString("tr-TR")} üye`)),
-    h("p.muted", null, "Bu bir Discord sunucusu, SCORD'da açılamaz. Katılmak için Discord hesabın gerekir."), h("a.btn.primary", { href: `https://discord.gg/${code}`, target: "_blank", rel: "noopener noreferrer" }, icon("external-link", 17), h("span", null, "Discord'da katıl")))).catch(e => fill(body, h("p.muted", null, e.message)));
+    h("p.muted", null, "Bu bir Discord sunucusu, SCORD'da açılamaz. Katılmak için Discord hesabın gerekir. Kendi sunucunsa kanallarını Sunucu ayarları > Discord köprüsü ile buraya bağlayabilirsin."), h("a.btn.primary", { href: `https://discord.gg/${code}`, target: "_blank", rel: "noopener noreferrer" }, icon("external-link", 17), h("span", null, "Discord'da katıl")))).catch(e => fill(body, h("p.muted", null, e.message)));
 }
 
 // ── Davet ──

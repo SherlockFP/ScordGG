@@ -7,11 +7,12 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Path
 from pydantic import BaseModel, Field
 
-from . import auth, db, focus, hub, progress, views, voice, ws
+from . import auth, db, eklentiler, focus, hub, progress, views, voice, ws
 from .core import Me, asset, blocked_between, color, fail, id_time, limit, new_id, now, text
 
 api = APIRouter(prefix="/api")
 voice.register()
+from . import nerede  # noqa: E402  (ws ve voice yüklendikten sonra)
 
 Id = Annotated[int, Path(ge=0, lt=1 << 53)]
 Before = Annotated[int, Field(ge=0, lt=1 << 53)]
@@ -53,7 +54,7 @@ def notify(user_id: int, kind: str, actor_id: int | None, data: dict | None = No
     data = data or {}
     if user_id in hub.bots or actor_id == user_id or (actor_id and blocked_between(user_id, actor_id)):
         return
-    if kind in ("wave", "post_like") and db.one(
+    if kind in ("wave", "post_like", "follow", "post_repost") and db.one(
             "SELECT 1 FROM notifications WHERE user_id=? AND actor_id=? AND kind=? AND seen=0 AND json_extract(data,'$.post_id') IS ?",
             user_id, actor_id, kind, data.get("post_id")):
         return
@@ -65,7 +66,8 @@ def notify(user_id: int, kind: str, actor_id: int | None, data: dict | None = No
         hub.push([user_id], "notification", views.notification(db.one("SELECT * FROM notifications WHERE id=?", nid)))
 
 
-FILTERS = {"mention": ("mention", "reply"), "social": ("friend_request", "friend_accept", "wave", "post_like", "post_comment", "story_reaction")}
+FILTERS = {"mention": ("mention", "reply", "post_mention", "post_reply"),
+           "social": ("friend_request", "friend_accept", "wave", "post_like", "post_comment", "story_reaction", "follow", "post_repost", "post_quote")}
 
 
 @api.get("/notifications")
@@ -185,6 +187,8 @@ async def patch_me(body: MePatch, me: Me):
     hub.push([uid], "me_update", result)
     if sent & {"name", "avatar", "accent", "custom", "status", "activity"}:
         ws.announce(uid)
+    elif "whereabouts" in body.settings:
+        nerede.sync(uid)
     return result
 
 
@@ -252,6 +256,10 @@ async def profile(uid: Id, me: Me):
         d["mutual_friends"] = [views.user(f) for f in db.rows("""
             SELECT u.* FROM relations a JOIN relations b ON b.target_id=a.target_id AND b.user_id=? AND b.kind='friend'
             JOIN users u ON u.id=a.target_id WHERE a.user_id=? AND a.kind='friend' ORDER BY u.name""", uid, me["id"])]
+    zone = json.loads(u["settings"]).get("tz")
+    d["tz"] = zone if isinstance(zone, str) and re.fullmatch(r"[A-Za-z_]{1,32}(/[A-Za-z0-9_+-]{1,32}){0,2}", zone) else None
+    from . import akis
+    d |= akis.follow_state(me["id"], uid)
     d["badges"] = progress.badges(uid)
     d["posts"] = db.val("SELECT count(*) FROM posts WHERE author_id=? AND (visibility='public' OR ?)", uid, uid == me["id"] or kind == "friend")
     return d
@@ -301,7 +309,11 @@ def _link(uid: int, target: int, mine: str, theirs: str) -> dict:
         for a, b, kind in ((uid, target, mine), (target, uid, theirs)):
             db.run("INSERT OR REPLACE INTO relations(user_id, target_id, kind, created_at) VALUES(?,?,?,?)", a, b, kind, now())
     _push_relation(target, uid)
-    return _push_relation(uid, target)
+    d = _push_relation(uid, target)
+    if mine == "friend":
+        nerede.sync(uid)
+        nerede.sync(target)
+    return d
 
 
 def _accept(uid: int, target: int) -> dict:
@@ -366,13 +378,17 @@ async def accept_friend(uid: Id, me: Me):
 
 @api.delete("/friends/{uid}")
 async def remove_friend(uid: Id, me: Me):
-    ended = _kind(me["id"], uid) == "friend"
+    ended = friends = _kind(me["id"], uid) == "friend"
     if not db.run("DELETE FROM relations WHERE kind<>'blocked' AND ((user_id=?1 AND target_id=?2) OR (user_id=?2 AND target_id=?1))",
                   me["id"], uid).rowcount:
         fail(404, "Bu kişiyle arkadaşlığın ya da bekleyen isteğin yok.")
     db.run("DELETE FROM notifications WHERE kind='friend_request' AND ((user_id=?1 AND actor_id=?2) OR (user_id=?2 AND actor_id=?1))", me["id"], uid)
     _push_relation(uid, me["id"], ended=ended)
     _push_relation(me["id"], uid)
+    if friends:
+        eklentiler.unfriended(uid, me["id"])
+        nerede.sync(uid)
+        nerede.sync(me["id"])
     return {"ok": True}
 
 
@@ -382,12 +398,17 @@ async def block(uid: Id, me: Me):
     _row(uid)
     if uid == mine:
         fail(422, "Kendini engelleyemezsin.")
+    if _kind(uid, mine) == "friend":
+        eklentiler.unfriended(uid, mine)
     with db.tx():
         db.run("INSERT OR REPLACE INTO relations(user_id, target_id, kind, created_at) VALUES(?,?,'blocked',?)", mine, uid, now())
         had = db.run("DELETE FROM relations WHERE user_id=? AND target_id=? AND kind<>'blocked'", uid, mine).rowcount
         db.run("DELETE FROM notifications WHERE user_id=? AND actor_id=?", mine, uid)
+        db.run("DELETE FROM follows WHERE (user_id=?1 AND target_id=?2) OR (user_id=?2 AND target_id=?1)", mine, uid)
     if had:
         _push_relation(uid, mine)
+    nerede.sync(uid)
+    nerede.sync(mine)
     return _push_relation(mine, uid)
 
 
@@ -408,11 +429,16 @@ _NOT_BLOCKED = """NOT EXISTS(SELECT 1 FROM relations WHERE kind='blocked' AND
 _CIRCLE = "(p.author_id=?1 OR p.author_id IN (SELECT target_id FROM relations WHERE user_id=?1 AND kind='friend'))"
 
 
-def _posts(rs) -> list[dict]:
+def _plain(rs) -> list[dict]:
     who = _cards(r["author_id"] for r in rs)
     return [{"id": r["id"], "author": who[r["author_id"]], "content": r["content"], "media": json.loads(r["media"]),
              "visibility": r["visibility"], "likes": r["likes"], "liked": bool(r["liked"]), "comments": r["comments"],
              "edited_at": r["edited_at"], "created_at": id_time(r["id"])} for r in rs]
+
+
+def _posts(rs, uid: int) -> list[dict]:
+    from . import akis  # akis → social döngüsü
+    return akis.enrich(_plain(rs), uid)
 
 
 def _post(post_id: int, uid: int, own=False):
@@ -430,10 +456,11 @@ def _circle(uid: int) -> list[int]:
 
 
 def _counts(post_id: int, uid: int) -> dict:
-    """Sayaçları yazara, arkadaşlarına ve işlemi yapana yayınlar; güncel gönderiyi döndürür."""
+    """Sayaçları yazara, arkadaşlarına, takipçilerine ve işlemi yapana yayınlar; güncel gönderiyi döndürür."""
+    from . import akis
     r = _post(post_id, uid)
-    hub.push({uid, *_circle(r["author_id"])}, "post_update", {"id": post_id, "likes": r["likes"], "comments": r["comments"]})
-    return _posts([r])[0]
+    hub.push({uid, *akis.audience(r["author_id"], post_id)}, "post_update", {"id": post_id, "likes": r["likes"], "comments": r["comments"]})
+    return _posts([r], uid)[0]
 
 
 @api.get("/feed")
@@ -441,13 +468,21 @@ async def feed(me: Me, before: Before = (1 << 53) - 1, user: Before | None = Non
     where = f"(p.visibility='public' OR {_CIRCLE}) AND p.author_id=?3" if user else "p.visibility='public'" if scope == "explore" else _CIRCLE
     args = (me["id"], before, *([user] if user else []))
     rs = db.rows(f"{_POSTS} p.id<?2 AND {where} AND {_NOT_BLOCKED} ORDER BY p.id DESC LIMIT {PAGE + 1}", *args)
-    return {"posts": _posts(rs[:PAGE]), "more": len(rs) > PAGE}
+    return {"posts": _posts(rs[:PAGE], me["id"]), "more": len(rs) > PAGE}
+
+
+class NewPoll(BaseModel):
+    options: list[str] = Field(min_length=2, max_length=4)
+    days: Literal[1, 3, 7] = 1
 
 
 class NewPost(BaseModel):
     content: str = ""
     media: list[str] = Field([], max_length=4)
     visibility: Literal["friends", "public"] = "friends"
+    quote: int | None = Field(None, ge=0, lt=1 << 53)
+    link: str | None = None  # gündem öğesinin kimliği
+    poll: NewPoll | None = None
 
 
 def _media(url: str, uid: int) -> dict:
@@ -458,20 +493,24 @@ def _media(url: str, uid: int) -> dict:
 
 @api.post("/posts")
 async def create_post(body: NewPost, me: Me):
+    from . import akis
     uid, pid = me["id"], new_id()
     media = [_media(url, uid) for url in body.media]
     content = text(body.content, 2000, "Gönderi", required=not media)
+    extra, content = akis.prepare(body, uid), akis.mention(content, uid)
     limit(f"post:{uid}", 10, 300)
-    db.insert("posts", id=pid, author_id=uid, content=content, media=json.dumps(media, ensure_ascii=False), visibility=body.visibility)
-    post = _posts([_post(pid, uid)])[0]
-    hub.push(_circle(uid), "post", post)
+    with db.tx():
+        db.insert("posts", id=pid, author_id=uid, content=content, media=json.dumps(media, ensure_ascii=False), visibility=body.visibility)
+        akis.attach(pid, content, extra)
+    post = _posts([_post(pid, uid)], uid)[0]
+    akis.announce(pid, uid, content, body.quote)
     progress.check(uid, "gonderi")
     return post
 
 
 @api.get("/posts/{pid}")
 async def get_post(pid: Id, me: Me):
-    return _posts([_post(pid, me["id"])])[0]
+    return _posts([_post(pid, me["id"])], me["id"])[0]
 
 
 class PostPatch(BaseModel):
@@ -481,24 +520,32 @@ class PostPatch(BaseModel):
 
 @api.patch("/posts/{pid}")
 async def edit_post(pid: Id, body: PostPatch, me: Me):
+    from . import akis
     r, cols = _post(pid, me["id"], own=True), {}
     if "content" in body.model_fields_set:
-        content = text(body.content, 2000, "Gönderi", required=r["media"] == "[]")
+        content = akis.mention(text(body.content, 2000, "Gönderi", required=r["media"] == "[]"), me["id"])
         if content != r["content"]:
+            akis.can_edit(r)
+            akis.retag(pid, content)
             cols |= {"content": content, "edited_at": now()}
     if "visibility" in body.model_fields_set:
         cols["visibility"] = body.visibility
+    seers = akis.audience(me["id"], pid)
     db.update("posts", pid, **cols)
-    post = _posts([_post(pid, me["id"])])[0]
-    hub.push(_circle(me["id"]), "post_update", {k: post[k] for k in ("id", "likes", "comments", "content", "visibility", "edited_at")})
+    post = _posts([_post(pid, me["id"])], me["id"])[0]
+    if "visibility" in cols and cols["visibility"] != "public":  # artık göremeyenin ekranından da kalkar
+        hub.push(seers - set(_circle(me["id"])), "post_delete", {"id": pid})
+    hub.push(akis.audience(me["id"], pid), "post_update", {k: post[k] for k in ("id", "likes", "comments", "content", "visibility", "edited_at", "mentions")})
     return post
 
 
 @api.delete("/posts/{pid}")
 async def delete_post(pid: Id, me: Me):
+    from . import akis
     _post(pid, me["id"], own=True)
+    seers = akis.audience(me["id"], pid)
     db.run("DELETE FROM posts WHERE id=?", pid)
-    hub.push(_circle(me["id"]), "post_delete", {"id": pid})
+    hub.push(seers, "post_delete", {"id": pid})
     return {"ok": True}
 
 
@@ -519,31 +566,42 @@ async def unlike(pid: Id, me: Me):
     return _counts(pid, me["id"])
 
 
-def _comments(rs) -> list[dict]:
+def _comments(rs, uid: int) -> list[dict]:
+    from . import akis
     who = _cards(r["author_id"] for r in rs)
-    return [{"id": r["id"], "post_id": r["post_id"], "author": who[r["author_id"]], "content": r["content"], "created_at": id_time(r["id"])} for r in rs]
+    return akis.comment_extras([{"id": r["id"], "post_id": r["post_id"], "author": who[r["author_id"]], "content": r["content"], "created_at": id_time(r["id"])} for r in rs], uid)
 
 
 @api.get("/posts/{pid}/comments")
 async def comments(pid: Id, me: Me):
     _post(pid, me["id"])
     # shortcut: son 200 yorum, daha uzun tartışmalar gerekirse sayfalama eklenir
-    return _comments(db.rows(f"SELECT * FROM post_comments p WHERE post_id=?2 AND {_NOT_BLOCKED} ORDER BY id DESC LIMIT 200", me["id"], pid)[::-1])
+    return _comments(db.rows(f"SELECT * FROM post_comments p WHERE post_id=?2 AND {_NOT_BLOCKED} ORDER BY id DESC LIMIT 200", me["id"], pid)[::-1], me["id"])
 
 
 class NewComment(BaseModel):
     content: str
+    parent: int | None = Field(None, ge=0, lt=1 << 53)
 
 
 @api.post("/posts/{pid}/comments")
 async def add_comment(pid: Id, body: NewComment, me: Me):
+    from . import akis
     r, cid = _post(pid, me["id"]), new_id()
     content = text(body.content, 1000, "Yorum")
+    parent = akis.reply_to(body.parent, pid, me["id"])
     limit(f"comment:{me['id']}", 20, 60)
+    content = akis.mention(content, me["id"])
     db.insert("post_comments", id=cid, post_id=pid, author_id=me["id"], content=content)
-    notify(r["author_id"], "post_comment", me["id"], {"post_id": pid, "text": content[:100]})
+    if parent:
+        db.insert("comment_parents", comment_id=cid, parent_id=body.parent)
+        if akis.sees(pid, parent):
+            notify(parent, "post_reply", me["id"], {"post_id": pid, "text": content[:100]})
+    if parent != r["author_id"]:
+        notify(r["author_id"], "post_comment", me["id"], {"post_id": pid, "text": content[:100]})
+    akis.call(pid, me["id"], content, (parent, r["author_id"]))
     _counts(pid, me["id"])
-    return _comments([db.one("SELECT * FROM post_comments WHERE id=?", cid)])[0]
+    return _comments([db.one("SELECT * FROM post_comments WHERE id=?", cid)], me["id"])[0]
 
 
 @api.delete("/comments/{cid}")
@@ -554,8 +612,9 @@ async def delete_comment(cid: Id, me: Me):
     if me["id"] not in (r["author_id"], r["owner"]):
         fail(403, "Bu yorumu silemezsin.")
     db.run("DELETE FROM post_comments WHERE id=?", cid)
+    from . import akis
     n = db.one("SELECT (SELECT count(*) FROM post_likes WHERE post_id=?1) likes, (SELECT count(*) FROM post_comments WHERE post_id=?1) comments", r["post_id"])
-    hub.push({me["id"], *_circle(r["owner"])}, "post_update", {"id": r["post_id"], **dict(n)})
+    hub.push({me["id"], *akis.audience(r["owner"], r["post_id"])}, "post_update", {"id": r["post_id"], **dict(n)})
     return {"ok": True}
 
 

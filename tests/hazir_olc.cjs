@@ -8,10 +8,10 @@ const root = path.join(__dirname, ".."), file = path.join(root, "static/js/views
   let js = fs.readFileSync(file, "utf8"), off = 0;
   const build = layer.slice(layer.indexOf("const filters ="), layer.indexOf("document.body.append(filters)"));
   const browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 160, height: 100 } });
-  for (const [row, id, old] of [...js.matchAll(/^  \["([\w-]+)", .*?((?:"#\w{6} #\w{6}", ?){1}"#\w{6} #\w{6}")\],$/gm)].map(m => [m[0], m[1], m[2]])) {
-    const art = fs.readFileSync(path.join(root, `static/hazir/zemin/${id}.svg`), "utf8"), out = [];
+  for (const [row, id, old, ext] of [...js.matchAll(/^  \["([\w-]+)", .*?((?:"#\w{6} #\w{6}", ?){1}"#\w{6} #\w{6}")(?:, "(\w+)")?\],$/gm)].map(m => [m[0], m[1], m[2], m[3] || "svg"])) {
+    const art = fs.readFileSync(path.join(root, `static/hazir/zemin/${id}.${ext}`)), out = [];
     for (const ton of ["gece", "gun"]) {
-      fs.writeFileSync(path.join(root, "static/hazir/_olc.html"), `<body style="margin:0"><div style="width:160px;height:100px;background:url(zemin/${id}.svg${ton === "gun" ? "#gun" : ""}) center/cover;filter:url(#hz-${ton})"></div><script>${build}document.body.append(filters);</script>`);
+      fs.writeFileSync(path.join(root, "static/hazir/_olc.html"), `<body style="margin:0"><div style="width:160px;height:100px;background:url(zemin/${id}.${ext}${ton === "gun" ? "#gun" : ""}) center/cover;filter:url(#hz-${ton})"></div><script>${build}document.body.append(filters);</script>`);
       await page.goto(`file://${root}/static/hazir/_olc.html`); await page.waitForTimeout(60);
       const png = (await page.screenshot()).toString("base64");
       out.push(await page.evaluate(async src => {

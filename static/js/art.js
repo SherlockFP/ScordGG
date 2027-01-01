@@ -1,10 +1,18 @@
-// Maskot çizimleri: sahneler, çıkartmalar, konfeti. Bütün işaretleme bu dosyadaki sabitlerden kurulur, dışarıdan metin girmez.
+// Maskot çizimleri: logodaki kedi ve arkadaşları (gece, tekir, van, duman, siyam); sahneler, çıkartmalar, konfeti. Bütün işaretleme bu dosyadaki sabitlerden kurulur, dışarıdan metin girmez.
 // Hareket sınıfları (a-*) css/settings.css içindedir; transform niteliği ile animasyon aynı <g> üzerinde kullanılmaz.
-const INK = "#1a1a2e", PROP = "#565a86", WHITE = "#fff", CREAM = "#fff3d6", CORAL = "#ff7a59", TEAL = "#2fbfa7", SKY = "#4ea8f5", AMBER = "#ffc145", ROSE = "#f2557f";
-const BODY = { violet: ["#7350ee", "#5838cf"], coral: [CORAL, "#de5b3c"], teal: [TEAL, "#209681"], sky: [SKY, "#3483cb"], amber: [AMBER, "#e39d1c"] };
+const INK = "#1d1740", PROP = "#6a62a8", WHITE = "#fff", CREAM = "#fff3d6", CORAL = "#ff7a59", TEAL = "#2fbfa7", MINT = "#72ffe3", SKY = "#4ea8f5", AMBER = "#ffc145", ROSE = "#f2557f", LILAC = "#c9c4e6";
+/** Tüy: üst ve alt renk, kenar ışığı, açık yerler, kulak içi, yüz (göz), gözün içi, gülüş, kulaklık minderi ve gölgesi. */
+const COATS = {
+  violet: { fur: ["#40358a", "#1b1748"], rim: "#8f7cf5", pale: "#5c4fae", ear: "#8d68e8", face: WHITE, anti: "#1b1748", lip: "#ffb693", cup: MINT, deep: "#35cdb4" },
+  coral: { fur: ["#ffab63", "#ec7038"], rim: "#b94a1f", pale: "#ffe0bd", ear: "#ffd0b0", face: INK, anti: WHITE, lip: "#7a2a1d", cup: "#9a7bff", deep: "#6c4ee0", mark: "#d9591f" },
+  teal: { fur: [WHITE, "#ddd6f6"], rim: "#8d80c9", pale: WHITE, ear: "#ffc4cf", face: INK, anti: WHITE, lip: "#5a3f6e", cup: MINT, deep: "#35cdb4", mark: "#f2a765" },
+  sky: { fur: ["#a5b5ec", "#6477c2"], rim: "#43539c", pale: "#dbe3ff", ear: "#f4b8cf", face: INK, anti: WHITE, lip: "#2b2f66", cup: "#ffb693", deep: "#ef8a62" },
+  amber: { fur: ["#fff0cf", "#eec48a"], rim: "#a8703a", pale: "#fff8e8", ear: "#b98672", face: INK, anti: WHITE, lip: "#5a3030", cup: "#ff8fab", deep: "#e0597f", mark: "#8a5a44" },
+};
 
 // ── Çizim parçaları ──
 const at = (x, y, s, inner, r = 0) => `<g transform="translate(${x} ${y})${r ? ` rotate(${r})` : ""}${s === 1 ? "" : ` scale(${s})`}">${inner}</g>`;
+const flip = inner => `<g transform="scale(-1 1)">${inner}</g>`;
 const anim = (name, inner, delay = 0) => `<g class="a-${name}"${delay ? ` style="animation-delay:-${delay}s"` : ""}>${inner}</g>`;
 const line = (d, color = INK, w = 4, more = "") => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${more}/>`;
 const shape = (d, fill, more = "") => `<path d="${d}" fill="${fill}" ${more}/>`;
@@ -16,158 +24,181 @@ const spark = (x, y, s, fill = AMBER) => at(x, y, s, shape("M0-10Q1.500-1.500 10
 const note = (x, y, s, fill, r = 0) => at(x, y, s, `${line("M-3 9V-11L11-14V6", fill, 3.5)}${dot(-7, 9.5, 5, fill, 4)}${dot(7, 6.5, 5, fill, 4)}`, r);
 const zed = (x, y, s, fill) => at(x, y, s, line("M-6-7H6L-6 7H6", fill, 4));
 
-const eye = (x, y, r = 6.5) => dot(x, y, r, INK) + dot(x - r * .32, y - r * .38, r * .34, WHITE);
-const pair = (fn, dx = 13.5) => fn(-dx) + fn(dx);
+// ── Kedi ── Yerel uzay: kafanın ortası (0,-9), kulak ucu y=-63, kulaklık x=±58, patiler y≈57. Kafa, kulaklık, göz ve gülüş static/logo.svg ile aynı ölçüdedir (1,08 kat).
+const SKULL = "M-45.400-7.800L-43-32Q-25-45 0-45Q25-45 43-32L45.400-7.800Q50 25.600 0 26.700Q-50 25.600-45.400-7.800Z", EAR = "M-45-14L-41-57.500Q-40-63-34.600-59.700L-10-42L-16-14Z";
+const TORSO = "M-20 12C-31 24-35 42-30 53Q-28 57-23 57H23Q28 57 30 53C35 42 31 24 20 12Z", TAIL = "M17 49C42 60 62 44 51 27C44 15 54 5 62 11";
+const pair = (fn, dx = 22.7) => fn(-dx) + fn(dx);
 const gaze = inner => `<g class="look">${inner}</g>`; // imleci izler, js/mascot.js
+const pill = (x, y, k, h = 8.600, w = 10.800) => line(`M${x} ${y - h / 2}v${h}`, k.face, w) + (k.face === WHITE ? "" : dot(x - 1.800, y - h / 2 - .5, 2.300, WHITE));
 const EYES = {
-  ok: ([x, y]) => gaze(anim("blink", pair(d => eye(d + x, y - 2)), (x + 20) % 4)),
-  wide: ([x, y]) => gaze(pair(d => eye(d + x, y - 2, 8.5))),
-  happy: () => pair(d => line(`M${d - 7} 1Q${d}-9 ${d + 7} 1`, INK, 4.5)),
-  closed: () => pair(d => line(`M${d - 7}-3Q${d} 4 ${d + 7}-3`, INK, 4)),
-  squint: () => line("M-20-8L-9-2L-20 4M20-8L9-2L20 4", INK, 4.5),
-  wink: ([x, y]) => eye(-13.5 + x, y - 2) + line("M6.500 1Q13.500-9 20.500 1", INK, 4.5),
-  heart: () => pair(d => heart(d, -1, .92)),
-  star: () => pair(d => star(d, -2, .95, "#e8a400")),
-  angry: ([x, y]) => pair(d => eye(d + x, y + 1, 6)) + line("M-23-12L-7-6M23-12L7-6", INK, 5),
-  sad: ([x, y]) => gaze(pair(d => eye(d + x, y + 1))) + line("M-22-7Q-16-12-9-13M22-7Q16-12 9-13", INK, 3.5),
-  sleepy: ([x]) => pair(d => shape(`M${d - 7 + x}-3H${d + 7 + x}A7 7 0 0 1 ${d - 7 + x}-3Z`, INK) + line(`M${d - 8.5 + x}-3H${d + 8.5 + x}`, INK, 3)),
+  ok: ([x, y], k) => gaze(anim("blink", pair(d => pill(d + x, y - 6.700, k)), (x + 20) % 4)),
+  wide: ([x, y], k) => gaze(pair(d => dot(d + x, y - 7, 10.500, WHITE) + dot(d + x, y - 7, 5.500, INK) + dot(d + x - 2, y - 9.500, 2, WHITE))),
+  happy: (_, k) => pair(d => line(`M${d - 8}-3Q${d}-15 ${d + 8}-3`, k.face, 5.500)),
+  closed: (_, k) => pair(d => line(`M${d - 8}-8Q${d} 1 ${d + 8}-8`, k.face, 5)),
+  squint: (_, k) => line("M-31-14L-17-7L-31 0M31-14L17-7L31 0", k.face, 5.500),
+  wink: ([x, y], k) => pill(-22.700 + x, y - 6.700, k) + line("M14.700-3Q22.700-15 30.700-3", k.face, 5.500),
+  heart: () => pair(d => heart(d, -7, 1.150, "#ff6b92")),
+  star: () => pair(d => star(d, -7, 1.100, AMBER)),
+  angry: ([x, y], k) => pair(d => pill(d + x, y - 4, k, 5)) + line("M-33-19L-15-13M33-19L15-13", k.face, 5),
+  sad: ([x, y], k) => gaze(pair(d => pill(d + x, y - 4.500, k, 6.500))) + line("M-33-15Q-26-20-18-22M33-15Q26-20 18-22", k.face, 4),
+  sleepy: ([x], k) => pair(d => shape(`M${d - 7 + x}-7H${d + 7 + x}A7 8 0 0 1 ${d - 7 + x}-7Z`, k.face) + line(`M${d - 9 + x}-8H${d + 9 + x}`, k.face, 4)),
 };
+const open = (d, tongue) => k => shape(d, "#6b1c3c", `stroke="${k.lip}" stroke-width="4" stroke-linejoin="round"`) + shape(tongue, "#ff8d86");
 const MOUTH = {
-  smile: line("M-8 26Q0 34 8 26"), tiny: line("M-4 28Q0 31 4 28", INK, 3.5), flat: line("M-7 29H7"), sad: line("M-8 32Q0 24 8 32"), smirk: line("M-6 29Q4 32 9 25"),
-  wavy: line("M-10 30Q-6 25-2 29T6 29T11 27", INK, 3.5), o: dot(0, 31, 5, INK, 6.5), wow: dot(0, 33, 8, INK, 10) + dot(0, 39, 5, "#ff8d86", 3),
-  grin: shape("M-13 24Q0 27 13 24Q13 41 0 41Q-13 41-13 24Z", INK) + shape("M-8 37Q0 30 8 37Q5 41 0 41Q-5 41-8 37Z", "#ff8d86"),
-  laugh: shape("M-16 23Q0 27 16 23Q16 45 0 45Q-16 45-16 23Z", INK) + shape("M-10 41Q0 31 10 41Q6 45 0 45Q-6 45-10 41Z", "#ff8d86"),
-  teeth: box(-12, 24, 24, 11, 4, WHITE, `stroke="${INK}" stroke-width="3.500"`) + line("M-4 24V35M4 24V35", INK, 2.5),
-  none: "",
+  smile: k => line("M-7.600 4.500Q0 13 7.600 4.500", k.lip, 5.400), tiny: k => line("M-4 7Q0 10 4 7", k.lip, 4.500), flat: k => line("M-7 9H7", k.lip, 5), sad: k => line("M-8 12Q0 4 8 12", k.lip, 5), smirk: k => line("M-7 8Q4 12 10 4", k.lip, 5),
+  wavy: k => line("M-10 10Q-6 5-2 9T6 9T11 7", k.lip, 4.500), o: k => dot(0, 9, 5, "#6b1c3c", 6) + `<ellipse cx="0" cy="9" rx="5" ry="6" fill="none" stroke="${k.lip}" stroke-width="3.500"/>`, wow: open("M-8 9A8 9 0 0 1 8 9A8 9 0 0 1-8 9Z", "M-5 13Q0 9 5 13Q3 17 0 17Q-3 17-5 13Z"),
+  grin: open("M-11 4Q0 7 11 4Q11 18 0 18Q-11 18-11 4Z", "M-7 15Q0 9 7 15Q4 17.500 0 17.500Q-4 17.500-7 15Z"), laugh: open("M-14 2Q0 6 14 2Q14 21 0 21Q-14 21-14 2Z", "M-9 18Q0 9 9 18Q5 20.500 0 20.500Q-5 20.500-9 18Z"),
+  teeth: k => box(-12, 3, 24, 11, 4, WHITE, `stroke="${k.lip}" stroke-width="3.500"`) + line("M-4 3V14M4 3V14", k.lip, 2.500),
+  none: () => "",
 };
-const MASK = "M-31-16C-18-26 18-26 31-16L33 8C18 20-18 20-33 8Z";
+/** Kulakların duruşu (derece): üzgünken düşer, kızınca yatar. */
+const DROOP = { sad: -24, angry: -20, sleepy: -12, closed: -7, wide: 5 };
+const fur = c => `url(#kd-${c})`;
+const limb = (d, c, w = 12) => line(d, COATS[c].rim, w + 4, 'class="limb"') + line(d, fur(c), w, 'class="limb"');
+/** Önde duran kol: gövdenin üstünde seçilsin diye açık tüylü. */
+const hand = (d, c = "violet") => line(d, COATS[c].rim, 15, 'class="limb"') + line(d, COATS[c].pale, 11, 'class="limb"');
+/** Sallanan pati; sol taraf aynanın öteki yüzüdür, dönme noktası hep omuzdur. */
+const wave = (left, d = "M20 30Q62 34 71-4") => c => { const paw = anim("wave", limb(d, c) + dot(71, -3, 3.600, COATS[c].ear, 3)); return left ? flip(paw) : paw; };
+const DOWN = ["M-21 27Q-38 31-35 46", "M21 27Q38 31 35 46"], UP = ["M-20 30Q-60 32-69-2", "M20 30Q60 32 69-2"], HOLD = ["M-21 26Q-44 32-30 43", "M21 26Q44 32 30 43"];
 
-/** Bir maskot. Yerel uzay: gövde yarıçapı 50, merkez (0,0), ayaklar y≈52. arms: ["M..."] arkada, front: önde çizilen işaretleme. */
-function bot({ x, y, s = 1, c = "violet", rot = 0, eyes = "ok", mouth = "smile", look = [0, 0], arms = [], back = "", front = "", feet = true, move, delay = 0, cheeks = true, face = "" }) {
-  const [main, dark] = BODY[c];
-  const art = back + arms.map(a => typeof a === "string" ? line(a, dark, 13, 'class="limb"') : anim(a[1], line(a[0], dark, 13, 'class="limb"'))).join("") +
-    (feet ? dot(-19, 49, 14, dark, 7.5) + dot(19, 49, 14, dark, 7.5) : "") +
-    dot(0, 0, 50, main) + shape("M47-17A50 50 0 0 1-30 40A66 66 0 0 0 47-17Z", dark, 'opacity=".55"') + `<ellipse cx="-24" cy="-35" rx="10" ry="4.500" fill="#fff" opacity=".35" transform="rotate(-36 -24 -35)"/>` +
-    (face || shape(MASK, WHITE, `stroke="#fff" stroke-width="3" stroke-linejoin="round"`) + EYES[eyes](look)) + (cheeks ? pair(d => dot(d, 24, 6, "#ffb3c7", 3.8), 27) : "") + MOUTH[mouth] + front;
+const ears = (c, k, tilt) => [0, 1].map(i => { const art = `<g transform="rotate(${tilt} -28 -36)">${anim(i ? "ear-b" : "ear", shape(EAR, fur(c), `stroke="${k.rim}" stroke-width="4" stroke-linejoin="round"`) + shape(EAR, c === "amber" ? k.mark : fur(c)) + shape("M-38-33L-36.500-50Q-36-54-32.500-51.500L-18-40Z", k.ear))}</g>`; return i ? flip(art) : art; }).join("");
+const phones = k => `<g class="phones">${line("M-48.600-9C-48.600-78 48.600-78 48.600-9", "#fcf5ff", 8.600)}${line("M-37-43C-22-60 22-60 37-43", "#d9cdf5", 2.500)}${[0, 1].map(i => { const cup = box(-58.300, -20, 18.400, 34.600, 8.600, k.deep) + box(-58.300, -20, 14.500, 34.600, 7.250, k.cup) + box(-54.500, -14, 3.600, 15, 1.800, WHITE, 'opacity=".75"'); return i ? flip(cup) : cup; }).join("")}</g>`;
+/** Kafa: kulaklar, yüz, kulaklık. cap: kulaklığın üstüne gelen şapka. */
+function head({ c, k, eyes, mouth, look, cheeks, face, tilt, set, cap }) {
+  const marks = c === "coral" ? line("M0-40V-25M-13-38L-10-27M13-38L10-27", k.mark, 5) + line("M-41 8L-32 9M41 8L32 9", k.mark, 4) : c === "teal" ? shape("M4-45Q25-45 43-32L44.500-16Q20-16 4-45Z", k.mark) : c === "amber" ? shape("M0-27C22-27 34-8 20 10Q0 27-20 10C-34-8-22-27 0-27Z", k.mark, 'opacity=".5"') : shape("M-33-35Q-16-41 2-41Q-18-36-31-25Q-38-24-33-35Z", WHITE, 'opacity=".13"');
+  return shape(SKULL, k.rim, `stroke="${k.rim}" stroke-width="4" stroke-linejoin="round"`) + ears(c, k, tilt ?? DROOP[eyes] ?? 0) + shape(SKULL, fur(c)) + marks +
+    (cheeks ? pair(d => dot(d, 7, 6.500, "#ff8fa8", 4), 31).replaceAll("/>", ' opacity=".55"/>') : "") + (face || EYES[eyes](look, k)) + MOUTH[mouth](k) + (set ? phones(k) : "") + cap;
+}
+/** Bir kedi. arms: ["M..."] ya da işlev (wave), arkada; front: gövdenin önünde, kafanın arkasında; top: her şeyin önünde; cap: şapka; tail: 1 sağ, -1 sol, 0 yok; body: kendi gövde çizimi. */
+function cat({ x, y, s = 1, c = "violet", rot = 0, eyes = "ok", mouth = "smile", look = [0, 0], arms = DOWN, back = "", front = "", top = "", cap = "", tail = 1, feet = true, move, delay = 0, cheeks = true, face = "", tilt, set = true, body, nod = 0 }) {
+  const k = COATS[c], sway = tail && anim("tail", limb(TAIL, c, 10), (x % 7) / 2);
+  const trunk = body ?? shape(TORSO, fur(c), `stroke="${k.rim}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`) + shape("M-11 22Q0 30 11 22Q12 40 0 47Q-12 40-11 22Z", k.pale, c === "violet" ? 'opacity=".55"' : "") +
+    (feet ? pair(d => dot(d, 53, 13, k.rim, 8) + dot(d, 53, 11, k.pale, 6) + line(`M${d - 3} 53v3M${d + 3} 53v3`, k.rim, 1.800), 14) : "");
+  const skull = head({ c, k, eyes, mouth, look, cheeks, face, tilt, set, cap });
+  const art = back + (sway ? tail < 0 ? flip(sway) : sway : "") + arms.map(a => typeof a === "string" ? limb(a, c) : a(c)).join("") + trunk + front + (nod ? at(0, 0, 1, skull, nod) : skull) + top;
   return at(x, y, s, move ? anim(move, art, delay) : art, rot);
 }
-/** Önde duran kol. */
-const hand = (d, c = "violet") => line(d, INK, 17, 'class="limb" opacity=".22"') + line(d, BODY[c][1], 13, 'class="limb"');
 const bubble = (x, y, w, h, fill, side, inner = "") => `<g transform="translate(${x} ${y})">${shape(`M${-w / 2 + 16} ${-h / 2}H${w / 2 - 16}A16 16 0 0 1 ${w / 2} ${-h / 2 + 16}V${h / 2 - 16}A16 16 0 0 1 ${w / 2 - 16} ${h / 2}H${side * w * .2 + 9}L${side * w * .36} ${h / 2 + 13}L${side * w * .2 - 9} ${h / 2}H${-w / 2 + 16}A16 16 0 0 1 ${-w / 2} ${h / 2 - 16}V${-h / 2 + 16}A16 16 0 0 1 ${-w / 2 + 16} ${-h / 2}Z`, fill)}${inner}</g>`;
 const typing = color => [-13, 0, 13].map((x, i) => anim("bob", dot(x, 0, 4.5, color), (3 - i) * .2)).join("");
-const partyHat = (fill, band, r = 0) => at(0, -46, 1, shape("M-19 6Q0 13 19 6L2-38Q0-42-2-38Z", fill) + line("M-13-7Q0-1 14-5M-8-20Q0-16 8-20", band, 5) + dot(0, -40, 7, band), r);
-const nightCap = (fill, dark) => shape("M-38-32C-30-62 18-72 48-46C62-34 66-16 62-4C56-22 40-34 30-34C10-44-16-42-38-32Z", fill) + line("M-39-30C-16-44 14-44 35-30", CREAM, 11) + dot(61, 0, 8, CREAM) + line("M-12-56Q-8-50-8-46M12-60Q16-54 17-46", dark, 4);
-const headphones = (cup = CORAL) => line("M-47-2C-54-66 54-66 47-2", PROP, 8) + box(-59, -14, 19, 34, 9, cup) + box(40, -14, 19, 34, 9, cup) + box(-59, -14, 7, 34, 3.5, PROP) + box(52, -14, 7, 34, 3.5, PROP);
+const partyHat = (fill, band, r = 0) => at(0, -60, 1, shape("M-19 6Q0 13 19 6L2-38Q0-42-2-38Z", fill) + line("M-13-7Q0-1 14-5M-8-20Q0-16 8-20", band, 5) + dot(0, -40, 7, band), r);
+const nightCap = (fill, dark) => shape("M-31-42C-24-78 16-84 42-64C60-50 70-26 64-6C56-24 44-36 30-41Z", fill) + line("M-8-68Q-4-60-5-52M20-71Q24-62 24-50", dark, 4) + line("M-33-39Q0-54 33-39", CREAM, 12) + dot(64, -2, 8.500, CREAM);
 const tuft = (x, y, s = 1) => at(x, y, s, line("M-8 0Q-9-9-14-12M0 0V-16M8 0Q9-8 15-10", TEAL, 4));
-const mug = (x, y, s = 1, fill = CORAL) => at(x, y, s, line("M20-8C36-10 36 14 18 12", fill, 7) + shape("M-20-18H22V8Q22 20 10 20H-8Q-20 20-20 8Z", fill) + dot(1, -18, 21, "#5b3320", 5) + heart(1, 3, .7, CREAM) + anim("steam", line("M-7-30Q-13-37-7-43T-7-56M8-30Q2-37 8-43T8-56", "#c9c4e6", 4)));
-const pad = (x, y, s = 1, r = 0) => at(x, y, s, shape("M-34-16C-20-22-14-16 0-16S20-22 34-16C46-10 52 18 42 24C32 30 26 12 14 12H-14C-26 12-32 30-42 24C-52 18-46-10-34-16Z", PROP) + line("M-24-8V4M-30-2H-18", WHITE, 5) + dot(20, -7, 4, CORAL) + dot(28, 1, 4, TEAL) + dot(12, 1, 4, AMBER), r);
-const ground = (w = 100, y = 207) => `<ellipse cx="160" cy="${y}" rx="${w}" ry="8" fill="var(--text)" opacity=".1"/>`;
-const blob = (d = "M52 92C62 34 122 18 176 26C236 34 284 66 284 122C284 178 236 210 162 210C92 210 40 160 52 92Z") => `<path d="${d}" fill="var(--accent)" opacity=".13"/>`;
+const mug = (x, y, s = 1, fill = CORAL) => at(x, y, s, line("M20-8C36-10 36 14 18 12", fill, 7) + shape("M-20-18H22V8Q22 20 10 20H-8Q-20 20-20 8Z", fill) + dot(1, -18, 21, "#5b3320", 5) + heart(1, 3, .7, CREAM) + anim("steam", line("M-7-30Q-13-37-7-43T-7-56M8-30Q2-37 8-43T8-56", LILAC, 4)));
+const pad = (x, y, s = 1, r = 0) => at(x, y, s, shape("M-34-16C-20-22-14-16 0-16S20-22 34-16C46-10 52 18 42 24C32 30 26 12 14 12H-14C-26 12-32 30-42 24C-52 18-46-10-34-16Z", "#f4efff", `stroke="${PROP}" stroke-width="3"`) + line("M-24-8V4M-30-2H-18", PROP, 5) + dot(20, -7, 4, CORAL) + dot(28, 1, 4, TEAL) + dot(12, 1, 4, AMBER), r);
+const ground = (w = 100, y = 207) => `<ellipse cx="160" cy="${y}" rx="${w}" ry="8" fill="#0a0726" opacity=".16"/>`;
+const blob = (d = "M52 92C62 34 122 18 176 26C236 34 284 66 284 122C284 178 236 210 162 210C92 210 40 160 52 92Z") => `<path d="${d}" fill="url(#kd-gok)"/>`;
 const bits = list => list.map(([x, y, r, fill], i) => box(x - 4, y - 7, 8, 14, 2.5, fill, `transform="rotate(${r} ${x} ${y})"`) + (i % 2 ? "" : dot(x + 13, y - 9, 3.5, [SKY, CORAL, TEAL, AMBER][i % 4]))).join("");
+/** Yumak gibi kıvrılmış gövde (uyuyan kedi). */
+const loaf = c => { const k = COATS[c]; return shape("M-20-4C6-34 84-26 88 22C90 46 74 56 50 56H-24C-50 56-46 20-20-4Z", fur(c), `stroke="${k.rim}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`) + shape("M26-16Q66-14 76 18Q56-4 24-6Q16-12 26-16Z", WHITE, 'opacity=".1"') + anim("tail", limb("M78 40C64 62 26 58 4 52", c, 13)); };
+const face0 = (c, eyes, mouth, s) => at(0, 0, s, cat({ x: 0, y: 10, c, eyes, mouth, arms: [], tail: 0, body: "" }).replace(/ class="a-[\w-]+"/g, ""));
 
 // ── Sahneler (320×240) ──
 const SCENES = {
-  giris: () => blob() + ground(120) +
-    anim("float", bubble(96, 42, 70, 42, CORAL, 1, typing(WHITE))) + anim("float", bubble(230, 50, 58, 44, TEAL, -1, heart(0, 1, 1.15, WHITE)), 1.4) +
-    bot({ x: 76, y: 156, s: .8, c: "coral", eyes: "happy", mouth: "grin", rot: -5, arms: ["M-42 14Q-62 22-58 38"] }) +
-    bot({ x: 248, y: 160, s: .76, c: "teal", mouth: "smile", look: [-3, -1], rot: 5, arms: ["M42 14Q60 24 54 38"] }) +
-    bot({ x: 161, y: 148, s: 1.06, mouth: "grin", arms: ["M-43 16Q-62 24-60 40", ["M42 2Q64-8 66-34", "wave"]] }),
+  giris: () => blob() + ground(122) +
+    anim("float", bubble(74, 56, 70, 42, CORAL, 1, typing(WHITE))) + anim("float", bubble(250, 62, 58, 44, TEAL, -1, heart(0, 1, 1.15, WHITE)), 1.4) +
+    cat({ x: 58, y: 166, s: .71, c: "coral", eyes: "happy", mouth: "grin", rot: -4, tail: -1 }) +
+    cat({ x: 270, y: 166, s: .71, c: "teal", look: [-3, 0], rot: 4 }) +
+    cat({ x: 158, y: 150, s: 1, mouth: "grin", tail: 0, arms: [DOWN[0], wave()] }),
 
-  "bos-kanal": () => blob() + shape("M238 28A25 25 0 1 0 262 66A21 21 0 0 1 238 28Z", AMBER) + star(76, 54, .6, "#c9c4e6") + star(112, 34, .4, "#c9c4e6") + star(278, 104, .45, "#c9c4e6") + ground(118, 210) +
-    shape("M62 196C52 172 76 160 100 168C140 158 184 158 220 168C246 160 270 172 258 196C264 212 240 216 222 210H98C80 216 56 212 62 196Z", CORAL) + line("M92 186Q160 176 228 186", "#de5b3c", 4) +
-    bot({ x: 158, y: 134, s: 1.02, rot: -8, eyes: "closed", mouth: "o", feet: false, move: "breathe", back: "", front: nightCap(TEAL, "#209681"), arms: ["M-40 26Q-56 38-48 48", "M40 26Q58 34 52 46"] }) +
-    anim("drift", zed(222, 86, .9, "var(--accent-text)")) + anim("drift", zed(244, 58, 1.25, "var(--accent-text)"), 1),
+  "bos-kanal": () => blob() + shape("M238 28A25 25 0 1 0 262 66A21 21 0 0 1 238 28Z", AMBER) + star(76, 54, .6, LILAC) + star(112, 34, .4, LILAC) + star(278, 104, .45, LILAC) + ground(122, 212) +
+    shape("M50 194C40 168 70 158 96 166C140 154 190 154 228 166C254 158 284 168 272 194C278 212 252 217 232 211H90C70 217 44 212 50 194Z", CORAL) + line("M84 186Q160 174 238 186", "#de5b3c", 4) +
+    cat({ x: 136, y: 134, s: .96, eyes: "closed", mouth: "tiny", move: "breathe", body: loaf("violet"), arms: [], tail: 0, set: false, cap: nightCap(TEAL, "#209681"), nod: -7, top: hand("M-26 52H-14") + hand("M4 54H14") }) +
+    at(245, 178, .44, phones(COATS.violet), 76) + anim("drift", zed(216, 84, .9, WHITE)) + anim("drift", zed(238, 96, 1.2, MINT), 1),
 
-  "arkadas-yok": () => blob() + ground(116) +
-    `<circle cx="222" cy="154" r="44" fill="var(--text)" fill-opacity=".06" stroke="var(--text-3)" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 11.500"/><path d="M196 141C206 132 238 132 248 141L250 161C238 171 206 171 194 161Z" fill="var(--text)" opacity=".14"/>` + anim("pulse", dot(253, 122, 15, TEAL) + line("M253 115V129M246 122H260", WHITE, 4.5)) +
-    bot({ x: 112, y: 148, s: 1.06, look: [4, 0], arms: ["M-43 16Q-60 26-56 40", ["M43 4Q62-4 68-22", "wave"]] }) + anim("float", bubble(172, 52, 62, 42, CREAM, -1, heart(0, 1, 1.1, ROSE))),
+  "arkadas-yok": () => blob() + ground(118) +
+    at(226, 156, .84, `<path d="M-45-8L-41-57Q-40-63-34-59L-14-44Q0-46 14-44L34-59Q40-63 41-57L45-8Q48 16 24 24Q34 42 30 57H-30Q-34 42-24 24Q-48 16-45-8Z" fill="#fff" fill-opacity=".1" stroke="#fff" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1 11.500"/>` + line("M-8-16Q-8-25 0-25T8-16Q8-9 0-7V-2M0 9V9.100", WHITE, 6, 'opacity=".7"')) +
+    cat({ x: 108, y: 148, s: 1.04, look: [4, 0], tail: -1, arms: [DOWN[0], wave()] }) + anim("float", bubble(180, 50, 62, 42, CREAM, -1, heart(0, 1, 1.1, ROSE))) + anim("pulse", dot(266, 118, 14, MINT) + line("M266 112V124M260 118H272", INK, 4.500)),
 
-  "akis-bos": () => blob() + ground(112) + line("M40 40Q160 74 284 34", "var(--text-3)", 3) +
-    anim("sway", at(88, 53, 1, box(-22, 0, 44, 52, 4, WHITE) + box(-17, 5, 34, 32, 2, SKY) + dot(5, 15, 6, AMBER) + shape("M-17 37L-4 22L6 32L11 27L17 33V37Z", TEAL) + box(-3, -6, 6, 13, 2, CORAL), -4)) +
-    anim("sway", at(236, 49, 1, box(-22, 0, 44, 52, 4, WHITE) + box(-17, 5, 34, 32, 2, CORAL) + dot(0, 22, 11, CREAM) + line("M-5 20V20.100M5 20V20.100M-5 26Q0 30 5 26", INK, 3) + box(-3, -6, 6, 13, 2, TEAL), 5), 1.2) +
-    bot({ x: 160, y: 150, s: 1.04, eyes: "wink", mouth: "smile", look: [0, 0], arms: ["M-42 18Q-60 40-34 42", "M42 18Q60 40 34 42"], front: at(0, 45, 1, box(-32, -20, 64, 42, 9, PROP) + box(-12, -28, 24, 12, 4, PROP) + box(17, -14, 9, 6, 2, AMBER) + dot(0, 2, 15, CREAM) + dot(0, 2, 10, SKY) + dot(-3, -2, 3, WHITE)) + hand("M-44 30Q-42 44-32 46") + hand("M44 30Q42 44 32 46") }) + anim("twinkle", spark(196, 150, 1.1)),
+  "akis-bos": () => blob() + ground(112) + line("M40 40Q160 74 284 34", LILAC, 3) +
+    anim("sway", at(82, 52, 1, box(-22, 0, 44, 52, 4, WHITE) + box(-17, 5, 34, 32, 2, "#2a2366") + shape("M2 9A7 7 0 1 0 11 18A6 6 0 0 1 2 9Z", AMBER) + shape("M-17 37V30L-6 24L4 31L11 27L17 31V37Z", TEAL) + box(-3, -6, 6, 13, 2, CORAL), -4)) +
+    anim("sway", at(242, 48, 1, box(-22, 0, 44, 52, 4, WHITE) + box(-17, 5, 34, 32, 2, "#ffd9b8") + at(0, 25, 1, face0("coral", "happy", "smile", .27)) + box(-3, -6, 6, 13, 2, TEAL), 5), 1.2) +
+    cat({ x: 160, y: 148, s: 1.04, eyes: "wink", arms: HOLD, top: at(0, 42, .82, box(-32, -20, 64, 42, 9, "#f4efff", `stroke="${PROP}" stroke-width="3"`) + box(-12, -28, 24, 12, 4, PROP) + box(17, -14, 9, 6, 2, AMBER) + dot(0, 2, 15, PROP) + dot(0, 2, 10, SKY) + dot(-3, -2, 3, WHITE)) + hand("M-34 38V45") + hand("M34 38V45") }) + anim("twinkle", spark(200, 158, 1.1, CREAM)),
 
   "bildirim-yok": () => blob() + ground(66, 222) +
-    anim("float", shape("M70 196C44 196 42 162 68 160C70 138 100 134 110 150C122 132 150 134 158 150C168 132 200 134 208 152C222 138 250 146 250 164C276 166 274 196 250 196Z", "#dcd8f5") +
-      bot({ x: 160, y: 126, s: 1, eyes: "closed", mouth: "smile", feet: false, arms: ["M-40 18Q-68 24-54 46", "M40 18Q68 24 54 46"], front: at(0, -62, .94, shape("M-24 14C-18 8-19-2-18-10C-16-26 16-26 18-10C19-2 18 8 24 14Q26 19 20 19H-20Q-26 19-24 14Z", AMBER) + dot(0, 22, 7, "#e39d1c", 5) + dot(0, -24, 4.5, "#e39d1c") + line("M-11 0Q-7 4-3 0M3 0Q7 4 11 0", INK, 3)) }) +
-      shape("M84 206C58 206 56 178 82 178C86 162 112 162 120 174C132 162 156 164 162 176C174 164 198 164 206 178C230 172 246 206 220 206Z", WHITE)) +
-    anim("twinkle", spark(66, 92, .9, TEAL)) + anim("twinkle", spark(256, 80, 1.1, CORAL), 1) + dot(268, 120, 4, SKY) + dot(56, 130, 3.5, CORAL),
+    anim("float", shape("M70 196C44 196 42 162 68 160C70 138 100 134 110 150C122 132 150 134 158 150C168 132 200 134 208 152C222 138 250 146 250 164C276 166 274 196 250 196Z", "#d3c9f7") +
+      cat({ x: 160, y: 134, s: 1, eyes: "closed", feet: false, arms: ["M-21 27Q-44 32-38 46", "M21 27Q44 32 38 46"], cap: at(0, -76, .94, shape("M-24 14C-18 8-19-2-18-10C-16-26 16-26 18-10C19-2 18 8 24 14Q26 19 20 19H-20Q-26 19-24 14Z", AMBER) + dot(0, 22, 7, "#e39d1c", 5) + dot(0, -24, 4.5, "#e39d1c") + line("M-11 0Q-7 4-3 0M3 0Q7 4 11 0", INK, 3)) }) +
+      shape("M84 208C58 208 56 182 82 182C86 168 112 168 120 179C132 168 156 170 162 181C174 170 198 170 206 182C230 177 246 208 220 208Z", WHITE)) +
+    anim("twinkle", spark(62, 96, .9, MINT)) + anim("twinkle", spark(262, 84, 1.1, CORAL), 1) + dot(270, 124, 4, SKY) + dot(54, 134, 3.5, CORAL),
 
   "sunucu-yok": () => blob() + ground(124) +
-    shape("M118 200L196 66L274 200Z", CORAL) + shape("M196 66L274 200H236Z", "#de5b3c") + shape("M196 104L222 200H170Z", INK) + shape("M196 104L170 200H156Z", "#ffa287") + line("M196 68V34", PROP, 4) + anim("flag", shape("M196 34L226 43L196 53Z", TEAL)) +
-    tuft(286, 203) + tuft(44, 204, .8) + star(70, 48, .6) + star(112, 74, .4) + star(262, 62, .45) +
-    bot({ x: 92, y: 152, s: .98, mouth: "smile", look: [4, 1], arms: ["M-42 16Q-60 26-56 40"], front: line("M52 30L118-6", "#9a6a3c", 5) + hand("M40 20Q50 30 54 28") + box(104, -14, 19, 16, 5, WHITE, 'transform="rotate(-28 113 -6)"') }) +
-    at(200, 200, 1, line("M-20 4L20-6M-20-6L20 4", "#9a6a3c", 8) + anim("flame", shape("M0-46C14-30 18-22 15-10Q10 0 0 0Q-12 0-15-11C-17-22-6-24 0-46Z", AMBER) + shape("M1-25C8-17 9-11 6-5Q3-1 0-1Q-6-1-7-7C-8-13-2-15 1-25Z", CORAL))),
+    shape("M118 200L196 66L274 200Z", CORAL) + shape("M196 66L274 200H236Z", "#de5b3c") + shape("M196 104L222 200H170Z", INK) + shape("M196 104L170 200H156Z", "#ffa287") + line("M196 68V34", LILAC, 4) + anim("flag", shape("M196 34L226 43L196 53Z", MINT)) +
+    tuft(286, 203) + tuft(40, 204, .8) + star(70, 48, .6) + star(112, 74, .4) + star(262, 62, .45) +
+    cat({ x: 92, y: 151, s: .96, look: [4, 1], tail: -1, arms: [DOWN[0]], top: line("M34 40L122 0", "#9a6a3c", 5) + box(106, -10, 19, 16, 5, WHITE, 'transform="rotate(-24 115 -2)"') + hand("M20 32Q30 42 42 37") }) +
+    at(206, 202, 1, line("M-20 4L20-6M-20-6L20 4", "#9a6a3c", 8) + anim("flame", shape("M0-46C14-30 18-22 15-10Q10 0 0 0Q-12 0-15-11C-17-22-6-24 0-46Z", AMBER) + shape("M1-25C8-17 9-11 6-5Q3-1 0-1Q-6-1-7-7C-8-13-2-15 1-25Z", CORAL))),
 
-  "etkinlik-yok": () => blob() + ground(116) + at(204, 122, 1, box(-54, -58, 108, 112, 12, "#dcd8f5", 'transform="translate(5 6)"') + box(-54, -58, 108, 112, 12, WHITE) + shape("M-54-46A12 12 0 0 1-42-58H42A12 12 0 0 1 54-46V-30H-54Z", CORAL) + line("M-28-66V-48M28-66V-48", PROP, 6) +
-    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(i => box(-42 + (i % 4) * 22, -18 + (i >> 2) * 22, 16, 15, 4, "#e9e6f8")).join("") + anim("pulse", star(12, 13, 1.35, AMBER)), 5) +
-    bot({ x: 106, y: 150, s: 1.04, look: [4, -1], mouth: "grin", arms: ["M-43 16Q-62 22-58 40"], front: at(66, -12, 1, box(-5, -30, 10, 42, 2, AMBER) + shape("M-5-30H5L0-42Z", CREAM) + shape("M-2-37L0-42L2-37Z", INK) + box(-5, 8, 10, 9, 3, ROSE), 38) + hand("M42 16Q60 14 62-2") }) + dot(62, 60, 4, TEAL) + anim("twinkle", spark(92, 52, .9, SKY)),
+  "etkinlik-yok": () => blob() + ground(116) + at(208, 122, 1, box(-54, -58, 108, 112, 12, LILAC, 'transform="translate(5 6)"') + box(-54, -58, 108, 112, 12, WHITE) + shape("M-54-46A12 12 0 0 1-42-58H42A12 12 0 0 1 54-46V-30H-54Z", CORAL) + line("M-28-66V-48M28-66V-48", PROP, 6) +
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(i => box(-42 + (i % 4) * 22, -18 + (i >> 2) * 22, 16, 15, 4, "#e6e1f8")).join("") + anim("pulse", at(12, 13, 1, dot(0, 4, 7, CORAL, 6) + dot(-9, -2, 3.200, CORAL) + dot(-3.500, -7, 3.200, CORAL) + dot(3.500, -7, 3.200, CORAL) + dot(9, -2, 3.200, CORAL))), 5) +
+    cat({ x: 100, y: 148, s: 1.02, look: [4, -1], mouth: "grin", tail: -1, arms: [DOWN[0]], top: at(62, 22, 1, box(-5, -30, 10, 42, 2, AMBER) + shape("M-5-30H5L0-42Z", CREAM) + shape("M-2-37L0-42L2-37Z", INK) + box(-5, 8, 10, 9, 3, ROSE), 38) + hand("M20 32Q36 42 52 32") }) + dot(62, 58, 4, TEAL) + anim("twinkle", spark(96, 50, .9, SKY)),
 
-  "arama-yok": () => blob() + ground(114) + star(66, 62, .55) + star(150, 34, .5) + star(112, 50, .35) + anim("twinkle", spark(272, 104, .8, CREAM)) +
-    anim("float", dot(258, 48, 17, SKY) + line("M232 56C240 66 276 50 284 38", CREAM, 5)) +
-    line("M186 142L166 206M186 142L208 206M186 142V204", PROP, 6) +
-    at(184, 128, 1, box(-54, -11, 32, 22, 6, PROP) + box(-28, -14, 50, 28, 5, TEAL) + box(14, -19, 52, 38, 7, "#209681") + box(58, -23, 12, 46, 5, CREAM) + dot(0, 14, 9, PROP), -32) +
-    bot({ x: 96, y: 152, s: 1.02, eyes: "wink", rot: 4, mouth: "o", arms: ["M-42 16Q-60 26-56 40"], front: hand("M40 20Q62 22 70 4") }),
+  "arama-yok": () => blob() + ground(114) + star(60, 58, .55) + star(150, 34, .5) + star(112, 50, .35) + anim("twinkle", spark(276, 110, .8, AMBER)) +
+    anim("float", dot(258, 48, 17, SKY) + line("M232 56C240 66 276 50 284 38", "#ffb693", 5)) +
+    line("M190 138L170 206M190 138L212 206M190 138V204", LILAC, 6) +
+    cat({ x: 96, y: 149, s: 1.02, eyes: "wink", mouth: "o", tail: -1, arms: [DOWN[0]] }) +
+    at(182, 120, 1, box(-54, -11, 32, 22, 6, PROP) + box(-28, -14, 50, 28, 5, TEAL) + box(14, -19, 52, 38, 7, "#209681") + box(58, -23, 12, 46, 5, CREAM) + dot(4, 14, 9, PROP), -32) + at(96, 149, 1.02, hand("M20 32Q50 38 60 11")),
 
-  "ses-bos": () => blob() + ground(108) + bot({ x: 136, y: 146, s: 1.14, eyes: "happy", mouth: "grin", move: "groove", arms: ["M-43 16Q-62 14-68-2", "M43 16Q58 18 66 6"], front: headphones() }) +
-    at(236, 206, 1, line("M-22 0H22M0 0V-74", PROP, 7) + `<g transform="rotate(-22 0 -78)">${box(-14, -124, 28, 46, 14, CREAM)}${line("M-13-108H13M-13-98H13", "#d8c79e", 3)}${box(-9, -80, 18, 14, 4, PROP)}</g>`) +
-    anim("float", note(62, 66, 1.1, TEAL, -8)) + anim("float", note(204, 48, 1, CORAL, 10), 1.3) + anim("float", note(84, 34, .7, SKY, 6), .7),
+  "ses-bos": () => blob() + ground(108) + cat({ x: 134, y: 146, s: 1.1, eyes: "happy", mouth: "laugh", move: "groove", tail: -1, arms: [UP[0], "M20 30Q50 40 62 22"] }) +
+    at(240, 206, 1, line("M-22 0H22M0 0V-74", LILAC, 7) + `<g transform="rotate(-22 0 -78)">${box(-14, -124, 28, 46, 14, CREAM)}${line("M-13-108H13M-13-98H13", "#d8c79e", 3)}${box(-9, -80, 18, 14, 4, PROP)}</g>`) +
+    anim("float", note(56, 74, 1.1, TEAL, -8)) + anim("float", note(206, 46, 1, CORAL, 10), 1.3) + anim("float", note(82, 36, .7, SKY, 6), .7),
 
   davet: () => blob() + ground(104, 212) +
-    shape("M76 120L160 62L244 120V200H76Z", "#e8d6a8") +
-    anim("peek", bot({ x: 160, y: 122, s: .98, eyes: "happy", mouth: "grin", feet: false, arms: [["M-40 0Q-66-10-68-34", "wave"], "M40 4Q62 0 68-20"], front: at(76, -34, 1, box(-22, -17, 44, 34, 5, WHITE) + heart(0, 1, 1), 10) })) +
+    shape("M76 120L160 76L244 120V200H76Z", "#e8d6a8") +
+    anim("peek", cat({ x: 160, y: 118, s: .98, eyes: "happy", mouth: "grin", tail: 0, feet: false, arms: [wave(true), "M20 30Q56 26 66-4"], top: at(74, -24, 1, box(-22, -17, 44, 34, 5, WHITE) + heart(0, 1, 1), 10) })) +
     shape("M76 120L160 176L244 120V196Q244 206 234 206H86Q76 206 76 196Z", CREAM) + shape("M80 204L148 162Q160 172 172 162L240 204Q237 206 234 206H86Q83 206 80 204Z", "#f3e0b2") +
-    anim("float", heart(76, 62, 1.1, CORAL, -14)) + anim("float", heart(270, 70, .8, ROSE, 12), 1.2) + anim("twinkle", spark(108, 34, .8)) + dot(52, 104, 4, TEAL),
+    anim("float", heart(70, 62, 1.1, CORAL, -14)) + anim("float", heart(276, 62, .8, ROSE, 12), 1.2) + anim("twinkle", spark(104, 30, .8)) + dot(52, 104, 4, MINT),
 
-  hata: () => blob() + ground(116) + line("M30 196C60 214 74 186 58 168C46 150 76 140 90 158", PROP, 6) + line("M292 192C270 212 246 200 262 176C274 156 244 142 232 160", PROP, 6) +
-    bot({ x: 160, y: 148, s: 1.1, eyes: "sad", mouth: "wavy", look: [0, 0], arms: ["M-42 12Q-56 22-58 12", "M42 12Q56 22 58 12"] }) +
-    at(93, 152, 1, box(-12, -11, 24, 22, 6, CORAL) + line("M13-5H22M13 5H22", PROP, 4), -24) + at(228, 152, 1, box(-13, -13, 25, 26, 6, TEAL) + box(-18, -9, 8, 18, 3, "#209681"), 22) +
-    anim("twinkle", line("M110 122L104 108M122 118L122 102M98 130L84 124", AMBER, 5)) + anim("twinkle", line("M210 122L216 108M198 118L198 102M222 130L236 124", AMBER, 5), .5) + bubble(160, 46, 52, 44, CORAL, 0, line("M0-10V2M0 11V11.100", WHITE, 6)),
+  hata: () => blob() + ground(116) + line("M30 196C60 214 74 186 58 168C46 150 70 142 88 158", LILAC, 6) + line("M292 192C270 212 246 200 262 176C274 156 250 144 232 160", LILAC, 6) +
+    cat({ x: 160, y: 148, s: 1.06, eyes: "sad", mouth: "wavy", tail: 0, arms: ["M-21 27Q-46 36-58 18", "M21 27Q46 36 58 18"] }) +
+    at(93, 158, 1, box(-12, -11, 24, 22, 6, CORAL) + line("M13-5H22M13 5H22", CREAM, 4), -24) + at(228, 158, 1, box(-13, -13, 25, 26, 6, TEAL) + box(-18, -9, 8, 18, 3, "#209681"), 22) +
+    anim("twinkle", line("M76 128L66 116M90 124V110M62 142L48 138", AMBER, 5)) + anim("twinkle", line("M244 128L254 116M230 124V110M258 142L272 138", AMBER, 5), .5) + bubble(160, 46, 52, 44, CORAL, 0, line("M0-10V2M0 11V11.100", WHITE, 6)),
 
-  kayip: () => blob() + star(62, 58, .6) + star(112, 30, .4) + star(282, 92, .5) + star(44, 150, .35) + anim("twinkle", spark(250, 34, .9, CREAM)) +
-    at(246, 92, 1, dot(0, 0, 25, CORAL) + dot(-8, -7, 6, "#ffa287") + dot(9, 8, 4, "#de5b3c") + line("M-38 11C-20 22 24 4 38-12", CREAM, 5)) + ground(92, 220) +
-    at(92, 206, 1, line("M0 6V-76", PROP, 8) + shape("M-46-84H30L44-69L30-54H-46Z", AMBER) + line("M-32-76V-67H-20M-20-77V-61M-8-77H0V-61H-8ZM12-76V-67H24M24-77V-61", INK, 4) + shape("M46-44H-22L-36-31L-22-18H46Z", CREAM) + line("M-12-31H-11.900M4-31H4.100M20-31H20.100", INK, 6), -5) +
-    anim("float", bot({ x: 196, y: 154, s: 1, rot: 7, eyes: "wide", mouth: "wavy", arms: ["M42 16Q60 26 56 40"], front: hand("M-38 22Q-66 8-42-34") }) + line("M168 64Q170 54 178 56T176 70V74M176 83V83.100", "var(--accent-text)", 6)),
+  kayip: () => blob() + star(62, 58, .6) + star(112, 30, .4) + star(290, 112, .5) + star(44, 150, .35) + anim("twinkle", spark(222, 26, .9, AMBER)) +
+    at(278, 50, .9, dot(0, 0, 25, CORAL) + dot(-8, -7, 6, "#ffa287") + dot(9, 8, 4, "#de5b3c") + line("M-38 11C-20 22 24 4 38-12", "#ffb693", 5)) + ground(92, 222) +
+    at(84, 206, 1, line("M0 6V-76", LILAC, 8) + shape("M-46-84H30L44-69L30-54H-46Z", AMBER) + line("M-32-76V-67H-20M-20-77V-61M-8-77H0V-61H-8ZM12-76V-67H24M24-77V-61", INK, 4) + shape("M46-44H-22L-36-31L-22-18H46Z", CREAM) + line("M-12-31H-11.900M4-31H4.100M20-31H20.100", INK, 6), -5) +
+    anim("float", cat({ x: 194, y: 152, s: .98, rot: 7, eyes: "wide", mouth: "wavy", arms: [UP[0], DOWN[1]] }) + line("M168 50Q170 40 178 42T176 56V60M176 69V69.100", MINT, 6)),
 
-  oyun: () => blob() + ground(124) + at(160, 58, 1, box(-44, -40, 88, 88, 14, WHITE) + line("M-14-30V38M14-30V38M-34-10H34M-34 18H34", "#c9c4e6", 4) + line("M-31-27L-21-17M-21-27L-31-17M-5-1L5 9M5-1L-5 9M21 23L31 33M31 23L21 33", CORAL, 5) + `<circle cx="26" cy="-22" r="6" fill="none" stroke="${TEAL}" stroke-width="5"/><circle cx="-26" cy="4" r="6" fill="none" stroke="${TEAL}" stroke-width="5"/>`) +
-    bot({ x: 92, y: 154, s: .98, mouth: "grin", look: [3, -2], rot: -4, arms: ["M-42 14Q-58 32-36 42", "M42 14Q58 32 36 42"], front: pad(0, 53, .74) + hand("M-46 30Q-44 42-35 42") + hand("M46 30Q44 42 35 42") }) +
-    bot({ x: 230, y: 156, s: .94, c: "coral", eyes: "angry", mouth: "teeth", look: [-3, -2], rot: 4, arms: ["M-42 14Q-58 32-36 42", "M42 14Q58 32 36 42"], front: pad(0, 53, .74) + hand("M-46 30Q-44 42-35 42", "coral") + hand("M46 30Q44 42 35 42", "coral") }),
+  oyun: () => blob() + ground(126) + at(160, 56, 1, box(-42, -38, 84, 84, 14, WHITE) + line("M-14-28V36M14-28V36M-34-10H34M-34 18H34", LILAC, 4) + line("M-31-27L-21-17M-21-27L-31-17M-5-1L5 9M5-1L-5 9M21 23L31 33M31 23L21 33", CORAL, 5) + `<circle cx="26" cy="-22" r="6" fill="none" stroke="${TEAL}" stroke-width="5"/><circle cx="-26" cy="4" r="6" fill="none" stroke="${TEAL}" stroke-width="5"/>`) +
+    cat({ x: 88, y: 153, s: .94, mouth: "grin", look: [3, 2], rot: -3, tail: -1, arms: HOLD, top: pad(0, 44, .68) + hand("M-31 38V46") + hand("M31 38V46") }) +
+    cat({ x: 232, y: 153, s: .94, c: "coral", eyes: "angry", mouth: "teeth", look: [-3, 1], rot: 3, arms: HOLD, top: pad(0, 44, .68) + hand("M-31 38V46", "coral") + hand("M31 38V46", "coral") }),
 
-  kutlama: () => blob() + ground(118) + bits([[54, 60, 20, CORAL], [98, 28, -30, TEAL], [160, 24, 12, AMBER], [214, 40, 60, SKY], [270, 62, -20, CORAL], [288, 124, 35, TEAL], [38, 120, -40, SKY]]) +
-    bot({ x: 236, y: 160, s: .74, c: "teal", eyes: "happy", mouth: "laugh", move: "jump", delay: .4, arms: ["M-42 4Q-62-8-62-30", "M42 4Q62-8 62-30"], front: partyHat(CORAL, CREAM, 8) }) +
-    bot({ x: 76, y: 160, s: .74, c: "amber", eyes: "star", mouth: "grin", move: "jump", delay: .8, arms: ["M-42 4Q-62-8-62-30", "M42 4Q62-8 62-30"], front: partyHat(SKY, CREAM, -8) }) +
-    bot({ x: 156, y: 148, s: 1.08, eyes: "happy", mouth: "laugh", move: "jump", arms: ["M-43 0Q-64-14-60-38", "M43 0Q64-14 60-38"], front: partyHat(AMBER, CORAL) }),
+  kutlama: () => blob() + ground(122) + bits([[50, 60, 20, CORAL], [98, 28, -30, TEAL], [206, 24, 12, AMBER], [232, 46, 60, SKY], [274, 62, -20, CORAL], [292, 124, 35, TEAL], [32, 120, -40, SKY]]) +
+    cat({ x: 266, y: 168, s: .67, c: "sky", eyes: "happy", mouth: "laugh", move: "jump", delay: .4, arms: UP, cap: partyHat(CORAL, CREAM, 8) }) +
+    cat({ x: 52, y: 168, s: .67, c: "amber", eyes: "star", mouth: "grin", move: "jump", delay: .8, tail: -1, arms: UP, cap: partyHat(SKY, CREAM, -8) }) +
+    cat({ x: 160, y: 152, s: .98, eyes: "happy", mouth: "laugh", move: "jump", tail: 0, arms: UP, cap: partyHat(AMBER, CORAL) }),
 };
 
 // ── Çıkartmalar (160×160) ──
 const STICKER_ART = {
-  selam: ["Selam", () => bot({ x: 76, y: 90, mouth: "grin", arms: ["M-43 16Q-58 26-54 40", ["M42 0Q62-12 58-44", "wave"]] }) + line("M149 36Q155 46 151 57M118 32Q120 24 127 21", CORAL, 5)],
-  kahkaha: ["Kahkaha", () => bot({ x: 80, y: 84, rot: -10, eyes: "squint", mouth: "laugh", move: "giggle", c: "coral", arms: ["M-42 18Q-58 34-34 40", "M42 18Q58 34 34 40"], front: shape("M-38 2Q-52 12-46 20Q-38 24-34 14Z", SKY) + shape("M38 2Q52 12 46 20Q38 24 34 14Z", SKY) })],
-  aglama: ["Ağlama", () => shape("M22 136C18 122 46 122 56 126H108C122 120 146 124 138 138C134 150 28 150 22 136Z", SKY) + bot({ x: 80, y: 80, eyes: "sad", mouth: "wavy", arms: ["M-42 18Q-54 30-50 42", "M42 18Q54 30 50 42"], front: anim("bob", shape("M-19 9Q-28 26-26 50Q-18 56-13 50Q-11 28-13 9Z", SKY) + shape("M19 9Q28 26 26 50Q18 56 13 50Q11 28 13 9Z", SKY)) })],
-  kalp: ["Kalp", () => bot({ x: 80, y: 78, eyes: "heart", mouth: "smile", arms: ["M-42 16Q-58 34-32 42", "M42 16Q58 34 32 42"], front: anim("pulse", heart(0, 46, 2.5)) + hand("M-46 30Q-44 48-30 50") + hand("M46 30Q44 48 30 50") }) + heart(136, 28, .9, CORAL, 14) + heart(24, 34, .7, ROSE, -16)],
-  kizgin: ["Kızgın", () => bot({ x: 80, y: 90, c: "coral", eyes: "angry", mouth: "teeth", move: "shake", cheeks: false, arms: ["M-42 14Q-62 14-62 32", "M42 14Q62 14 62 32"] }) + anim("steam", shape("M34 40C22 40 20 26 32 24C34 12 52 14 52 26C62 28 58 40 50 40Z", "#c9c4e6") + shape("M108 40C98 40 98 28 108 26C108 14 126 12 128 24C140 26 138 40 126 40Z", "#c9c4e6"))],
-  onay: ["Onay", () => bot({ x: 70, y: 86, eyes: "wink", mouth: "grin", arms: ["M-42 16Q-56 28-52 40"], front: hand("M36 22Q54 30 62 18") }) + at(136, 88, 1, shape("M-8-4L0-30Q10-32 9-20L7-8H16Q21-6 19 0L15 18Q14 21 9 21H-8Z", AMBER) + box(-17, -6, 11, 28, 4, CREAM) + line("M9-1H17M8 7H16M7 14H14", "#e39d1c", 3), 6)],
-  sok: ["Şok", () => bot({ x: 80, y: 90, c: "sky", eyes: "wide", mouth: "wow", cheeks: false, arms: ["M-42 20Q-64 20-46 2", "M42 20Q64 20 46 2"], front: hand("M-54 12Q-52-2-42 6", "sky") + hand("M54 12Q52-2 42 6", "sky") }) + line("M80 28V14M54 34L46 20M106 34L114 20", CORAL, 6)],
-  uyku: ["Uyku", () => bot({ x: 76, y: 96, rot: -8, eyes: "closed", mouth: "o", move: "breathe", arms: ["M-42 20Q-54 32-46 42", "M42 20Q54 30 48 42"], front: nightCap(TEAL, "#209681") }) + zed(128, 44, 1.1, SKY) + zed(146, 22, .8, SKY)],
-  kahve: ["Kahve", () => bot({ x: 74, y: 86, eyes: "sleepy", mouth: "smile", arms: ["M-42 16Q-58 26-54 40"], front: hand("M40 20Q50 30 58 26") }) + mug(124, 114, 1, CORAL)],
-  parti: ["Parti", () => bits([[18, 40, 20, TEAL], [142, 34, -24, CORAL], [146, 88, 50, SKY], [12, 92, -40, AMBER]]) + bot({ x: 78, y: 96, s: .94, eyes: "happy", mouth: "none", arms: [["M-42 4Q-64-6-62-32", "wave"]], front: partyHat(CORAL, CREAM, -8) + shape("M3 24L46 12L50 28L4 34Z", TEAL) + dot(48, 20, 6, CREAM, 9) + line("M58 20Q66 22 68 16", AMBER, 5) })],
-  dogumgunu: ["Doğum günü", () => bot({ x: 80, y: 60, s: .9, eyes: "happy", mouth: "grin", feet: false, arms: ["M-42 14Q-64 22-54 50", "M42 14Q64 22 54 50"] }) + at(80, 126, 1, line("M-20-22V-32M0-24V-36M20-22V-32", SKY, 5) + anim("flame", [-20, 0, 20].map((x, i) => shape(`M${x} ${i === 1 ? -51 : -47}q6 8 0 13q-6-5 0-13Z`, AMBER)).join("")) + box(-46, -22, 92, 38, 8, "#f7a8c0") + shape("M-46-14A8 8 0 0 1-38-22H38A8 8 0 0 1 46-14V-6Q38 4 30-4Q22 6 14-4Q6 6-2-4Q-10 6-18-4Q-26 6-34-4Q-42 4-46-6Z", CREAM) + box(-56, 14, 112, 9, 4.5, SKY) + dot(-26, 7, 3.5, CORAL) + dot(0, 9, 3.5, TEAL) + dot(26, 7, 3.5, CORAL))],
-  dusunme: ["Düşünme", () => bot({ x: 72, y: 94, mouth: "smirk", look: [4, -4], arms: ["M-42 16Q-58 24-54 40"], front: line("M6-17Q14-24 22-17", INK, 3.5) + hand("M44 22Q50 48 18 44") }) + dot(114, 48, 5, CREAM) + dot(122, 36, 6.5, CREAM) + dot(136, 18, 15, CREAM) + line("M131 14Q132 8 138 9T138 18V20M138 27V27.100", INK, 4)],
-  havali: ["Havalı", () => bot({ x: 80, y: 86, mouth: "smirk", rot: -6, arms: ["M-42 14Q-62 24-44 38", "M42 14Q62 24 44 38"], face: line("M-46-14L46-14", INK, 6) + shape("M-38-17H-4Q-2 9-20 9Q-38 9-38-17Z", INK) + shape("M38-17H4Q2 9 20 9Q38 9 38-17Z", INK) + line("M-31-10L-22-1M11-10L20-1", WHITE, 4, 'opacity=".55"') }) + spark(136, 34, 1.3) + spark(24, 38, .8)],
-  alkis: ["Alkış", () => bot({ x: 80, y: 82, c: "teal", eyes: "happy", mouth: "grin", arms: ["M-42 14Q-60 30-36 42", "M42 14Q60 30 36 42"], front: anim("clap", `<g>${dot(-9, 48, 11, CREAM, 14)}</g><g>${dot(9, 48, 11, "#f3e0b2", 14)}</g>`) + hand("M-48 28Q-42 46-20 48", "teal") + hand("M48 28Q42 46 20 48", "teal") }) + line("M34 142L24 150M126 142L136 150M80 150V156", AMBER, 6)],
-  kacis: ["Kaçış", () => line("M10 66H34M4 88H28M14 110H32", SKY, 6) + shape("M22 138C14 138 14 126 24 126C28 116 44 118 44 128C52 130 50 138 44 138Z", "#c9c4e6") + bot({ x: 92, y: 82, rot: 14, eyes: "wide", mouth: "teeth", look: [-3, 0], feet: false, move: "giggle", arms: ["M-40 10Q-62 6-62-12", "M42 8Q58-4 56-18"], back: line("M-18 42L-34 58L-48 52M18 42L32 58L46 50", BODY.violet[1], 13, 'class="limb"') })],
-  gg: ["GG", () => bot({ x: 80, y: 74, s: .94, eyes: "star", mouth: "grin", feet: false, arms: ["M-42 2Q-62-10-58-34", "M42 2Q62-10 58-34"] }) + at(80, 136, 1, shape("M-60-20L56-26L62 18L-54 24Z", AMBER) + line("M-12-9Q-34-16-34 1T-14 13V3H-23M32-10Q10-17 10 0T30 12V2H21", INK, 7), -3)],
-  muzik: ["Müzik", () => bot({ x: 78, y: 92, eyes: "closed", mouth: "smile", move: "groove", arms: ["M-42 16Q-58 26-54 40", "M42 16Q58 26 54 40"], front: headphones(CORAL) }) + note(136, 32, 1.2, TEAL, 8) + note(24, 34, .9, CORAL, -10)],
-  misir: ["Patlamış mısır", () => bot({ x: 80, y: 74, eyes: "ok", look: [0, -3], mouth: "grin", feet: false, arms: ["M-42 16Q-60 34-40 48", "M42 16Q60 34 40 48"] }) + dot(56, 110, 9, CREAM) + dot(72, 104, 10, CREAM) + dot(90, 104, 10, WHITE) + dot(105, 110, 9, CREAM) + shape("M44 112H116L108 154H52Z", WHITE) + shape("M44 112H58L63 154H52ZM73 112H87L85 154H75ZM102 112H116L108 154H97Z", CORAL) + hand("M34 116Q34 132 48 132") + hand("M126 116Q126 132 112 132")],
-  sarilma: ["Sarılma", () => bot({ x: 52, y: 88, s: .84, rot: 8, eyes: "closed", mouth: "smile", arms: ["M-42 16Q-58 26-52 40"] }) + bot({ x: 110, y: 90, s: .84, rot: -8, c: "coral", eyes: "closed", mouth: "smile", arms: ["M42 16Q58 26 52 40"] }) + line("M92 112Q74 124 58 114", BODY.coral[1], 11, 'class="limb"') + line("M68 100Q88 112 104 102", BODY.violet[1], 11, 'class="limb"') + anim("pulse", heart(81, 24, 1.4))],
-  olmaz: ["Olmaz", () => bot({ x: 80, y: 86, c: "amber", eyes: "sleepy", mouth: "flat", cheeks: false, arms: ["M-43 12Q-60 24-40 36", "M43 12Q60 24 40 36"], front: line("M-34 52L30 18", BODY.amber[1], 14, 'class="limb"') + line("M34 52L-30 18", "#c98507", 14, 'class="limb"') }) + line("M126 20L142 36M142 20L126 36", ROSE, 7)],
+  selam: ["Selam", () => cat({ x: 74, y: 92, mouth: "grin", tail: -1, arms: [DOWN[0], wave()] }) + line("M150 60Q156 70 152 81M124 62Q126 54 133 51", CORAL, 5)],
+  kahkaha: ["Kahkaha", () => cat({ x: 80, y: 88, rot: -8, eyes: "squint", mouth: "laugh", move: "giggle", c: "coral", tail: -1, arms: HOLD, top: shape("M-34 1Q-47 10-42 18Q-34 22-30 12Z", SKY) + shape("M34 1Q47 10 42 18Q34 22 30 12Z", SKY) })],
+  aglama: ["Ağlama", () => shape("M16 140C12 126 40 126 50 130H110C124 124 150 128 144 142C140 154 22 154 16 140Z", SKY) + cat({ x: 80, y: 86, eyes: "sad", mouth: "wavy", top: anim("bob", shape("M-27 2Q-35 22-32 44Q-25 50-19 44Q-17 22-19 2Z", SKY) + shape("M27 2Q35 22 32 44Q25 50 19 44Q17 22 19 2Z", SKY)) })],
+  kalp: ["Kalp", () => cat({ x: 78, y: 82, eyes: "heart", arms: HOLD, top: anim("pulse", heart(0, 42, 2.1)) + hand("M-29 38Q-28 46-19 48") + hand("M29 38Q28 46 19 48") }) + heart(142, 26, .9, CORAL, 14) + heart(16, 30, .7, ROSE, -16)],
+  kizgin: ["Kızgın", () => anim("steam", shape("M26 36C14 36 12 22 24 20C26 8 44 10 44 22C54 24 50 36 42 36Z", LILAC) + shape("M116 36C106 36 106 24 116 22C116 10 134 8 136 20C148 22 146 36 134 36Z", LILAC)) + cat({ x: 80, y: 94, s: .96, c: "coral", eyes: "angry", mouth: "teeth", move: "shake", cheeks: false })],
+  onay: ["Onay", () => cat({ x: 66, y: 90, eyes: "wink", mouth: "grin", tail: 0, arms: [DOWN[0]], top: hand("M20 32Q36 44 56 34") }) + at(136, 108, 1, shape("M-8-4L0-30Q10-32 9-20L7-8H16Q21-6 19 0L15 18Q14 21 9 21H-8Z", AMBER) + box(-17, -6, 11, 28, 4, CREAM) + line("M9-1H17M8 7H16M7 14H14", "#e39d1c", 3), 6)],
+  sok: ["Şok", () => line("M80 18V6M52 22L44 10M108 22L116 10", CORAL, 6) + cat({ x: 80, y: 94, c: "sky", eyes: "wide", mouth: "wow", cheeks: false, arms: [], top: hand("M-20 34Q-40 34-31 18", "sky") + hand("M20 34Q40 34 31 18", "sky") })],
+  uyku: ["Uyku", () => cat({ x: 64, y: 96, s: .9, eyes: "closed", mouth: "tiny", move: "breathe", body: loaf("violet"), arms: [], tail: 0, set: false, cap: nightCap(TEAL, "#209681"), nod: -7, top: hand("M-26 52H-14") + hand("M4 54H14") }) + zed(132, 52, 1.1, SKY) + zed(150, 28, .8, SKY)],
+  kahve: ["Kahve", () => cat({ x: 66, y: 88, eyes: "sleepy", tail: -1, arms: [DOWN[0]], top: hand("M20 32Q34 44 48 36") }) + mug(126, 120, .95, CORAL)],
+  parti: ["Parti", () => bits([[14, 46, 20, TEAL], [144, 34, -24, CORAL], [150, 84, 50, SKY], [8, 92, -40, AMBER]]) + cat({ x: 76, y: 100, s: .9, eyes: "happy", mouth: "none", tail: 0, arms: [wave(true), DOWN[1]], cap: partyHat(CORAL, CREAM, -8), top: shape("M2 5L46-6L50 11L3 14Z", TEAL) + dot(48, 2, 6, CREAM, 9) + line("M57 2Q66 4 69-2", AMBER, 5) })],
+  dogumgunu: ["Doğum günü", () => cat({ x: 80, y: 70, s: .9, eyes: "happy", mouth: "grin", feet: false, tail: 0 }) + at(80, 130, 1, line("M-20-22V-32M0-24V-36M20-22V-32", SKY, 5) + anim("flame", [-20, 0, 20].map((x, i) => shape(`M${x} ${i === 1 ? -51 : -47}q6 8 0 13q-6-5 0-13Z`, AMBER)).join("")) + box(-46, -22, 92, 38, 8, "#f7a8c0") + shape("M-46-14A8 8 0 0 1-38-22H38A8 8 0 0 1 46-14V-6Q38 4 30-4Q22 6 14-4Q6 6-2-4Q-10 6-18-4Q-26 6-34-4Q-42 4-46-6Z", CREAM) + box(-56, 14, 112, 9, 4.5, SKY) + dot(-26, 7, 3.5, CORAL) + dot(0, 9, 3.5, TEAL) + dot(26, 7, 3.5, CORAL))],
+  dusunme: ["Düşünme", () => cat({ x: 66, y: 94, mouth: "smirk", look: [4, -3], tail: -1, arms: [DOWN[0]], top: line("M15-24Q24-30 32-22", WHITE, 4) + hand("M21 34Q34 44 12 24") }) + dot(112, 40, 4.500, CREAM) + dot(122, 29, 6, CREAM) + dot(138, 14, 15, CREAM) + line("M133 10Q134 4 140 5T140 14V16M140 23V23.100", INK, 4)],
+  havali: ["Havalı", () => cat({ x: 78, y: 90, mouth: "smirk", rot: -5, arms: ["M-21 27Q-46 32-28 44", "M21 27Q46 32 28 44"], face: line("M-42-15H42", "#0b0924", 6) + shape("M-38-17H-5Q-3 8-21 8Q-39 8-38-17Z", "#0b0924") + shape("M38-17H5Q3 8 21 8Q39 8 38-17Z", "#0b0924") + line("M-31-10L-22-1M11-10L20-1", MINT, 4, 'opacity=".8"') }) + spark(140, 30, 1.3) + spark(18, 34, .8)],
+  alkis: ["Alkış", () => cat({ x: 80, y: 86, c: "teal", eyes: "happy", mouth: "grin", tail: 0, arms: HOLD, top: anim("clap", `<g>${hand("M-26 42L-9 36", "teal")}</g><g>${hand("M26 42L9 36", "teal")}</g>`) }) + line("M28 140L18 148M132 140L142 148M80 152V158", AMBER, 6)],
+  kacis: ["Kaçış", () => line("M6 66H26M2 88H22M8 110H26", SKY, 6) + shape("M18 142C10 142 10 130 20 130C24 120 40 122 40 132C48 134 46 142 40 142Z", LILAC) + cat({ x: 90, y: 86, rot: 13, eyes: "wide", mouth: "teeth", look: [-3, 0], feet: false, move: "giggle", tail: -1, arms: ["M-20 26Q-46 24-52 40", "M20 28Q48 34 54 20"], back: limb("M-16 48L-30 62L-44 56", "violet") + limb("M16 48L30 62L44 54", "violet") })],
+  gg: ["GG", () => cat({ x: 80, y: 78, s: .92, eyes: "star", mouth: "grin", feet: false, tail: 0, arms: UP }) + at(80, 136, 1, shape("M-60-20L56-26L62 18L-54 24Z", AMBER) + line("M-12-9Q-34-16-34 1T-14 13V3H-23M32-10Q10-17 10 0T30 12V2H21", INK, 7), -3)],
+  muzik: ["Müzik", () => cat({ x: 78, y: 94, eyes: "closed", move: "groove" }) + note(144, 30, 1.2, TEAL, 8) + note(16, 36, .9, CORAL, -10)],
+  misir: ["Patlamış mısır", () => cat({ x: 80, y: 76, look: [0, 2], mouth: "grin", feet: false, tail: 0, arms: ["M-21 26Q-46 34-40 50", "M21 26Q46 34 40 50"] }) + dot(56, 116, 9, CREAM) + dot(72, 110, 10, CREAM) + dot(90, 110, 10, WHITE) + dot(105, 116, 9, CREAM) + shape("M44 116H116L108 156H52Z", WHITE) + shape("M44 116H58L63 156H52ZM73 116H87L85 156H75ZM102 116H116L108 156H97Z", CORAL) + hand("M40 124Q42 136 52 136") + hand("M120 124Q118 136 108 136")],
+  sarilma: ["Sarılma", () => cat({ x: 44, y: 98, s: .77, rot: 6, eyes: "closed", tail: -1, arms: [DOWN[0]] }) + cat({ x: 116, y: 98, s: .77, rot: -6, c: "coral", eyes: "closed", arms: [DOWN[1]] }) + anim("pulse", heart(80, 128, 1.5)) + hand("M60 124Q64 134 73 135") + hand("M100 124Q96 134 87 135", "coral") + heart(80, 26, 1, CORAL)],
+  olmaz: ["Olmaz", () => cat({ x: 78, y: 90, c: "amber", eyes: "sleepy", mouth: "flat", cheeks: false, tail: 0, arms: [], top: hand("M-28 48L20 30", "amber") + hand("M28 48L-20 30", "amber") }) + line("M132 18L148 34M148 18L132 34", ROSE, 7)],
 };
 
 export const STICKERS = Object.entries(STICKER_ART).map(([id, [label]]) => ({ id, label }));
 
-const cache = new Map();
+/** Tüylerin ve gökyüzünün geçişleri sayfada bir kez durur: her çizim aynı kimliği kullanır, gizli bir kutuda kalan kopya ötekileri renksiz bırakmaz. */
+const DEFS = `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">${Object.entries(COATS).map(([c, { fur: [a, b] }]) => `<linearGradient id="kd-${c}" gradientUnits="userSpaceOnUse" x1="0" y1="-60" x2="0" y2="56"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`).join("")}<linearGradient id="kd-gok" x2=".8" y2="1"><stop style="stop-color:oklch(from var(--accent) calc(l + .07) c h)"/><stop offset="1" style="stop-color:oklch(from var(--accent) calc(l - .11) c calc(h + 6))"/></linearGradient></svg>`;
+const parsed = text => document.importNode(new DOMParser().parseFromString(text, "image/svg+xml").documentElement, true);
+const cache = new Map(); let defs = null;
 function build(key, viewBox, markup) {
-  if (!cache.has(key)) cache.set(key, document.importNode(new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${markup()}</svg>`, "image/svg+xml").documentElement, true));
+  if (!defs) document.body.append(defs = parsed(DEFS));
+  if (!cache.has(key)) cache.set(key, parsed(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${markup()}</svg>`));
   return cache.get(key).cloneNode(true);
 }
 
@@ -179,7 +210,7 @@ export function scene(name, size = 220) {
 }
 /** Küçük maskot yüzü: happy, sad, ok… */
 export function face(eyes, size = 28) {
-  const svg = build(`f:${eyes}`, "-54 -54 108 112", () => bot({ x: 0, y: 0, eyes, mouth: eyes === "sad" ? "wavy" : "grin" }));
+  const svg = build(`f:${eyes}`, "-62 -68 124 100", () => cat({ x: 0, y: 0, eyes, mouth: eyes === "sad" ? "wavy" : "grin", arms: [], tail: 0, body: "" }));
   svg.setAttribute("class", "face"); svg.setAttribute("width", size); svg.setAttribute("height", size); svg.setAttribute("aria-hidden", "true");
   return svg;
 }
@@ -187,7 +218,7 @@ export function face(eyes, size = 28) {
 export function sticker(id, size = 140) {
   if (!Object.hasOwn(STICKER_ART, id)) return null;
   const [label, draw] = STICKER_ART[id];
-  const svg = build(`c:${id}`, "-8 -8 176 176", () => `<g class="cut">${draw().replace(/ class="a-\w+"/g, "")}</g>${draw()}`);
+  const svg = build(`c:${id}`, "-8 -8 176 176", () => `<g class="cut">${draw().replace(/ class="a-[\w-]+"/g, "")}</g>${draw()}`);
   svg.setAttribute("class", "sticker"); svg.setAttribute("width", size); svg.setAttribute("height", size); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `Çıkartma: ${label}`);
   return svg;
 }

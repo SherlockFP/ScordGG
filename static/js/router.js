@@ -16,9 +16,10 @@ export function parse(hash = location.hash) {
   if (a === "arkadaslar") return { name: "friends", tab: b };
   if (a === "ekle") return { name: "add-friend", username: b };
   if (a === "kaydedilenler") return { name: "saved", tab: b };
+  if (a === "akis") return { name: "feed", tab: b, tag: c };
   if (a === "gonderi") return { name: "feed", postId: +b };
   if (["gorevler", "koleksiyon", "yilim"].includes(a)) return { name: "quests", tab: a };
-  return { name: { akis: "feed", kesfet: "discover", bildirimler: "inbox", kelime: "word", mesajlar: "dms", sen: "me" }[a] || (a ? "lost" : "home") };
+  return { name: { kesfet: "discover", bildirimler: "inbox", kelime: "word", mesajlar: "dms", sen: "me" }[a] || (a ? "lost" : "home") };
 }
 export const go = path => { if (location.hash === `#/${path}`) emit("route", (S.route = parse())); else if (history.state?.sokak) location.replace(`#/${path}`); else location.hash = `#/${path}`; }; // açık sokağın geçmiş kaydı yeni yerle değişir: Geri tek adımda önceki odaya döner
 export const goChannel = (id, messageId) => go(`k/${id}${messageId ? `/${messageId}` : ""}`);

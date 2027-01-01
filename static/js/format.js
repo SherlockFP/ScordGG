@@ -1,5 +1,6 @@
 // Mesaj metni → güvenli DOM. HTML üretilmez; her parça textContent ile yazılır.
-import { S, channel, display, readable, serverOf } from "./store.js";
+import { S, channel, display, on, readable, serverOf } from "./store.js";
+import { tint } from "./kanca.js";
 import { h, icon } from "./ui.js";
 
 // Sondaki noktalama bağlantıya katılmaz; açılıp kapanan ayraç katılır (…/Ankara_(il))
@@ -12,7 +13,7 @@ const INLINE = [
   [/^\|\|([^]+?)\|\|/, (m, c) => h("button.spoiler", { type: "button", "aria-label": "Gizli metin, göstermek için tıkla", onclick: e => { e.currentTarget.classList.add("shown"); e.currentTarget.removeAttribute("aria-label"); } }, h("span", null, inline(m[1], c)))],
   [/^\*([^\s*](?:[^*]*[^\s*])?)\*/, (m, c) => h("em", null, inline(m[1], c))],
   [/^_([^\s_](?:[^_]*[^\s_])?)_(?![\p{L}\p{N}])/u, (m, c) => h("em", null, inline(m[1], c))],
-  [/^<@(\d+)>/, (m, c) => h("button.mention", { type: "button", class: +m[1] === S.me?.id ? "me" : "", "data-profile": m[1] }, "@" + display({ id: +m[1], name: "bilinmeyen" }, c.serverId).name)],
+  [/^<@(\d+)>/, (m, c) => h("button.mention", { type: "button", class: +m[1] === S.me?.id ? "me" : "", "data-profile": m[1], style: tint(+m[1], c.serverId) }, "@" + display({ id: +m[1], name: "bilinmeyen" }, c.serverId).name)],
   [/^<@&(\d+)>/, (m, c) => { const r = S.servers.get(c.serverId)?.roles.find(r => r.id === +m[1]); return h("span.mention", { style: r?.color ? { color: readable(r.color) } : {} }, "@" + (r?.name || "silinmiş rol")); }],
   [/^<#(\d+)>/, m => { const ch = channel(+m[1]); return ch ? h("a.mention", { href: `#/k/${ch.id}` }, "#" + ch.name) : h("span.mention", null, "#erişilemeyen-kanal"); }],
   [/^<:([a-z0-9_]{2,24}):(\d+)>/, m => customEmoji(m[1], +m[2])],
@@ -28,14 +29,22 @@ function named(text, url) {
   return h("a.named", { href: url, target: "_blank", rel: "noopener noreferrer nofollow", "data-tip": url.length > 120 ? `${url.slice(0, 120)}…` : url }, words(text), fake && h("small", null, ` (${host})`));
 }
 
-/** Sunucu emojisini bulur; silinmiş ya da başka sunucudansa :ad: olarak yazar. */
+/** Üye olmadığım sunucunun emojileri ve çıkartmaları: mesajla birlikte gelen adresler {"<emoji>" | "s<çıkartma>": adres} */
+const lent = new Map();
+export const borrow = map => { for (const [k, v] of Object.entries(map || {})) lent.set(k, v); };
+on("reaction", d => borrow(d.emojis));
+/** Sunucu çıkartmasının adresi ("s<id>"); silinmişse undefined. */
+export const stickerUrl = key => { for (const s of S.servers.values()) { const x = s.stickers?.find(x => `s${x.id}` === key); if (x) return x.url; } return lent.get(key); };
+/** Sunucu emojisini bulur; silinmiş ya da göremediğim bir sunucudansa :ad: olarak yazar. */
 export function customEmoji(name, id) {
   for (const s of S.servers.values()) {
     const e = s.emojis.find(e => e.id === id);
-    if (e) return h("img.emoji", { src: e.url, alt: `:${name}:`, title: `:${name}:`, draggable: false });
+    if (e) return emojiImg(name, e.url);
   }
+  if (lent.has(String(id))) return emojiImg(name, lent.get(String(id)));
   return `:${name}:`;
 }
+const emojiImg = (name, src) => h("img.emoji", { src, alt: `:${name}:`, title: `:${name}:`, draggable: false });
 /** Tepki değerini çizer: "👍" ya da ":ad:id:" */
 export const emojiNode = value => { const m = /^:([a-z0-9_]+):(\d+):$/.exec(value); return m ? customEmoji(m[1], +m[2]) : value; };
 

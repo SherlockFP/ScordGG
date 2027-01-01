@@ -31,6 +31,6 @@ async def media(channel_id: int, me: Me, kind: Literal["image", "video", "file",
     for m in page:
         if m["author_id"] not in people:
             people[m["author_id"]] = views.user(m["author_id"])
-        base = {"message_id": m["id"], "thread_id": m["thread_id"], "author": people[m["author_id"]], "created_at": core.id_time(m["id"])}
+        base = {"message_id": m["id"], "thread_id": m["thread_id"], "author": views.from_discord(m) or people[m["author_id"]], "created_at": core.id_time(m["id"])}
         items += [base | {"content": m["content"]}] if kind == "link" else [base | a for a in json.loads(m["attachments"]) if _is(kind, a["type"])]
     return {"items": items, "next": page[-1]["id"] if len(found) > PAGE else None}

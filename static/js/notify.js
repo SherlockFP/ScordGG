@@ -14,11 +14,11 @@ const away = () => document.hidden || !document.hasFocus();
 const viewing = id => !away() && S.route.name === "channel" && S.route.channelId === id && !document.querySelector(".voice-stage.expanded, .sokak-view"); // büyütülmüş sahne ya da açık sokak sohbeti örter
 
 /** Pencere arkadaysa masaüstü, öndeyse uygulama içi bildirim. */
-function show({ title, body, who, tag, run, action, sound = "message" }) {
+export function show({ title, body, who, tag, run, action, sound = "message" }) {
   if (sound && pref("sounds")) play(sound);
   if (away() && pref("desktop") && "Notification" in window && Notification.permission === "granted") {
     try {
-      const n = new Notification(streaming() ? "SCORD" : title, { body: streaming() ? "Yeni bir bildirimin var" : body, tag, icon: who?.avatar || "/static/logo.svg", silent: true });
+      const n = new Notification(streaming() ? "SCORD" : title, { body: streaming() ? "Yeni bir bildirimin var" : body, tag, icon: who?.avatar || "/static/icon-192.png", silent: true });
       n.onclick = () => { window.focus(); window.scordDesktop?.show(); run(); n.close(); };
       return;
     } catch { /* bazı mobil tarayıcılar yapıcıyı desteklemez; balona düşer */ }
@@ -33,7 +33,7 @@ const summary = m => m.content.includes(`${location.origin}/#/gonderi/`) ? "Seni
 const dmLoud = ch => pref("notifyDm") || ownLevel(ch.id) === "all";
 on("message", ({ message: m, server_id }) => {
   const ch = channel(m.channel_id), level = ch && levelOf(ch);
-  if (!ch || level === "none" || m.author.id === S.me.id || m.author.bot || // bot yalnızca benden bahsederse ya da beni yanıtlarsa duyulur, o da "notification" ile gelir
+  if (!ch || m.meta?.silent || level === "none" || m.author.id === S.me.id || m.author.bot || // bot yalnızca benden bahsederse ya da beni yanıtlarsa duyulur, o da "notification" ile gelir
     m.kind === "system" || hushed(m.author.id, server_id) || viewing(ch.id) || relation(m.author.id) === "blocked") return;
   // Sunuculardaki bahsetmeler "notification" olayıyla gelir; burada özel sohbetler ve "hepsi" seçilmiş kanallar var.
   if (server_id ? level !== "all" || pinged(m) : !dmLoud(ch) || level === "mentions" && !pinged(m)) return;
@@ -50,12 +50,14 @@ on("notification", n => {
   const own = ["reminder", "schedule_failed", "warning"].includes(n.kind); // kendi istediği haber, sessize alınmış sohbette de gelir
   if (hushed(n.actor?.id, d.server_id) || !own && (ch ? levelOf(ch) === "none" : isMuted(d.channel_id) || isMuted(d.server_id)) || !own && viewing(d.channel_id) && (!d.thread_id || document.querySelector(".thread-panel")) || (!away() && S.route.name === "inbox")) return;
   if (mention ? !pref("notifyMention") && !(ch?.server_id && levelOf(ch) === "all") || (ch && !ch.server_id && dmLoud(ch)) : ["friend_request", "friend_accept", "wave"].includes(n.kind) && !pref("notifyFriends")) return;
-  if (n.kind === "post_like") return; // beğeniler yalnızca kutuda birikir
+  if (d.silent) return; // gönderen /sessiz dedi: yalnızca kutuda durur
+  if (n.kind === "server_gone" && !document.hidden) return; // aşağıdaki "server_remove" söyler
+  if (["post_like", "post_repost", "follow"].includes(n.kind)) return; // beğeniler, yeniden paylaşımlar ve takipler yalnızca kutuda birikir
   if (n.kind === "game" && ch && !ch.server_id) return; // oyun mesajı zaten haber verdi
   if (n.kind === "level" && !away()) return; // ekrandayken kutlama kartı söyler (fx.js)
   const t = describe(n);
   const action = n.kind === "friend_request" ? { label: "Kabul et", run: () => accept(n.actor.id).catch(oops) } : n.kind === "wave" ? { label: "Sen de salla", run: () => wave(n.actor.id).catch(oops) } : null;
-  const close = show({ title: t.actor && named(t.actor) || { reminder: "Hatırlatıcı", schedule_failed: "Mesaj gönderilemedi", report: "Yeni rapor", report_done: "Raporun incelendi", warning: "Uyarı aldın" }[n.kind] || "SCORD", body: n.kind === "schedule_failed" ? `${d.reason} ${t.quote}` : n.kind === "reminder" ? t.quote || `${t.text[0].toLocaleUpperCase("tr")}${t.text.slice(1)}` : t.quote ? `${t.text}: ${t.quote}` : n.kind === "story_reaction" ? `${t.text} ${/^:/.test(d.reaction) ? "" : d.reaction}` : t.text, who: t.actor, tag: `n${n.id}`, run: () => openNotification(n), action, sound: mention || own ? "mention" : ["level", "badge"].includes(n.kind) ? "success" : { friend_request: "friend", friend_accept: "friendYes" }[n.kind] || "message" });
+  const close = show({ title: t.actor && named(t.actor) || { reminder: "Hatırlatıcı", schedule_failed: "Mesaj gönderilemedi", report: "Yeni rapor", post_report: "Yeni rapor", report_done: "Raporun incelendi", warning: "Uyarı aldın" }[n.kind] || "SCORD", body: n.kind === "schedule_failed" ? `${d.reason} ${t.quote}` : n.kind === "reminder" ? t.quote || `${t.text[0].toLocaleUpperCase("tr")}${t.text.slice(1)}` : t.quote ? `${t.text}: ${t.quote}` : n.kind === "story_reaction" ? `${t.text} ${/^:/.test(d.reaction) ? "" : d.reaction}` : t.text, who: t.actor, tag: `n${n.id}`, run: () => openNotification(n), action, sound: mention || own ? "mention" : ["level", "badge"].includes(n.kind) ? "success" : { friend_request: "friend", friend_accept: "friendYes" }[n.kind] || "message" });
   if (n.kind === "friend_request" && close) requests.set(n.actor.id, close);
 });
 
@@ -69,18 +71,12 @@ on("call_busy", d => toast(`${d.user.name} şu an başka bir ses kanalında ya d
 
 // Yanıtlanan isteğin balonu ekranda kalmaz
 const requests = new Map();
-on("relation", d => {
-  if (d.ended && pref("notifyFriends") && !hushed(d.user.id)) {
-    show({ title: named(d.user), body: "Artık arkadaş listende değil.", who: d.user,
-      tag: "ended" + d.user.id, sound: "leave", run: () => { location.hash = "#/arkadaslar"; } });
-  }
-});
 on("relation", d => { if (d.kind !== "in") { requests.get(d.user.id)?.(); requests.delete(d.user.id); } });
 
 // Çalan telefonun arayüzü ve sesi views/voice.js'tedir; burada yalnızca arka plandaki pencere için haber verilir.
 on("call", ({ channel_id, from }) => {
   if (hushed(from.id) || isMuted(channel_id) || !away() || !pref("desktop") || !("Notification" in window) || Notification.permission !== "granted") return;
-  try { const n = new Notification(from.name, { body: "Seni arıyor", tag: `call${channel_id}`, icon: from.avatar || "/static/logo.svg", requireInteraction: true, silent: true }); ringing.set(channel_id, n); n.onclick = () => { window.focus(); window.scordDesktop?.show(); goChannel(channel_id); n.close(); }; } catch { /* yukarıdaki gibi */ }
+  try { const n = new Notification(from.name, { body: "Seni arıyor", tag: `call${channel_id}`, icon: from.avatar || "/static/icon-192.png", requireInteraction: true, silent: true }); ringing.set(channel_id, n); n.onclick = () => { window.focus(); window.scordDesktop?.show(); goChannel(channel_id); n.close(); }; } catch { /* yukarıdaki gibi */ }
 });
 const ringing = new Map();
 on("call_end voice_joined", d => { ringing.get(d.channel_id)?.close(); ringing.delete(d.channel_id); });

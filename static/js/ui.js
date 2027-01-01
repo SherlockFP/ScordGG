@@ -64,13 +64,13 @@ export const statusName = s => STATUS[s] || STATUS.offline;
 
 export function avatar(u, size = 36, { status = false } = {}) {
   const el = h("span.avatar", { style: { "--size": `${size}px`, "--accent-user": u.accent || "#8a8f98" }, "data-user": u.id, "aria-hidden": "true" },
-    u.avatar ? h("img", { alt: "", loading: "lazy", decoding: "async", draggable: false, src: u.avatar }) : h("b", null, initials(u.name)));
+    u.avatar ? h("img", { alt: "", loading: "lazy", decoding: "async", draggable: false, src: u.avatar, onerror: e => e.target.replaceWith(h("b", null, initials(u.name))) }) : h("b", null, initials(u.name)));
   dress(el, u);
   if (status) el.append(h("i.status-dot", { class: u.status || "offline" }));
   return el;
 }
 /** Bot rozeti; bot değilse null. Kişinin adı geçen her yere, adın hemen ardına konur. */
-export const botTag = u => u?.bot ? h("span.bot-tag", { role: "img", "aria-label": "bot, gerçek kişi değil" }, "BOT") : null;
+export const botTag = u => u?.discord ? h("span.bot-tag.dc", { role: "img", "aria-label": u.bot ? "Discord'dan yazan bot" : "Discord'dan yazıyor", "data-tip": "Bu kişi Discord'dan yazıyor" }, u.bot ? "DISCORD BOTU" : "DISCORD") : u?.bot ? h("span.bot-tag", { role: "img", "aria-label": "bot, gerçek kişi değil" }, "BOT") : null;
 /** Botların konuştuğu tanıtım sunucusunun etiketi. */
 export const demoTag = s => s?.demo ? h("span.demo-tag", null, "Canlı demo") : null;
 export const initials = name => ([...(name || "?").trim()].filter((c, i, a) => i === 0 || a[i - 1] === " ").slice(0, 2).join("") || "?").toLocaleUpperCase("tr");

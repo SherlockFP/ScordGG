@@ -1,0 +1,10 @@
+/* Sunucu ayarları > Discord köprüsü (decor.js loadSheet ile iner) */
+.dc-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); } .dc-dot.ok { background: var(--ok); } .dc-dot.bad { background: var(--danger); }
+.dc-steps { margin: 0; padding: 0; list-style: none; counter-reset: dc; display: grid; gap: 18px; }
+.dc-steps > li { position: relative; counter-increment: dc; padding-left: 38px; min-height: 26px; line-height: 1.5; text-wrap: pretty; } .dc-steps > li::before { content: counter(dc); position: absolute; left: 0; top: -1px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 700 13px/1 var(--font); color: var(--accent-text); background: var(--accent-soft); }
+.dc-steps > li > .btn, .dc-steps .dc-pick { margin-top: 10px; } .dc-steps > li > .btn { display: flex; width: max-content; } .dc-steps small { display: block; margin-top: 8px; color: var(--text-2); } .dc-steps a:not(.btn) { color: var(--accent-text); text-decoration: underline; }
+.dc-steps code { padding: 2px 6px; border-radius: 6px; background: var(--bg-main); overflow-wrap: anywhere; }
+.dc-pick { display: flex; align-items: center; gap: 10px; } .dc-pick .input { width: 100%; } .dc-steps .dc-code { flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--ctl, 10px); font-size: 15px; user-select: all; } .dc-steps .dc-code.off { display: block; margin-top: 10px; color: var(--text-3); user-select: none; }
+.dc-warn { margin: 10px 0 0; color: var(--warn); } .dc-bad { color: var(--danger-text); } .dc-row small { overflow-wrap: anywhere; }
+.dc-tree { display: grid; gap: 14px; max-height: 46vh; overflow-y: auto; } .dc-tree h4 { margin: 0 0 4px; color: var(--text-2); font-size: 13px; } .dc-tree section > div { display: flex; align-items: center; gap: 8px; min-height: 30px; min-width: 0; } .dc-tree .icon { color: var(--text-3); flex: none; }
+@media (max-width: 520px) { .dc-pick { flex-wrap: wrap; } .dc-pick > .btn { width: 100%; } .dc-steps > li { padding-left: 34px; } }

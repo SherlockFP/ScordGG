@@ -15,6 +15,7 @@ from .core import Me, fail, limit, now
 
 api = APIRouter()
 MAX_UPLOAD = 25 * 1024 * 1024
+TOO_BIG = f"Dosya en fazla {MAX_UPLOAD // 1024 // 1024} MB olabilir."
 UNKNOWN = "application/octet-stream"
 EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif",
        "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/ogg": "ogv",
@@ -60,28 +61,33 @@ def clean_name(raw: str) -> str:
 @api.post("/api/uploads")
 async def upload(request: Request, me: Me):
     limit(f"upload:{me['id']}", 30, 60)
-    too_big = f"Dosya en fazla {MAX_UPLOAD // 1024 // 1024} MB olabilir."
-    if int(request.headers.get("content-length") or 0) > MAX_UPLOAD:
-        fail(413, too_big)
-    storage.room(me["id"], int(request.headers.get("content-length") or 0))
+    size = int(request.headers.get("content-length") or 0)
+    if size > MAX_UPLOAD:
+        fail(413, TOO_BIG)
+    storage.room(me["id"], size)
+    return await save(request.stream(), me["id"], request.headers.get("x-filename", ""), request.headers.get("content-type", ""))
+
+
+async def save(chunks, user_id: int, filename: str, claimed: str = "") -> dict:
+    """Parça parça gelen dosyayı denetleyip kişinin yüklemesi olarak saklar."""
     key = secrets.token_urlsafe(18)
     part = db.UPLOAD_DIR / f"{key}.part"
     size, head = 0, b""
     try:
         with open(part, "wb") as f:
-            async for chunk in request.stream():
+            async for chunk in chunks:
                 size += len(chunk)
                 if size > MAX_UPLOAD:
-                    fail(413, too_big)
+                    fail(413, TOO_BIG)
                 if len(head) < 512:
                     head += chunk[:512]
                 f.write(chunk)
         if not size:
             fail(422, "Dosya boş.")
-        storage.room(me["id"], size)  # aynı anda süren yüklemeler birlikte sınırı aşmasın
-        kind = sniff(head[:512], request.headers.get("content-type", ""))
+        storage.room(user_id, size)  # aynı anda süren yüklemeler birlikte sınırı aşmasın
+        kind = sniff(head[:512], claimed)
         id_ = f"{key}.{EXT[kind]}"
-        name = clean_name(request.headers.get("x-filename", ""))
+        name = clean_name(filename)
         if cloud.enabled():
             try:
                 await asyncio.to_thread(lambda: cloud.put_file(id_, part.read_bytes()))
@@ -90,7 +96,7 @@ async def upload(request: Request, me: Me):
             except (OSError, ValueError):
                 fail(502, "Dosya deposuna ulaşılamadı. Birazdan tekrar dene.")
         os.replace(part, db.UPLOAD_DIR / id_)
-        db.insert("uploads", id=id_, user_id=me["id"], name=name, size=size, type=kind, created_at=now())
+        db.insert("uploads", id=id_, user_id=user_id, name=name, size=size, type=kind, created_at=now())
     except BaseException as e:  # bağlantı koparsa da yarım dosya kalmaz
         part.unlink(missing_ok=True)
         if isinstance(e, ClientDisconnect):

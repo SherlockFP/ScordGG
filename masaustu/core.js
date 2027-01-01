@@ -34,7 +34,7 @@ const onScreen = (b, areas) => !!b && ["x", "y", "width", "height"].every(k => N
 
 /** Site yanıt verene kadar gösterilen sayfa. Betik içermez; bağlantı da düğme gibi siteye gider. */
 const waiting = site => "data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><html lang="tr"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>SCORD</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;gap:14px;background:#141519;color:#e8e9f5;font:16px/1.55 "Segoe UI",system-ui,sans-serif;text-align:center;padding:24px;box-sizing:border-box}
+<style>body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;gap:14px;background:#060815;color:#e8e9f5;font:16px/1.55 "Segoe UI",system-ui,sans-serif;text-align:center;padding:24px;box-sizing:border-box}
 h1{font-size:24px;margin:10px 0 0}p{margin:0;max-width:44ch;color:#a9abbd;text-wrap:pretty}a{margin-top:10px;padding:11px 22px;border-radius:12px;background:#6d4aed;color:#fff;font-weight:600;text-decoration:none}a:hover{background:#7c5cf5}a:focus-visible{outline:3px solid #b9a8ff;outline-offset:3px}
 i{width:44px;height:44px;border-radius:50%;border:4px solid #2c2e38;border-top-color:#8b6cff;animation:d 1s linear infinite}@keyframes d{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){i{animation-duration:6s}}</style>
 <i></i><h1>SCORD uyanıyor</h1><p>Site bir süre kullanılmayınca uykuya geçer, uyanması bir dakikayı bulabilir. Hazır olunca kendiliğinden açılır. Uzun sürerse internet bağlantını kontrol et.</p><a href="${site}/">Şimdi dene</a>`);

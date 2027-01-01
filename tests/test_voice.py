@@ -158,13 +158,17 @@ class VoiceTest(ApiTest):
         with a.ws() as wa, b.ws() as wb:
             wb.drain()
             self.join(wa, vc)
-            self.assertEqual(wb.wait("user_update")["activity"], {"type": "voice", "name": "Genel", "channel_id": vc})
+            self.assertIsNone(wb.wait("user_update")["activity"])  # karttaki etkinlik herkese aynıdır, kanal yazmaz
+            self.assertNotIn("place", [t for t, _ in wb.drain()])  # arkadaş değiller
+            b.post("/friends", {"username": a.username})
+            a.put(f"/friends/{b.id}")
+            self.assertEqual(wb.wait("place"), {"user_id": a.id, "place": {"voice": True, "server_id": sid, "channel_id": vc}})
             wa.send("voice_leave")
-            self.assertIsNone(wb.wait("user_update")["activity"])
+            self.assertEqual(wb.wait("place"), {"user_id": a.id, "place": None})
             db.update("channels", vc, view_roles=f"[{self.role(sid, a.id, 0)}]")
             wa.drain(), wb.drain()
             self.join(wa, vc)
-            self.assertEqual(wb.wait("user_update")["activity"], {"type": "voice", "name": "Ses", "channel_id": None})
+            self.assertEqual(wb.wait("place")["place"], {"voice": True, "server_id": sid, "channel_id": None})
             self.assertNotIn("voice", [t for t, _ in wb.drain()])
 
     def test_dm_call(self):

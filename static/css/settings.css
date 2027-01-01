@@ -1,6 +1,6 @@
 /* ── Maskot çizimleri (js/art.js) ── Canlandırmalar yalnızca `transform` ve `opacity` kullanır: SVG içinde `translate/scale/rotate` ekran kartına verilmez, her karede yeniden çizdirir */
 .art { display: block; max-width: 100%; height: auto; overflow: visible; } .sticker { display: block; overflow: visible; }
-.cut { filter: drop-shadow(0 1px 1.5px #0005); } .cut * { fill: #fff; stroke: #fff; stroke-width: 15px; stroke-linejoin: round; opacity: 1; } .cut .limb { fill: none; stroke-width: 27px; } .cut [fill="none"] { fill: none; stroke-width: 18px; }
+.cut { filter: drop-shadow(0 1px 1.5px #0005); } .cut * { fill: #fff; stroke: #fff; stroke-width: 15px; stroke-linejoin: round; opacity: 1; } .cut .limb { fill: none; stroke-width: 30px; } .cut [fill="none"] { fill: none; stroke-width: 18px; }
 g[class^="a-"] { transform-box: fill-box; transform-origin: 50% 50%; }
 .a-float { animation: a-float calc(4s * var(--speed)) ease-in-out infinite; } @keyframes a-float { 50% { transform: translateY(-6px); } }
 .a-bob { animation: a-bob calc(1.2s * var(--speed)) ease-in-out infinite; } @keyframes a-bob { 50% { transform: translateY(-3px); } }
@@ -19,6 +19,9 @@ g[class^="a-"] { transform-box: fill-box; transform-origin: 50% 50%; }
 .a-steam { animation: a-steam calc(2.4s * var(--speed)) ease-in-out infinite; } @keyframes a-steam { 50% { transform: translateY(-4px); opacity: .55; } }
 .a-giggle { animation: a-giggle calc(.5s * var(--speed)) ease-in-out infinite; } @keyframes a-giggle { 50% { transform: translateY(-3px) rotate(2deg); } }
 .a-shake { animation: a-shake calc(.36s * var(--speed)) linear infinite; } @keyframes a-shake { 25% { transform: translateX(-1.5px); } 75% { transform: translateX(1.5px); } }
+.a-tail { transform-origin: 0 100%; animation: a-tail calc(3.4s * var(--speed)) ease-in-out infinite alternate; } @keyframes a-tail { from { transform: rotate(-5deg); } to { transform: rotate(9deg); } }
+.a-ear, .a-ear-b { transform-origin: 60% 100%; animation: a-ear calc(7.3s * var(--speed)) ease-in-out infinite; } .a-ear-b { animation-duration: calc(9.7s * var(--speed)); } @keyframes a-ear { 0%, 90%, 100% { transform: none; } 92%, 96% { transform: rotate(-11deg); } 94% { transform: rotate(3deg); } }
+[data-muzik] .art .phones { animation: a-phones .5s ease-in-out infinite alternate; } @keyframes a-phones { to { transform: translateY(-2.5px); } } /* müzik botu çalarken kulaklık tempo tutar */
 .a-clap > g { transform-box: fill-box; animation: a-clap calc(.5s * var(--speed)) ease-in-out infinite alternate; } .a-clap > g:last-child { animation-name: a-clap-r; } @keyframes a-clap { from { transform: translateX(-5px); } } @keyframes a-clap-r { from { transform: translateX(5px); } }
 .sticker g[class^="a-"] { animation-iteration-count: 5; } .sticker:hover g[class^="a-"] { animation-iteration-count: infinite; } /* sohbet boyunca sürekli çizim yapılmasın */
 .confetti { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; pointer-events: none; }

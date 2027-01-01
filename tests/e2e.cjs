@@ -254,7 +254,7 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     const loaded = re => p.evaluate(r => performance.getEntriesByType("resource").some(e => new RegExp(r).test(e.name)), re);
     const first = await look(p); assert.equal(await p.locator("link[href$='themes.css']").count(), 0, "karakterli temalar ilk açılışta inmemeli");
     await p.locator(".me-row [aria-label=Ayarlar]").click(); await p.locator(".set-nav .side-link", { hasText: "Görünüm" }).click();
-    await p.locator(".tp .segmented button", { hasText: "Karakterli" }).click(); assert.equal(await p.locator(".tp-card").count(), 12); await p.waitForTimeout(300); assert.equal(await loaded("marcellus|vt323"), false, "yazı tipi yalnızca o temada inmeli");
+    await p.locator(".tp .segmented button", { hasText: "Karakterli" }).click(); assert.equal(await p.locator(".tp-card").count(), 13); await p.waitForTimeout(300); assert.equal(await loaded("marcellus|vt323"), false, "yazı tipi yalnızca o temada inmeli");
     await p.locator('[data-value="terminal"]').hover(); await p.mouse.move(700, 430, { steps: 3 }); await p.locator('[data-value="terminal"]').hover({ position: { x: 30, y: 30 } }); await until(p, "terminal"); assert.ok(await p.evaluate(() => document.fonts.ready.then(() => document.fonts.check("16px JetBrains"))));
     await p.locator(".tp input[type=search]").hover(); await until(p, first); // ayrılınca eskisi
     await p.locator('[data-value="cay"]').click(); await until(p, "cay"); await p.shot("tema-secici");

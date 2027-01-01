@@ -14,7 +14,7 @@ import { accept, fullProfile, openProfile, wave } from "./profile.js";
 import { badgeArt, badgeName } from "../badges.js";
 import { openSpot } from "./saved.js";
 import { reasonText } from "../format.js";
-import { openServerSettings, openStory } from "../lazy.js";
+import { openServerSettings, openSettings, openStory } from "../lazy.js";
 
 const server = d => S.servers.get(d.server_id)?.name || "Bir sunucu";
 const place = d => { const c = channel(d.channel_id); return c?.server_id ? `#${c.name} kanalında` : c ? "grupta" : d.where ? `${d.where} içinde` : ""; };
@@ -22,7 +22,12 @@ const place = d => { const c = channel(d.channel_id); return c?.server_id ? `#${
 const KINDS = {
   mention: ["at-sign", d => `${place(d)} senden bahsetti`, d => d.text], reply: ["reply", d => `${place(d)} mesajını yanıtladı`, d => d.text],
   friend_request: ["user-plus", () => "arkadaşın olmak istiyor"], friend_accept: ["user-check", () => "arkadaşlık isteğini kabul etti"],
+  unfriend: ["user-minus", () => "artık arkadaş listende değil"],
+  server_gone: ["log-out", d => `${d.server} ${{ kicked: "sunucusundan çıkarıldın", banned: "sunucusundan yasaklandın" }[d.reason] || "sunucusu silindi"}`],
   post_like: ["heart", () => "gönderini beğendi", d => d.text], post_comment: ["message-circle", () => "gönderine yorum yaptı", d => d.text],
+  follow: ["user-check", () => "seni takip etmeye başladı"], post_repost: ["repeat", () => "gönderini yeniden paylaştı", d => d.text], post_quote: ["quote", () => "gönderini alıntıladı", d => d.text],
+  post_mention: ["at-sign", () => "akışta senden bahsetti", d => d.text], post_reply: ["reply", () => "yorumunu yanıtladı", d => d.text],
+  post_report: ["flag", d => `bir gönderi raporlandı: ${reasonText(d.reason).toLocaleLowerCase("tr")}. Ayarlar, Site yönetimi bölümünden incele`, d => d.text],
   story_reaction: ["sparkles", () => "hikâyene tepki verdi"], wave: ["hand", () => "sana el salladı"],
   event: ["calendar", d => `${d.title} ${d.starts_at > Date.now() ? `${dayOf(d.starts_at).toLocaleLowerCase("tr")} ${timeOf(d.starts_at)} saatinde başlıyor` : "başladı"}`, d => server(d)],
   badge: ["medal", d => `${badgeName(d.badge)} rozetini kazandın`],
@@ -35,7 +40,7 @@ const KINDS = {
 };
 export function describe(n) {
   const [ic, text, quote] = KINDS[n.kind] || ["bell", () => "yeni bir bildirim"];
-  const actor = ["event", "level", "reminder", "schedule_failed", "report", "report_done", "warning"].includes(n.kind) ? null : n.actor;
+  const actor = ["event", "level", "reminder", "schedule_failed", "report", "report_done", "warning", "server_gone", "post_report"].includes(n.kind) ? null : n.actor;
   return { icon: ic, actor, text: text(n.data).trim(), quote: quote && plain(quote(n.data) || "") };
 }
 export function openNotification(n, anchor) {
@@ -46,6 +51,7 @@ export function openNotification(n, anchor) {
   if (d.post_id) return go(`gonderi/${d.post_id}`);
   if (d.story_id) return openStory(d.story_id).catch(oops);
   if (d.server_id && !S.servers.has(d.server_id)) return oops(new Error("Bu sunucuda artık değilsin."));
+  if (n.kind === "post_report") return openSettings("site");
   if (n.kind === "report") return openServerSettings(d.server_id, "raporlar");
   if (n.kind === "event") return go(`s/${d.server_id}/etkinlikler`);
   if (n.kind === "level") return go(`s/${d.server_id}/siralama`);
@@ -55,7 +61,7 @@ export function openNotification(n, anchor) {
 }
 
 // scord/social.py FILTERS ile aynı
-const GROUPS = { mention: ["mention", "reply"], social: ["friend_request", "friend_accept", "wave", "post_like", "post_comment", "story_reaction"] };
+const GROUPS = { mention: ["mention", "reply", "post_mention", "post_reply"], social: ["friend_request", "friend_accept", "wave", "post_like", "post_comment", "story_reaction", "follow", "post_repost", "post_quote"] };
 const fits = (n, only) => !only || (only === "other" ? !Object.values(GROUPS).flat().includes(n.kind) : GROUPS[only].includes(n.kind));
 registerView("inbox", el => {
   let only = "";

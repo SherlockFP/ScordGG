@@ -1,9 +1,9 @@
 // Arkadaşlar: liste, istekler, ekleme, şu an aktif olanlar, doğum günleri ve yeni sohbet.
 import * as api from "../api.js";
 import { S, channel, channelName, dmPeer, emit, on, pref, putUser, relation, user } from "../store.js";
-import { add, avatar, button, busy, copy, empty, fill, h, icon, iconButton, modal, oops, segmented, spinner, statusName, toast } from "../ui.js";
+import { add, avatar, button, busy, copy, empty, fill, h, icon, iconButton, modal, oops, segmented, serverIcon, spinner, statusName, toast } from "../ui.js";
 import { goChannel, registerView } from "../router.js";
-import { subline, topbar } from "../shell.js";
+import { openServer, subline, topbar } from "../shell.js";
 import { confetti, scene, sticker } from "../art.js";
 import { batch, keyed, userSig } from "../keyed.js";
 import { statusModal } from "../lazy.js";
@@ -84,15 +84,16 @@ export function activePanel() {
     for (const id of friendIds()) {
       const a = user(id).activity; if (!a) continue;
       if (a.type === "voice" && a.channel_id && channel(a.channel_id)) (rooms.get(a.channel_id) || rooms.set(a.channel_id, []).get(a.channel_id)).push(id);
-      else cards.push({ key: `u${id}`, ids: [id], a });
+      else { const at = a.type === "server" && cards.find(c => c.key === `s${a.server_id}`); at ? at.ids.push(id) : cards.push({ key: a.type === "server" ? `s${a.server_id}` : `u${id}`, ids: [id], a }); } // aynı sunucudakiler tek kartta
     }
     for (const [cid, ids] of rooms) cards.unshift({ key: `c${cid}`, ids, ch: channel(cid), a: { type: "voice", name: channelName(channel(cid)) }, all: (S.voice.get(cid) || []).map(v => v.user.id) });
     sync(cards, { key: c => c.key, sig: c => JSON.stringify([c.a, c.all, c.ids.map(i => userSig(user(i))), V.channelId === c.ch?.id]), make: c => h("article.now-card", null,
-      h("button.now-who", { type: "button", onclick: e => openProfile(c.ids[0], e.currentTarget) }, avatar(user(c.ids[0]), 38, { status: true }), h("span.grow", null, h("b.ellipsis", null, people(c.ids)), h("small.ellipsis", null, activityMeta(c.a)[1], c.ch ? "" : `: ${c.a.name}`))),
+      h("button.now-who", { type: "button", onclick: e => openProfile(c.ids[0], e.currentTarget) }, avatar(user(c.ids[0]), 38, { status: true }), h("span.grow", null, h("b.ellipsis", null, people(c.ids)), h("small.ellipsis", null, activityMeta(c.a)[1], c.ch || c.a.type === "server" ? "" : `: ${c.a.name}`))),
+      c.a.type === "server" && S.servers.has(c.a.server_id) && h("div.now-room", null, serverIcon(S.servers.get(c.a.server_id), 24), h("b.grow.ellipsis", null, c.a.name), c.ids.length > 1 && h("span.faces", { "aria-label": `${c.ids.length} kişi` }, c.ids.slice(0, 4).map(i => avatar(user(i), 24))), button("Git", () => openServer(c.a.server_id), { kind: "small", "aria-label": `${c.a.name} sunucusuna git` })),
       c.ch && h("div.now-room", null, icon("volume-2", 17), h("span.grow", null, h("b.ellipsis", null, c.a.name), c.ch.server_id && h("small.ellipsis", null, S.servers.get(c.ch.server_id).name)),
         h("span.faces", { "aria-label": `${c.all.length} kişi` }, c.all.slice(0, 4).map(i => avatar(user(i), 24))),
         V.channelId === c.ch.id ? h("small", null, "Buradasın") : button("Katıl", () => { joinVoice(c.ch.id); goChannel(c.ch.id); }, { kind: "small" }))) });
-    if (cards.length) fill(quiet); else if (!quiet.childNodes.length) fill(quiet, h("p", null, "Ortalık sakin. Bir arkadaşın sese girince ya da ne yaptığını paylaşınca burada görünür."), button("Ne yaptığını paylaş", () => statusModal(), { kind: "small", icon: "activity" }));
+    if (cards.length) fill(quiet); else if (!quiet.childNodes.length) fill(quiet, h("p", null, "Ortalık sakin. Bir arkadaşın ortak bir sunucuya ya da sese girince, ya da ne yaptığını paylaşınca burada görünür."), button("Ne yaptığını paylaş", () => statusModal(), { kind: "small", icon: "activity" }));
   };
   const loadDays = () => api.get("/birthdays").then(list => fill(days, list.length > 0 && [h("h2", null, "Yaklaşan doğum günleri"), list.map(b => h("div.now-day", { class: b.days ? "" : "today" },
     avatar(b.user, 36), h("span.grow", null, h("b.ellipsis", null, b.user.name), h("small", null, b.days === 0 ? "Bugün" : b.days === 1 ? "Yarın" : `${birthdayText(b.date)}, ${b.days} gün sonra`)),
@@ -158,8 +159,7 @@ registerView("friends", (el, route) => {
     h("div.fr-actions", null, actions));
   const friendRow = u => {
     const room = u.activity?.type === "voice" && channel(u.activity.channel_id);
-    const server = room && S.servers.get(room.server_id);
-    return row(u, server ? h("small.ellipsis", null, icon("volume-2", 14), " ", server.name, " · ", channelName(room)) : subline(u) || h("small", null, statusName(u.status)),
+    return row(u, subline(u) || h("small", null, statusName(u.status)),
       room && V.channelId !== room.id && button("Sese katıl", () => { joinVoice(room.id); goChannel(room.id); }, { kind: "small", icon: "volume-2" }),
       iconButton("message-circle", "Mesaj", busy(() => startDM(u.id))), iconButton("phone", "Ara", busy(() => callUser(u.id))), iconButton("ellipsis-vertical", "Daha fazla", e => userMenu(e, u.id)));
   };

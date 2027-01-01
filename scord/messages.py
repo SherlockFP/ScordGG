@@ -22,6 +22,7 @@ Effect = Literal["konfeti", "havai", "kalp", "kar", "balon", "simsek", "fisilti"
 _EMOJI = re.compile(rf"(?=.*[{_PICTO}])[{_PICTO}0-9#*\u200d\ufe0f\U000e0020-\U000e007f]{{1,16}}")
 
 
+watch = []  # mesaj yazılınca, değişince, silinince ya da tepki alınca çağrılır: fn(kanal, mesaj kimliği) (bkz. bridge.py)
 heard = []  # bir insan sunucuya mesaj yazınca çağrılır: fn(kanal, mesaj) (bkz. bots.py)
 WHISPER = "Fısıltı gönderdi"  # bildirimde ve yanıtta metin görünmez, kişi sohbette kendi açar
 
@@ -70,7 +71,13 @@ def find(message_id: int, uid: int, act: bool = False):
 def publish_update(ch, message_id: int) -> dict:
     msg = views.message(message_id)
     hub.push(hub.channel_users(ch), "message_update", msg)
+    _tell(ch, message_id)
     return msg
+
+
+def _tell(ch, message_id: int):
+    for fn in watch:
+        fn(ch, message_id)
 
 
 def _pinged(ch, author_id: int, content: str, reply) -> dict[int, str]:
@@ -142,7 +149,7 @@ def create(ch, author_id, content, kind="text", meta=None, attachments=(), reply
     if ch["kind"] != "dm":  # birebir sohbette sayaç yeter, gelen kutusunu doldurmayalım
         preview = WHISPER if (meta or {}).get("effect") == "fisilti" else content[:200] or ("Sesli mesaj" if kind == "voice" else "Dosya gönderdi")
         data = {"server_id": ch["server_id"], "channel_id": ch["id"], "message_id": mid, "thread_id": thread_id, "text": preview,
-                "where": _where(ch) if pinged else ""}
+                "where": _where(ch) if pinged else ""} | ({"silent": True} if (meta or {}).get("silent") else {})
         for uid in pinged.keys() & badge:
             social.notify(uid, pinged[uid], author_id, data)
     if personal and ch["server_id"] and human:
@@ -151,6 +158,7 @@ def create(ch, author_id, content, kind="text", meta=None, attachments=(), reply
         progress.on_message(ch, author_id)
         for fn in heard if ch["server_id"] else ():
             fn(ch, msg)
+    _tell(ch, mid)
     return msg
 
 
@@ -224,6 +232,7 @@ class NewMessage(BaseModel):
     nonce: str | int | None = None
     voice: Voice | None = None
     effect: Effect | None = None
+    silent: bool = False  # /sessiz: sayaç artar, bildirim ve ses çıkmaz
     draft: bool = False  # yazma kutusundan gidiyor: bekleyen taslağı da bitirir
 
 
@@ -256,7 +265,7 @@ async def send(channel_id: int, body: NewMessage, me: Me):
     files = _attachments(body.attachments, me["id"], ("audio/",) if body.voice else ("",))
     if body.effect:
         limit(f"effect:{me['id']}", 6, 60)  # ekranı kaplayan efekt yağmuru olmasın
-    meta = (body.voice.model_dump() if body.voice else {}) | ({"effect": body.effect} if body.effect else {})
+    meta = (body.voice.model_dump() if body.voice else {}) | ({"effect": body.effect} if body.effect else {}) | ({"silent": True} if body.silent else {})
     msg = create(ch, me["id"], content, "voice" if body.voice else "text", meta,
                  files, body.reply_to, body.thread_id, body.nonce)
     if body.nonce:
@@ -319,6 +328,7 @@ def erase(ch, m, actor: int | None = None):
     for r in left:
         hub.push([r["user_id"]], "mention", {"channel_id": ch["id"], "mentions": r["mentions"]})
     storage.release(*files)
+    _tell(ch, m["id"])
 
 
 # ── Kendini silen ses kanalı sohbeti ──────────────────────────────────────
@@ -343,8 +353,10 @@ def expire():
 
 # ── Tepki ve sabitleme ────────────────────────────────────────────────────
 def _push_reactions(ch, message_id: int):
-    reactions = views.message(message_id)["reactions"]
-    hub.push(hub.channel_users(ch), "reaction", {"message_id": message_id, "channel_id": ch["id"], "reactions": reactions})
+    m = views.message(message_id)
+    reactions = m["reactions"]
+    hub.push(hub.channel_users(ch), "reaction", {"message_id": message_id, "channel_id": ch["id"], "reactions": reactions} | ({"emojis": m["emojis"]} if "emojis" in m else {}))
+    _tell(ch, message_id)
     return {"reactions": reactions}
 
 

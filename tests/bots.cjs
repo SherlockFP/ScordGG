@@ -24,7 +24,7 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll(".msg-head, .member")].filter(e => !e.querySelector(".bot-tag")).map(e => e.querySelector(".msg-name, b.ellipsis").textContent)), ["Ece"]);
   });
   await step("bot profili açıklamalı, arkadaşlık, mesaj ve arama yok", async () => {
-    await p.locator(".member", { has: p.locator(".bot-tag") }).first().click(); await p.locator(".pf-bot", { hasText: "gerçek bir kişi değil" }).waitFor(); await p.locator(".pf-foot").waitFor();
+    await p.locator(".member", { has: p.locator(".bot-tag") }).first().click(); await p.locator(".pf-bot", { hasText: "SCORD botu" }).waitFor(); await p.locator(".pf-foot").waitFor();
     assert.equal(await p.locator('.pf [aria-label="Ara"], .pf [aria-label="El salla"], .pf-send, .pf-friend').count(), 0); await p.keyboard.press("Escape");
   });
   await step("bot musun diye sorana bir bot dürüstçe cevap verir", async () => {

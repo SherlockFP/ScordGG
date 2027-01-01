@@ -11,3 +11,9 @@ export function toggleFav(key) {
 }
 /** Menü satırı. */
 export const favItem = key => ({ label: isFav(key) ? "Favorilerden çıkar" : "Favorilere ekle", icon: isFav(key) ? "star-off" : "star", run: () => toggleFav(key) });
+/** Favori GIF'ler: yalnızca adres saklanır. */
+export function toggleGif(url) {
+  const list = pref("gifFavs"), has = list.includes(url);
+  if (!has && list.length >= MAX) return toast(`En fazla ${MAX} GIF saklayabilirsin.`, { kind: "error" });
+  setPref("gifFavs", has ? list.filter(u => u !== url) : [url, ...list]); toast(has ? "GIF favorilerden çıktı." : "GIF favorilere eklendi. İfade penceresindeki GIF sekmesinde.", { kind: "ok", ms: 2500 });
+}

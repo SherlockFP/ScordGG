@@ -1,14 +1,15 @@
 // Hazır çizimler: liste, dosyalar, boyut ve her temada okunurluk. node tests/hazir.mjs
 import assert from "node:assert";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { CHARACTERS, PRESETS } from "../static/js/theme.js";
 import { READY, ZEMIN, ratio, urlOf, veilOf } from "../static/js/views/hazir-veri.js";
 
-const root = new URL("..", import.meta.url), COUNT = { zemin: 16, avatar: 40, sunucu: 24, kanal: 24, kapak: 12 }, MAX = { zemin: 26.5, avatar: 4, sunucu: 4, kanal: 1, kapak: 14 };
+const root = new URL("..", import.meta.url), COUNT = { zemin: 17, avatar: 40, sunucu: 24, kanal: 24, kapak: 12 }, MAX = { zemin: 26.5, avatar: 4, sunucu: 4, kanal: 1, kapak: 14 };
 for (const [kind, items] of Object.entries(READY)) {
-  assert.deepEqual(items.map(x => `${x.id}.svg`).sort(), readdirSync(new URL(`static/hazir/${kind}`, root)).sort(), `${kind}: liste ile dosyalar ayrı`);
+  assert.deepEqual(items.map(x => `${x.id}.${x.ext || "svg"}`).sort(), readdirSync(new URL(`static/hazir/${kind}`, root)).sort(), `${kind}: liste ile dosyalar ayrı`);
   assert.equal(items.length, COUNT[kind]); assert.equal(new Set(items.map(x => x.name)).size, items.length, `${kind}: aynı ad iki kez`);
-  for (const { id, name } of items) {
+  for (const { id, name, ext } of items) {
+    if (ext === "webp") { assert(name && statSync(new URL(urlOf(kind, id).slice(1), root)).size < 120 * 1024, `${id}: büyük`); continue; }
     const svg = readFileSync(new URL(urlOf(kind, id).slice(1), root), "utf8");
     assert(name && svg.length < MAX[kind] * 1024, `${kind}/${id}: ${(svg.length / 1024).toFixed(1)} KB`);
     assert(svg.startsWith("<svg xmlns=") && !/<(script|foreignObject|image|text|animate)|\bon\w+=|https?:(?!\/\/www\.w3\.org\/2000\/svg)|class="[^"]*" class=/.test(svg), `${kind}/${id}: çizim dışında içerik`);

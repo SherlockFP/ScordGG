@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import community, db, hub, messages, progress, views, voice
+from . import community, db, eklentiler, hub, messages, nerede, progress, views, voice
 from .core import (ADMIN, ALL_PERMS, BAN, DEFAULT_PERMS, INVITE, KICK, MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_SERVER, MOD_PERMS, READY, TIMEOUT,
                    Me, asset, audit, can_view, color, fail, id_at, id_time, limit, member, is_site_admin, need, new_id, now, outrank, perms, rank, text)
 from .core import channel as open_channel
@@ -144,6 +144,7 @@ def join(s, me):
         if can_view(ch, uid):
             hub.push([uid], "voice", {"channel_id": ch["id"], "states": states})
     hub.push(hub.server_users(sid), "member_add", {"server_id": sid, "member": views.member(member(sid, uid))}, skip=uid)
+    nerede.refresh(uid)
     ch = db.one("SELECT * FROM channels WHERE id=?", s["welcome_channel"])
     if ch:
         welcome = (s["welcome"] or "{ad} sunucuya katıldı.").replace("{sunucu}", s["name"]).replace("{ad}", me["name"])
@@ -166,6 +167,9 @@ def remove_member(server_id: int, user_id: int, reason: str):
         db.run("DELETE FROM members WHERE server_id=? AND user_id=?", server_id, user_id)
     hub.push([user_id], "server_remove", {"id": server_id, "reason": reason})
     hub.push(hub.server_users(server_id), "member_remove", {"server_id": server_id, "user_id": user_id})
+    nerede.refresh(user_id)
+    if reason != "left":
+        eklentiler.lost_server(user_id, get_server(server_id)["name"], reason)
     for e in events:
         community.push_event(e["id"])
 
@@ -174,10 +178,16 @@ def delete_server(server_id: int):
     for _, states in occupied(server_id):
         for v in states:
             voice.drop_user(v["user"]["id"], server_id)
-    users = hub.server_users(server_id)
+    users, s = hub.server_users(server_id), get_server(server_id)
+    everyone = [r[0] for r in db.rows("SELECT user_id FROM members WHERE server_id=? AND user_id<>?", server_id, s["owner_id"])]
     db.run("DELETE FROM servers WHERE id=?", server_id)
     hub.demo.pop(server_id, None)
     hub.push(users, "server_remove", {"id": server_id, "reason": "deleted"})
+    with db.tx():
+        for uid in set(everyone) - hub.bots.keys():
+            eklentiler.lost_server(uid, s["name"], "deleted")
+    for uid in users:
+        nerede.sync(uid)
 
 
 # ── Sunucu ────────────────────────────────────────────────────────────────
@@ -587,6 +597,9 @@ async def edit_channel(channel_id: Id, body: ChannelPatch, me: Me):
         after = set(hub.channel_users(ch))
         hub.push(before & after, "channel_update", views.channel(ch))
         refresh(sid, before ^ after)
+        eklentiler.push_locked(sid)
+        for v in voice.states(channel_id):
+            nerede.sync(v["user"]["id"])
     return views.channel(ch, me["id"])
 
 
@@ -603,6 +616,7 @@ async def delete_channel(channel_id: Id, me: Me):
             db.update("servers", sid, welcome_channel=None)
         audit(sid, me["id"], "Kanalı sildi", ch["name"])
     hub.push(users, "channel_delete", {"id": channel_id, "server_id": sid})
+    eklentiler.push_locked(sid)
     if welcome:
         hub.push(hub.server_users(sid), "server_update", {"id": sid, "welcome_channel": None})
     return {"ok": True}
@@ -636,6 +650,7 @@ async def order_channels(server_id: Id, body: ChannelOrder, me: Me):
     for uid in hub.server_users(server_id):
         secret = {c["id"] for c in hidden if not can_view(c, uid)}
         hub.push([uid], "channels_order", {"server_id": server_id, "items": [i for i in items if i["id"] not in secret]})
+    eklentiler.push_locked(server_id)
     return {"ok": True}
 
 

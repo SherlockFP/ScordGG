@@ -71,15 +71,8 @@ def forbid_replay(server_id: int):
 
 
 def activity(user_id: int) -> dict | None:
-    cid = where.get(user_id)
-    ch = cid and db.one("SELECT c.name, c.view_roles, s.name server FROM channels c LEFT JOIN servers s ON s.id=c.server_id WHERE c.id=?", cid)
-    if not ch:
-        return manual.get(user_id)
-    if not ch["server"]:
-        return {"type": "voice", "name": "Özel arama", "channel_id": None}
-    if ch["view_roles"] != "[]":  # kısıtlı kanalın adı tanıdıklara sızmasın
-        return {"type": "voice", "name": ch["server"], "channel_id": None}
-    return {"type": "voice", "name": ch["name"], "channel_id": cid}
+    """Elle yazılan etkinlik. Bulunduğu ses kanalı kişiye göre değişir, bkz. nerede.py."""
+    return manual.get(user_id)
 
 
 def _mine(c) -> tuple[int, dict] | tuple[None, None]:

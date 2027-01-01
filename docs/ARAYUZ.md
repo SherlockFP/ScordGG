@@ -16,14 +16,18 @@ Derleme adımı yok: `static/js` içindeki ES modülleri doğrudan yüklenir. `s
 
 ## Görsel yön (bağlayıcı; başka bir yerdeki tasarım tarifiyle çelişirse bu geçerlidir)
 
-Sahibi SCORD'un önceki görünümünü şablon olarak istiyor: gece laciverti zemin, indigo vurgu, mor yuvarlak maskeli logo (`static/logo.svg`), solda ray, yanında kenar çubuğu, sağda düz sohbet alanı, 14–18 px köşeli ince kenarlıklı kartlar. Amaç onu tanınır biçimde koruyup daha temiz, tutarlı ve akıcı yapmaktır; farklı bir marka yaratmak değil. Varsayılan tema **`klasik`** (`:root` değerleri). Amber/kehribar yalnızca `gece` temasıdır. Mor-pembe geçiş (`--accent-grad`) sadece ana eylem düğmesinde kullanılır. Maskot: mor yuvarlak gövde, beyaz göz maskesi, koyu gözler. Giriş ekranı ortada tek karttır. Ekran görüntülerini `klasik` ve `gun` temasında kontrol edin.
+Sahibi SCORD'un önceki görünümünü şablon olarak istiyor: gece laciverti zemin, indigo vurgu, mor karede kulaklıklı kedi logosu (`static/logo.svg`), solda ray, yanında kenar çubuğu, sağda düz sohbet alanı, 14–18 px köşeli ince kenarlıklı kartlar. Amaç onu tanınır biçimde koruyup daha temiz, tutarlı ve akıcı yapmaktır; farklı bir marka yaratmak değil. Varsayılan tema **`klasik`** (`:root` değerleri). Amber/kehribar yalnızca `gece` temasıdır. Mor-pembe geçiş (`--accent-grad`) sadece ana eylem düğmesinde kullanılır. Maskot logodaki kedidir: koyu lacivert-mor tüy, beyaz kulaklık, nane yeşili minder, beyaz göz, şeftali gülüş; arkadaşları (tekir, van, duman, siyam) aynı ölçülerle `js/art.js` `COATS` içindedir. Demo botlarının yüzü ayrıdır (`scord/botart.py`). Giriş ekranı, gece Boğaz tablosunun (`static/gece.webp`, telefonda `gece-dik.webp`) üstünde tek karttır. Ekran görüntülerini `klasik` ve `gun` temasında kontrol edin.
+
+**Yaşayan tablo:** `css/shell.css` `.tablo` her ekranda tablonun oranındadır, içindeki her katman tablonun yüzdesiyle yerleşir; yeni katman da böyle eklenmelidir. Işık ve su (`art/gece-isik-*.svg`, `art/gece-su-*.svg`) tabloyla aynı 1672×941 uzayındadır, `geceb` teması aynı dosyaları maske olarak kullanır. Kuyruk, arkası onarılmış bir yama (`gece-yama.webp`) ve kesilmiş kuyruktur (`gece-kuyruk.webp`). Tablo değişirse bu altı dosya da yeniden hazırlanmalıdır.
+
+**Simgeler:** `icon-192/512.png`, `icon-maskable-512.png`, `icon-180.png`, `masaustu/simge.png` ve paylaşım kartı `og.jpg` logodan üretilmiştir; logo değişirse hepsi değişir. `app.py` `index` paylaşım kartına sitenin tam adresini yazar ve oturum çerezi yoksa tabloyu önceden ister.
 
 ## Botlar ve canlı demo (ürün kuralı, gevşetilmez)
 
 Kullanıcıda `bot: true`, sunucuda `demo: true` ve `bots: n` gelir; `member_count` ve `online` yalnızca insanları sayar.
 
 - **Kişi adı yazan her yer botu belli eder.** Öğe konabiliyorsa adın hemen ardına `ui.js` `botTag(u)`, yalnızca metin konabiliyorsa (ipucu, bildirim başlığı, `option`) `store.js` `named(u)` → "Ada (bot)". Sunucu adı gösteren tanıtım yerlerinde `demoTag(s)`, oyun kartında oyuncunun altında `botTag`, sayıda `crowd(s)` → "1000 bot, 3 üye". Anket altında oylar da ayrılır: "1 kişi, 5 bot oy verdi". Botlar üye sayısına katılmaz, üye panelinde kendi başlıkları vardır.
-- Bot profilinde "gerçek bir kişi değil" cümlesi durur; arkadaşlık, özel mesaj, arama ve el sallama sunulmaz (`friendButton` bot için düğme yerine nedenini döndürür).
+- Bot profilinde kısa "SCORD botu" satırı ve adın yanında rozet durur; arkadaşlık, özel mesaj, arama ve el sallama sunulmaz (`friendButton` bot için düğme yerine nedenini döndürür).
 - Bot mesajı ses, bildirim ya da sekme sayacı üretmez; kişiden bahseder ya da onu yanıtlarsa `notification` ile gelir. Kanal "hepsi" düzeyinde olsa da böyledir.
 - Demo sunucusunun okunmamış işareti `.quiet` sınıfıyla kısıktır. Kaçırdıkların yalnızca kişiye yönelik bot mesajlarını sayar, Cevap bekleyenler hiçbirini (`scord/catchup.py`).
 - `views/home.js` `demo(liste?)` sunucusu olmayana davet kartıdır; keşfet de kullanır.
@@ -42,7 +46,7 @@ Yukarıdaki görsel yön klasik arayüzü bağlar. Sokak onun yerine geçmez: Ay
 
 ## Karakterli temalar
 
-Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `[data-char="kimlik"]` kurallarındadır. Dosya ilk açılışta inmez; yazı tipleri ve `static/art` çizimleri de yalnızca kullanan temada iner. Yeni karakterli tema: `CHARACTERS` satırı, `themes.css` bölümü (`.scene`, `.spinner`, `.mini[data-char]`, `--mascot`), `static/art/maskot-<kimlik>.svg`, `sfx.js` `VOICES` satırı; `node tests/theme.mjs` hepsini arar.
+İlk sıradaki `geceb` (Gece Boğazı) giriş ekranının tablosunu kullanır. Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `[data-char="kimlik"]` kurallarındadır. Dosya ilk açılışta inmez; yazı tipleri ve `static/art` çizimleri de yalnızca kullanan temada iner. Yeni karakterli tema: `CHARACTERS` satırı, `themes.css` bölümü (`.scene`, `.spinner`, `.mini[data-char]`, `--mascot`), `static/art/maskot-<kimlik>.svg`, `sfx.js` `VOICES` satırı; `node tests/theme.mjs` hepsini arar.
 
 - Köşeler `--ctl` (denetim), `--card` (kutu), `--pill` (rozet, hap) değişkenlerinden gelir. Yazı tipi `--char-font`, başlık `--char-display`; kullanıcı Yazı tipi ayarında başka bir şey seçtiyse onunki geçerlidir.
 - Zemin çizimi `.scene` içindeki en çok altı `<i>` katmanıdır; `look.js` onu görünen sohbet sütununa oturtur. Kullanıcının kendi görseli ya da seçtiği zemin varsa sahne gösterilmez.
@@ -54,9 +58,19 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 
 `static/hazir` altında beş klasör vardır: `zemin`, `avatar`, `sunucu`, `kanal`, `kapak`. Sunucu yalnızca klasörde gerçekten duran dosyaların adresini, o türün alanına kabul eder (`core.READY`, `core.asset(..., ready="tür")`). Yeni çizim: dosyayı klasöre, adını `hazir-veri.js` listesine ekleyin; `tests/hazir.mjs` ikisini karşılaştırır, boyutu ve içeriği denetler. Silinen dosyayı seçmiş kullanıcıda resim boş kalır, bu yüzden dosya silmeyin.
 
-- Zeminin iki hâli aynı dosyadadır: düz adres gece, `#gun` gündüz (`#gun:target .sınıf` kuralları). Açık temada gündüz hâli kullanılır.
+- `gece-bogazi.webp` bir tablodur: gündüz çizimi yoktur, açık temada aynı resim aydınlatılır.
+- Öteki zeminlerin iki hâli aynı dosyadadır: düz adres gece, `#gun` gündüz (`#gun:target .sınıf` kuralları). Açık temada gündüz hâli kullanılır.
 - Perde elle verilmez: `veilOf` çizimin ölçülmüş en koyu ve en açık renginin üzerinde metin 7, öteki yazılar 4,5 kontrast tutana kadar kalınlaşır. Çizim ya da yumuşatma eğrisi değişince `node tests/hazir_olc.cjs --yaz`.
 - Katman kendi başına bir kez boyanır (`will-change`), üstündeki mesajlar değişince yeniden çizilmez. Hareket `css/hazir.css` `[data-move]` kurallarıdır; Performans modunda ve azaltılmış harekette gizlenir, pencere arkadayken durur.
+
+## Eklentiler ve "arkadaşların nerede"
+
+- Liste `views/eklentiler.js` `LIST` (ayar sayfası, açılınca iner), açık olanlar `eklenti` tercihinde (`null` = hiç dokunulmadı, `kanca.js` `SADE` geçerli; `scord/eklentiler.py` `SADE` ile aynı tutulur), seçenekleri `eklentiAyar` içindedir. `acik(id)` sorar, `ac(id, açık)` yazar.
+- **Yeni eklenti:** `LIST` satırı; kodu `js/eklenti/<dosya>.js` içinde aynı adlı, söken işlevi döndüren işlev ve `eklentiler.js` `WHERE` satırı. Tek satırlık bir denetimse çekirdekte `acik("id")` yeter. Mesaj menüsü, gönderilen metin, çizilen içerik ve tepkiler için `kanca.js` `hook("menu"|"send"|"content"|"reactions", fn)`. Bilgi paylaşan ya da görünümü örten eklenti satırına `"ozel"` yazılır, "Hepsi" onu açmaz. Saf kısım `eklenti/saf.js`; `node tests/eklenti.mjs` liste, yükleyici, simge ve SADE eşliğini de denetler. Ekranlı deneme `node tests/eklenti.cjs`.
+- **Nerede:** `S.places` (sunucudan, izinli ve ortak sunuculu kişiler) `putUser` içinde `activity` olur: ses kanalı > elle yazılan (`typed`) > açık sunucu (`type: "server"`). Görünümler yalnızca `user(id).activity` okur; yer değişince `user_update` yayınlanır. Yazı kanalı hiçbir zaman gönderilmez (`nerede.js`).
+- **Silinenin izi:** satır yalnızca açık listededir, içeriği tutmaz; kanal yeniden açılınca ya da bağlantı yenilenince kaybolur. Silinen metni saklayan bir özellik eklenmez.
+- **Kilitli kanal** satırı `serverItems` içindeki `lockedRows`; veri `server.locked` ile yalnızca sunucu ayarı açıksa gelir.
+- **Özel CSS** `eklenti/css.js`: denetimi `saf.js` `cssProblem` (url, @import, ters bölü yok), deneme kutusu CSS'in ulaşamadığı kendi penceresindedir; Ctrl+Shift+0 ve `/?guvenli=1` kapatır.
 
 ## Modüller ve dışa verdikleri
 
@@ -87,6 +101,7 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 | `views/quests.js`, `views/collection.js`, `views/recap.js` | "quests" görünümü (`#/gorevler`, `#/koleksiyon`, `#/yilim`), stil `css/quests.css`. `entrance.js` sese giriş efektleri |
 | `views/word.js` | "word" görünümü (`#/kelime`, Günün kelimesi) |
 | `views/role-panel.js` | `roleCard(m)` → öğe (`update(m)`), `rolePanelModal(serverId, {channelId, message})` |
+| `views/discord.js` | `discord(ctx)` sunucu ayarlarının "discord" bölümü (stil `css/discord.css`), `bridgePop(anchor, kanal.discord)` bağlı kanalın başlığındaki açıklama. Discord'dan yazanın rozeti `botTag(u)`, metinde `named(u)` ile gelir; hesabı yoktur (`id` 0), profili açılmaz |
 | `views/automod.js` | `automod(ctx)` sunucu ayarlarının "koruma" bölümü |
 | `views/moderation.js` | `reportModal(m)`, `reports(ctx)` rapor kuyruğu, `warnModal(serverId, user)`; `REASONS` ve `reasonText(id)` `format.js` içindedir |
 | `views/translate.js` | `translateMessage(el)`, `translate(metin, dil)`, `typingPop(anchor, kanalId, onchange)`, `translating(kanalId)`. Metin tarayıcıdan doğrudan Google'a gider; tıklama ve bir kerelik onay olmadan çağırmayın |
@@ -97,7 +112,11 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 | `views/profile.js` | `openProfile(userId, anchor?)`, `userMenu(event, userId, serverId?)` |
 | `views/home.js` | "home" görünümü: sunucusu ve arkadaşı olmayana karşılama, olana okunmamışlar, seriler, etkinlikler ve seste olanlar |
 | `views/friends.js` | "friends" görünümü; `startDM(userIds)`, `newDmModal()` |
-| `views/feed.js` | "feed" görünümü (akış + hikâyeler) |
+| `views/feed.js` | "feed" görünümü: sekmeler (`#/akis/<sekme>`), `#/akis/etiket/<ad>`, `#/akis/kayitlar`, tek gönderi; `postFeed({user} ya da {tab})` sonsuz liste. Gönderiye girip dönünce liste ve yer beş dakika durur |
+| `views/post-card.js` | `postCard(p)` → `{el, update, destroy}`, yorum dalları, `quoteCard`, `linkCard`, `shareModal(p, adres)`; `rich(metin, bahsedilenler)` #etiketleri bağlantı yapar |
+| `views/feed-compose.js` | `postComposer({quote, link, onsent})`, `composeModal`, `suggest(kutu)` @kişi ve #etiket önerisi. Yazı taslağı cihazda durur |
+| `views/feed-tools.js` | `followButton(id, durum)`, `feedSettings()`, sessize alma, rapor, `postReports(kutu)`. Yerel olaylar: `follow {id, following}`, `feed_mute {person?}` |
+| `views/gundem.js` | Gündem sekmesi. Dış öğe hiçbir zaman gönderi kartı gibi çizilmez, kaynağının adı hep yazılır |
 | `views/inbox.js` | "inbox" görünümü; "Cevap bekleyenler" sekmesi |
 | `views/saved.js` | "saved" görünümü (mesajlar, hatırlatıcılar, zamanlanmış); `toggleSaved(m)`, `remindMenu(anchor, m)`, `remindText(ayrıştırılmış, metin)`, `scheduleMenu(anchor, run)`, `askTime({...})`, `openSpot({channel_id,message_id,thread_id,peer})`, `whenText(ms)` |
 | `when.js` | `parseWhen("20 dk çay")` → `{at, rest}` \| null (arayüzsüz, `tests/when.mjs`), `atHour(saat, gün)`, `localInput(ms)` |
@@ -105,7 +124,7 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 | `views/notify-level.js` | `levelMenu(anchor, id)`, `levels(id)`, `levelValue(id)`, `pickLevel(id, düzey)`. Düzeyin kendisi `store.js`: `levelOf(ch)`, `ownLevel(id)`, `setLevel(id, all\|mentions\|none\|null)`; eski `muted` tercihi `none` sayılır |
 | `views/discover.js` | "discover" ve "invite" görünümleri |
 | `views/events.js`, `views/leaderboard.js` | "events", "leaderboard" görünümleri |
-| `views/server-settings.js` | `openServerSettings(id, bolum?)` (`genel, roller, uyeler, kanallar, emojiler, sesler, raporlar, yasaklar, koruma, kayitlar, istatistik, yedek, tehlike`), `createServerFlow()`, `inviteModal(id)`, `createChannelModal(id, kategori?)`, `channelSettings(kanalId)` |
+| `views/server-settings.js` | `openServerSettings(id, bolum?)` (`genel, roller, uyeler, kanallar, emojiler, sesler, raporlar, yasaklar, koruma, discord, kayitlar, istatistik, yedek, tehlike`), `createServerFlow()`, `inviteModal(id)`, `createChannelModal(id, kategori?)`, `channelSettings(kanalId)` |
 | `views/server-modals.js` | sunucu kurma, davet, kanal pencereleri (server-settings.js üzerinden dışa verilir); `enterServer(id)`, `uploadImage(file, enUzunKenar)`, `imagePick(...)`, `loadError(e, tekrar)` |
 | `views/settings.js` | `openSettings(bolum?)`, `statusModal()` |
 | `views/voice.js` | `V` `{channelId, muted, deaf, video, screen, stats}`, `joinVoice(id)`, `leaveVoice()`, `toggleMute/Deaf/Camera/Screen()`, `setUserVolume(userId, yüzde)`, `voiceDock()` → öğe, `voiceStage(channel)` → `{el, destroy}`, `startCall(kanalId)` |
@@ -137,6 +156,7 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 | `main.js` | `logout()` |
 | `theme.js` | arayüzsüz tema verisi: `THEMES` (css), `PRESETS` (yedi renkli), `CHARACTERS` (karakterli, aşağıya bakın), `contrast`, `problems`, `repair`, `surprise`, `encode/decode` (`<tema:Ad:42 hane>`), `within`. Yeni tema: `PRESETS` dizisine bir satır, sonra `node tests/theme.mjs` |
 | `street.js`, `street-view.js` | Sokak arayüzü: `street({root, main, listen})` düzeni, `windows(öğeler)`, `rove(kutu)` ok tuşlarıyla gezme; `streetView(...)` bütün sokak |
+| `views/discord-hesap.js` | `discordLine(satır)` Hesabım bölümündeki Discord bağı, `arrived(kod)` Discord'dan dönüşün sonucu |
 | `views/door.js` | `door(anchor, kanalId)` Kapıdan yanıtla: odadan çıkmadan özel mesaja yanıt |
 | `views/layout-pick.js` | `layoutPicker()` ayarlardaki Arayüz kartları, `offerStreet()` bir kerelik öneri |
 | `look.js` | `applyPrefs()` görünüm tercihlerini sayfaya yazar; `activeTheme()`, `allThemes()`, `colorsOf(id)`, `paintTheme(öğe, id)`, `tryColors(renkler\|null)`, `tryTheme(id\|null)` seçmeden gösterir, `loadCharacters()`, `serverTheme()`, `focusMode()/setFocusMode()`. Kimlik ya da davet gösteren öğeye `.secret` sınıfı verin, yayıncı modunda bulanır |
@@ -150,7 +170,7 @@ Yedi rengi `theme.js` `CHARACTERS` içinde, biçimi `css/themes.css` içindeki `
 | `motion.js` | `animate(öğe, kareler, seçenek)`, `spot(öğe, sözde?)` → yer, `slide(yer, öğe, sözde?)` kayan seçim göstergesi, `flip(() => öğeler, değiştir)` yer değiştiren liste, `burst(kutu, yap)`, `melt(iskelet, kutu, içerik)` iskeletin erimesi, `roll(öğe, sayı, metin?)` değişen sayı, `still()` azaltılmış hareket, `lite()` performans modu |
 | `fx.js` | mesaj efektleri: `EFFECTS`, `watchEffect(satır, yeniMi)` ekranda görününce bir kez oynatır (odak yokken bekler, altında 12'den çok yeni mesaj varsa atlar, oynayanlar `scord_fx` içinde), `dress(satır)` etiket, dev boy ve fısıltı örtüsü, `effectCommand`, `wordEffect`; `enterFrom` gidilen yönü `--dx/--dy` olarak yazar |
 | `effects.js` | çizim motoru (`lazy.js` `playEffect(ad, satır?)`): tek tuval `.fx-canvas`, tek parçacık havuzu, bitince döngü durur ve tuval kalkar. Yeni efekt: `RUN` içine işlev, `EFFECTS` satırı, sunucuda `messages.Effect` |
-| `mascot.js` | `cheer({art, title, text})` kutlama kartı, çizimlerde `.look` grubunun imleci izlemesi, "lost" görünümü (`#/bilinmeyen`, silinmiş kanal), sese katılma ve ayrılma, ilk arkadaş ve seviye kutlaması. `art.js` `face(duygu, boyut)` küçük yüz |
+| `mascot.js` | `cheer({art, title, text})` kutlama kartı, çizimlerde `.look` grubunun imleci izlemesi, müzik botu çalarken kökte `data-muzik` (kulaklık tempo tutar), "lost" görünümü (`#/bilinmeyen`, silinmiş kanal), sese katılma ve ayrılma, ilk arkadaş ve seviye kutlaması. `art.js` `face(duygu, boyut)` küçük yüz |
 | `perf.js` | `liteOn()`, `forgetAuto()`, `isSlow(ortanca, enİyi)`; performans modu (`perfMode`: kapali, oto, acik → kökte `data-lite`), otomatik algılama (kararı `scord_perf_auto` ile cihazda durur), kare ve bellek sayacı (`perfMeter`), arkadayken `body.asleep` |
 | `lazy.js` | ağır dosyaları gerektiğinde yükleyen işlevler ve görünümler, `loadFeed()` |
 | `views/settings-nav.js` | `NAV`, `SECTIONS` ayar bölümleri |

@@ -8,7 +8,7 @@ import { go, goChannel, registerView } from "../router.js";
 import { topbar } from "../shell.js";
 import { scene } from "../art.js";
 import { composer, outbox } from "./composer.js";
-import { canReact, canReply, choose, hideToolbar, markOf, messageEl, messageKey, messageMenu, pinged, react, paintReactions, paintThread, refreshReply, showToolbar, startEdit, stopAudio, togglePin, updateMessage } from "./message.js";
+import { canReact, canReply, choose, hideToolbar, markOf, messageEl, messageKey, messageMenu, pinged, react, paintReactions, paintThread, refreshReply, showToolbar, startEdit, stopAudio, togglePin, traceOf, updateMessage } from "./message.js";
 import { membersPanel } from "./members.js";
 import { newDmModal, startDM } from "./friends.js";
 import { directDock } from "./direct.js";
@@ -20,9 +20,12 @@ import { resizer } from "../resize.js";
 import { animate, flip, melt, still } from "../motion.js";
 import { gestures } from "../gestures.js";
 import { startCall, toggleCamera, voiceStage, V } from "./voice.js";
+import { acik } from "../kanca.js";
+import { bridgePop } from "../lazy.js";
 
 const PAGE = 50, KEEP = 300, LIVE = 150, GROUP = 5 * 60_000;
 const cache = new Map(); // kanal → son sayfa; geri dönünce ağ beklenmeden çizilir, sonra eşitlenir
+on("channel_history", d => cache.delete(d.channel_id));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ── Okunmadı işareti ── Sunucudaki işaret yalnızca ileri gider; geri alınanlar hesap ayarında saklanır.
@@ -275,10 +278,15 @@ function messageList(channelId, { threadId = null, intro } = {}) {
     on("message_update", m => { const e = byId.get(m.id); if (e) { note(); updateMessage(e, m); keep(); } if (m.channel_id === channelId) each(r => { if (r.m.reply_to?.id === m.id) refreshReply(r, { id: m.id, author: m.author, content: m.content, kind: m.kind, meta: m.meta, attachments: m.attachments.length }); }); }),
     on("message_delete", d => {
       if (d.channel_id !== channelId) return;
-      const e = byId.get(d.id); if (e) { note(); if (anchor === e) { anchor = next(e); anchorY = anchor ? e.offsetTop - scroller.scrollTop : 0; } if (S.route.name === "channel" && !document.hidden) collapse(e, () => { drop(e); paintTopIfEmpty(); seenSoon(); }); else drop(e); byId.delete(d.id); }
+      const e = byId.get(d.id);
+      if (e && acik("silinenIz") && e.m.author.id !== S.me.id && !ch()?.expire) { // kendi sildiğimi ve süresi dolanı bilmek gerekmez
+        note(); const p = e.previousElementSibling, more = p?.m?.meta?.event === "trace" ? p : null, t = traceOf(e, (more?.m.meta.n || 0) + 1);
+        e.editor?.destroy(); byId.delete(d.id); if (anchor === e || anchor === more) anchor = t; more?.remove(); e.replaceWith(t); link(t); link(next(t)); keep();
+      } else if (e) { note(); if (anchor === e) { anchor = next(e); anchorY = anchor ? e.offsetTop - scroller.scrollTop : 0; } if (S.route.name === "channel" && !document.hidden) collapse(e, () => { drop(e); paintTopIfEmpty(); seenSoon(); }); else drop(e); byId.delete(d.id); }
       const root = !threadId && d.thread_id && byId.get(d.thread_id); if (root?.m.thread) { root.m.thread.count--; paintThread(root); }
       each(r => { if (r.m.reply_to?.id === d.id) refreshReply(r, { id: d.id, deleted: true }); });
     }),
+    on("channel_history", d => { if (d.channel_id === channelId && !threadId && stuck) load(); }), // Discord'dan eski mesajlar araya girdi
     on("reaction", d => { const e = byId.get(d.message_id); if (e) { note(); e.m.reactions = d.reactions; paintReactions(e); keep(); } }),
     on("chat:pending", async m => { if (!here(m.channel_id, m.thread_id)) return; if (pending.has(m.nonce)) return onPending(m); if (after) await toBottom(); else onPending(m); if (!threadId) { dropDivider(); } if (top.querySelector(".chat-empty")) paintTop(); stuck = true; keep(); }),
     on("chat:sent", ({ nonce, message: m }) => { if (here(m.channel_id, m.thread_id) && !settle(nonce, m) && !after) arrive(m); }),
@@ -385,6 +393,7 @@ function chatView(id) {
     if (peer) { title.before(avatar(peer, 28, { status: true })); title.replaceWith(h("button.dm-title.ellipsis", { type: "button", "data-profile": peer.id }, h("h1.ellipsis", null, peer.name)), flame(peer.id, { label: true }) || ""); }
     else if (c.kind === "group") title.before(c.icon ? h("img.group-icon", { src: c.icon, alt: "" }) : icon("users"));
     if (c.topic) title.after(h("button.topic.ellipsis", { type: "button", onclick: () => modal({ title: `#${c.name}`, body: h("p.topic-full", null, format(c.topic, { channelId: id })) }) }, c.topic));
+    if (c.discord) bar.querySelector(".topic, h1").after(h("button.dc-chip", { type: "button", class: c.discord.paused ? "paused" : "", "aria-label": "Discord köprüsü", "aria-haspopup": "dialog", onclick: e => bridgePop(e.currentTarget, c.discord) }, h("span.bot-tag.dc", null, "DISCORD")));
     fill(head, bar);
     root.classList.toggle("voice", c.kind === "voice");
     col.classList.toggle("pictured", !!c.background);

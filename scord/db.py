@@ -175,6 +175,45 @@ CREATE TABLE IF NOT EXISTS post_comments(
   id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE,
   author_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, content TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS post_comments_post ON post_comments(post_id, id);
+-- Akışın sosyal katmanı (akis.py). post_extra yalnızca alıntı, anket ya da dış bağlantı varsa yazılır; alıntılanan silinince quote_of durur.
+CREATE TABLE IF NOT EXISTS post_extra(
+  post_id INTEGER PRIMARY KEY REFERENCES posts ON DELETE CASCADE, quote_of INTEGER, link TEXT NOT NULL DEFAULT '',
+  poll TEXT NOT NULL DEFAULT '', ends_at INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS post_extra_quote ON post_extra(quote_of) WHERE quote_of IS NOT NULL;
+CREATE TABLE IF NOT EXISTS post_votes(
+  post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+  option INTEGER NOT NULL, PRIMARY KEY(post_id, user_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS post_tags(
+  tag TEXT NOT NULL, post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE, label TEXT NOT NULL, PRIMARY KEY(tag, post_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS post_tags_post ON post_tags(post_id);
+CREATE TABLE IF NOT EXISTS reposts(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+  post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE, UNIQUE(post_id, user_id));
+CREATE INDEX IF NOT EXISTS reposts_user ON reposts(user_id, id);
+CREATE TABLE IF NOT EXISTS post_saves(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE,
+  at INTEGER NOT NULL, PRIMARY KEY(user_id, post_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS post_saves_post ON post_saves(post_id);
+CREATE TABLE IF NOT EXISTS post_hides(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE,
+  PRIMARY KEY(user_id, post_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS post_hides_post ON post_hides(post_id);
+CREATE TABLE IF NOT EXISTS comment_parents(
+  comment_id INTEGER PRIMARY KEY REFERENCES post_comments ON DELETE CASCADE, parent_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS comment_likes(
+  comment_id INTEGER NOT NULL REFERENCES post_comments ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+  PRIMARY KEY(comment_id, user_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS follows(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, target_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+  at INTEGER NOT NULL, PRIMARY KEY(user_id, target_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS follows_target ON follows(target_id);
+-- kind: kisi (value = kimlik) | kelime (value = küçük harfli). Yalnızca akışta geçerlidir.
+CREATE TABLE IF NOT EXISTS feed_mutes(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(user_id, kind, value)) WITHOUT ROWID;
+-- Gönderi silinse de rapor durur; content raporlandığı andaki metindir.
+CREATE TABLE IF NOT EXISTS post_reports(
+  id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, author_id INTEGER, reporter_id INTEGER NOT NULL, reason TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open', by_id INTEGER, UNIQUE(post_id, reporter_id));
 CREATE TABLE IF NOT EXISTS stories(
   id INTEGER PRIMARY KEY, author_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, media TEXT, text TEXT NOT NULL DEFAULT '',
   bg TEXT NOT NULL DEFAULT '', expires_at INTEGER NOT NULL);
@@ -271,6 +310,22 @@ CREATE TABLE IF NOT EXISTS cosmetics(
 CREATE TABLE IF NOT EXISTS cosmetics_worn(user_id INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE, look TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS reactions_user ON reactions(user_id, at);
 CREATE INDEX IF NOT EXISTS messages_games ON messages(id) WHERE kind = 'game';
+
+-- Discord köprüsü (bridge.py). channel_id bilerek bağsızdır: kanal silinince Discord'daki webhook da kaldırılabilsin. sent: Discord'a gönderilen son SCORD mesajı,
+-- cursor: görülen son Discord mesajı. webhook_token gizlidir, hiçbir uç döndürmez.
+CREATE TABLE IF NOT EXISTS bridges(
+  id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, channel_id INTEGER NOT NULL UNIQUE, guild_id INTEGER NOT NULL, guild_name TEXT NOT NULL,
+  dc_id INTEGER NOT NULL UNIQUE, dc_name TEXT NOT NULL, webhook_id INTEGER NOT NULL, webhook_token TEXT NOT NULL, base TEXT NOT NULL,
+  by_id INTEGER NOT NULL, by_name TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', sent INTEGER NOT NULL, cursor INTEGER NOT NULL);
+-- ours=1: SCORD'da yazıldı. place: Discord'da durduğu kanal ya da konu. edited: Discord'a gönderilen son düzenleme.
+CREATE TABLE IF NOT EXISTS bridge_messages(
+  discord_id INTEGER PRIMARY KEY, bridge_id INTEGER NOT NULL REFERENCES bridges ON DELETE CASCADE, message_id INTEGER NOT NULL,
+  place INTEGER NOT NULL, ours INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS bridge_messages_message ON bridge_messages(message_id);
+CREATE INDEX IF NOT EXISTS bridge_messages_bridge ON bridge_messages(bridge_id, message_id);
+-- Discord kullanıcılarının tepkileri; user_id 0: botun SCORD'dakiler adına bıraktığı.
+CREATE TABLE IF NOT EXISTS bridge_reactions(
+  message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE, emoji TEXT NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(message_id, emoji, user_id)) WITHOUT ROWID;
 
 -- Eski rooms.json kimlikleri: aynı ad+parola ile kayıt olan kişi verisini geri alır.
 CREATE TABLE IF NOT EXISTS legacy_members(legacy_id TEXT NOT NULL, server_id INTEGER NOT NULL REFERENCES servers ON DELETE CASCADE,

@@ -16,6 +16,7 @@ import { LOOK, allThemes, applyPrefs, focusMode, setFocusMode, tryTheme } from "
 import { useTheme } from "./theme-studio.js";
 import { themePicker } from "./theme-picker.js";
 import { uploadImage } from "./server-modals.js";
+import { discordLine } from "./discord-hesap.js";
 import { levelValue, levels, pickLevel } from "./notify-level.js";
 import { threshold } from "../voice/tune.js";
 import { FILTERS } from "../voice/effects.js";
@@ -45,6 +46,8 @@ const INDEX = [
   ["ses", "Konuşma biçimi", "bas konuş ptt ses algılama tuş"], ["ses", "Ses eşiği", "hassasiyet"], ["ses", "Gürültü engelleme"], ["ses", "Yankı giderme"], ["ses", "Otomatik kazanç"], ["ses", "Ses kalitesi", "bit hızı müzik"], ["ses", "Gecikme", "ping tampon"], ["ses", "Kamera", "görüntü video"], ["ses", "Ses filtresi", "bas boost radyo efekt ses değiştirici kalın ince robot yankı telefon fısıltı"], ["ses", "Mikrofon kontrolü", "deneme kayıt ses gelmiyor"], ["ses", "Ses dengeleme", "yükselt kıs eşitle bağıran kısık"], ["ses", "Ne dedi?", "tekrar son 15 saniye geri sar"], ["ses", "Biri konuşurken müziği ve videoyu kıs", "müzik botu izleme ducking"], ["ses", "Yayınımdan klip alınabilsin", "klip"], ["ses", "Kamera görüntüsü", "4k 1080p fps kalite çözünürlük"], ["ses", "Ekran paylaşımı", "fps yayın akıcılık 60 120 144 240 300 4k 1440p 1080p kalite çözünürlük bit hızı sistem sesi netlik"], ["ses", "Küçük önizleme", "yayın kamera kendi"],
   ["bildirim", "Masaüstü bildirimleri", "izin"], ["bildirim", "Uygulama sesleri", "bildirim efekt ses panosu"], ["bildirim", "Ses yüksekliği"], ["bildirim", "Özel mesajlar"], ["bildirim", "Bahsetmeler ve yanıtlar", "mention"], ["bildirim", "Arkadaşlık", "istek el salla"], ["bildirim", "Odak saati", "rahatsız etme süre pomodoro sessiz"], ["bildirim", "Kaçırdıkların özeti", "yokken okunmamış"], ["bildirim", "Sohbete özel bildirimler", "sustur sessiz kanal sunucu bahsetme"],
   ["sohbet", "Göndermeyi geri al", "gönder sil iptal"], ["sohbet", "Biçim çubuğu", "kalın italik"], ["sohbet", "Akıllı yapıştırma", "kod tablo excel dosya"], ["sohbet", "Taslakları cihazlarımda eşitle", "yarım mesaj"], ["sohbet", "Metin kısayolları", "snippet hazır yanıt şablon"], ["sohbet", "Çift tıklayınca tepki ver", "kalp favori emoji"], ["sohbet", "Kaydırarak yanıtla", "dokunmatik"], ["sohbet", "Sık kullandıklarım menülerde başta", "sağ tık"], ["sohbet", "İfadeleri emojiye çevir", "gülücük smiley"], ["sohbet", "Görsel bağlantılarını kendiliğinden aç", "resim link"], ["sohbet", "Çeviri", "dil google ingilizce türkçe yazarken çevir"],
+  ["gizlilik", "Nerede olduğunu kim görsün?", "konum aktif sunucu ses kanalı arkadaşlarım gizle"],
+  ["eklenti", "Hazır seçimler", "eklenti plugin vencord fakenitro hepsi sade"], ["eklenti", "Özel CSS", "stil kod tema güvenli mod"], ["eklenti", "Metin değiştir", "kural otomatik düzelt"], ["eklenti", "Anahtar sözcük", "bildirim kelime"],
   ["kisayol", "Tek tuşla mikrofon ve ses", "m v kısayol"], ["kisayol", "Ses kısayolları", "tuş değiştir bas konuş mikrofon sağırlaştır klip ne dedi"], ["kisayol", "Klavye kısayolları", "tuş"], ["hakkinda", "Hakkında", "lisans sürüm bağlantı ping"], ["hakkinda", "Masaüstü uygulaması", "windows indir tepsi başlangıç"],
 ];
 const names = Object.fromEntries(SECTIONS);
@@ -126,7 +129,7 @@ function hesap(el) {
     h("div.quota", { role: "meter", "aria-label": "Dosya alanı", "aria-valuemin": 0, "aria-valuemax": quota, "aria-valuenow": used, class: used > quota * .9 ? "full" : "" }, used > 0 && h("i", { style: { "--p": Math.min(1, used / quota) } })))).catch(e => fill(space, h("p.muted", null, e.message)));
   add(el, h("section.set-card", null, who, h("hr"),
     line("Kullanıcı adı", "Arkadaşların seni bununla ekler. Değiştirilemez.", button(S.me.username, () => copy(S.me.username, "Kullanıcı adın kopyalandı").catch(oops), { icon: "copy", class: "secret" })),
-    line("Parola", first ? "Discord girişinden sonraki 5 dakika içinde ayrı bir SCORD parolası oluşturabilirsin." : "Değiştirince diğer cihazlardaki oturumların kapanır.", open), form),
+    line("Parola", first ? "Discord girişinden sonraki 5 dakika içinde ayrı bir SCORD parolası oluşturabilirsin." : "Değiştirince diğer cihazlardaki oturumların kapanır.", open), form, discordLine(line)),
     card("Dosya alanı", "Gönderdiğin fotoğraf, video ve dosyalar burada yer kaplar. Mesajı silince dosyası da silinir.", space),
     card("Açık oturumlar", "Tanımadığın bir cihaz görürsen hepsini kapat ve parolanı değiştir.", list, others),
     h("section.set-card", null, line("Çıkış yap", "Bu cihazdaki oturumun kapanır.", button("Çıkış yap", busy(async () => (await import("../main.js")).logout()), { icon: "log-out" })),
@@ -258,6 +261,7 @@ function gizlilik(el) {
   drawBlocked(); drawCustom();
   add(el, card("Sana kim yazabilir?", "Arkadaşların her zaman yazabilir.", choices([["everyone", "Herkes", "Seni bulan herkes özel mesaj başlatabilir."], ["friends", "Yalnızca arkadaşlar", "Arkadaşın olmayanlar yeni sohbet açamaz."]], S.me.dm_policy, v => patch({ dm_policy: v }), "Sana kim yazabilir?")),
     card("Sana kim istek gönderebilir?", "Arkadaşlık istekleri için. Gelen istekleri yine sen onaylarsın.", choices([["everyone", "Herkes", "Kullanıcı adını bilen herkes istek gönderebilir."], ["servers", "Ortak sunucudakiler", "Yalnızca aynı sunucuda olduğun kişiler."], ["none", "Hiç kimse", "İstekler kapalı. Sen yine istek gönderebilirsin."]], pref("friendRequests"), v => setPref("friendRequests", v), "Sana kim istek gönderebilir?", "three")),
+    card("Nerede olduğunu kim görsün?", "Bulunduğun ses kanalı ve o an açık olan sunucun. Yalnızca o sunucunun üyeleri görebilir, kilitli kanalın adı yazılmaz. Hangi yazı kanalını okuduğun hiçbir zaman gösterilmez.", choices([["everyone", "Ortak sunucudaki herkes", "Arkadaşın olmasa da aynı sunucuda olanlar görür."], ["friends", "Yalnızca arkadaşlar", "Arkadaşların profilinde, arkadaş listesinde ve ana sayfasında görür."], ["nobody", "Hiç kimse", "Açık sunucun ve ses kanalın kimsenin listesinde yazmaz. Girdiğin ses kanalında oradakiler seni yine görür."]], pref("whereabouts"), v => setPref("whereabouts", v), "Nerede olduğunu kim görsün?"), h("p.muted", null, "Görünmez olduğunda ya da birini engellediğinde bu bilgi gitmez. Elle yazdığın etkinlik (oynuyor, dinliyor) bundan etkilenmez.")),
     card("Okundu bilgisi", null, prefToggle("receipts", "Görüldü bilgisini paylaş", "Kapatırsan özel mesajlarını okuduğun karşı tarafa görünmez.")),
     card("Çevrimiçi durumu", null, choices([["online", statusName("online"), "Buradayım, yazabilirsiniz.", dot("online")], ["idle", statusName("idle"), "Bilgisayar başında değilim.", dot("idle")], ["dnd", statusName("dnd"), "Bildirim ve ses gelmez.", dot("dnd")], ["invisible", statusName("invisible"), "Çevrimdışı görünür, her şeyi kullanırsın.", dot("invisible")]], S.me.status, v => patch({ status: v }), "Çevrimiçi durumu", "two"), custom),
     card("Engellenenler", "Engellediğin kişiler sana yazamaz, seni arayamaz ve gönderilerini göremez.", blocked));
@@ -539,7 +543,14 @@ function hakkinda(el) {
   return on("pong offline ready", draw);
 }
 
-const RENDER = { hesap, profil, gizlilik, gorunum, ses, bildirim, kisayol, hakkinda, sohbet: el => sohbet(el, { card, line, prefToggle }), site: el => siteAdmin(el, { card, close: () => open.close() }) };
+// Sayfası yalnızca açılınca iner
+function eklenti(el) {
+  let clean, gone = false; const wait = spinner(); el.append(wait);
+  import("./eklentiler.js").then(m => { if (gone) return; wait.remove(); clean = m.pluginPage(el, { card, show: id => open.show(id[0], { find: id[1] }) }); }).catch(oops);
+  return () => { gone = true; clean?.(); };
+}
+
+const RENDER = { hesap, profil, gizlilik, gorunum, ses, bildirim, kisayol, hakkinda, sohbet: el => sohbet(el, { card, line, prefToggle }), eklenti, site: el => siteAdmin(el, { card, close: () => open.close() }) };
 
 // ── Pencere ──
 let open = null, nag = null;

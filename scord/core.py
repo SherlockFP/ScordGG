@@ -241,7 +241,7 @@ touched: dict[str, int] = {}  # dosya → son kullanımın sıra numarası: temi
 
 
 # Hazır çizimler (static/hazir/<tür>/): yalnızca gerçekten var olan dosyaların adresi kabul edilir
-READY = {d.name: frozenset(f"/static/hazir/{d.name}/{f.name}" for f in d.glob("*.svg")) for d in (Path(__file__).parent.parent / "static" / "hazir").iterdir() if d.is_dir()}
+READY = {d.name: frozenset(f"/static/hazir/{d.name}/{f.name}" for f in d.iterdir() if f.suffix in (".svg", ".webp")) for d in (Path(__file__).parent.parent / "static" / "hazir").iterdir() if d.is_dir()}
 
 
 def asset(url: str | None, user_id: int, kinds=("image/",), ready: str = "") -> str | None:

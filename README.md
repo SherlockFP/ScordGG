@@ -12,7 +12,7 @@ Arkadaş grupları için sohbet, ses ve paylaşım uygulaması. FastAPI + SQLite
 - **Masa:** isteyen ses kanalını masa olarak görür. Herkes bir sandalyede oturur, yerini sürükleyerek değiştirir ve oturduğu yönden 3B duyulur (kulaklıkla). Beş sahne: kafe, kamp ateşi, toplantı, uzay, balkon gece. Birine eğilip fısıldayınca mikrofon yalnızca ona gönderilir
 - **Müzik botu:** `!çal şarkı`, `!geç`, `!dur`, `!sıra` (`!p`, `!skip`, `!stop` de olur) ya da çaların kendisi: YouTube ve bilgisayardaki ses dosyaları herkeste aynı anda, sürüklenen sıra, tekrar, karıştırma, oylama, DJ modu, çalma listeleri, geçmiş, dosyalarda ekolayzer
 - **Kişiden kişiye:** özel sohbette her boyutta dosyayı sunucuya yüklemeden doğrudan gönderme (kopunca kaldığı yerden sürer), ses kanalında ve aramada ortak çizim tahtası
-- **Sosyal:** arkadaş bağlantısı, akış, 24 saatlik hikâyeler, profiller, seviye sıralaması, etkinlikler, sohbet içi oyunlar
+- **Sosyal:** arkadaş bağlantısı, akış (takip, alıntı, anket, etiket, dış kaynaklardan gündem), 24 saatlik hikâyeler, profiller, seviye sıralaması, etkinlikler, sohbet içi oyunlar
 - **Oyunlar:** satranç (saatli ya da süresiz, PGN), tavla, Curcuna (2-8 kişilik kart oyunu), XOX, Dörtle, taş kağıt makas, Çiz Bakalım, bilgi yarışması, günün kelimesi; sunucu kanallarında 4-16 kişilik turnuva (`/oyun satranç`)
 - **Birlikte:** ortak boş zamanı bulan müsaitlik tablosu (`/musait`), tarihine dek kimsenin göremediği zaman kapsülü (`/kapsul`), slayt gösterili ortak albümler (`/album`), çark ve "kim seçecek?" kurası (`/karar`), tarayıcının ürettiği yağmur, şömine, kafe, tren, deniz sesleri (`/ortam`, istenirse odada herkese), izleyenlerin yayının üstüne çizmesi
 - **Oyunlar:** birlikte Çiz Bakalım ve bilgi yarışması, her gün yeni bir Günün Kelimesi, ikili XOX, Dörtle ve taş-kağıt-makas
@@ -20,6 +20,10 @@ Arkadaş grupları için sohbet, ses ve paylaşım uygulaması. FastAPI + SQLite
 - **Seri ve rozetler:** arkadaşlarla her gün yazışınca uzayan seriler, gerçek olaylardan kazanılan profil rozetleri
 - **Sokak arayüzü (isteğe bağlı):** sunucular bina, kanallar pencere; sohbet ekranı kaplar, sokak altta durur, ışığı yanan pencerede okunmamış mesaj vardır. Başka kanala geçince yayın solda kalır, özel mesaja odadan çıkmadan yanıt verilir. Ayarlar > Görünüm > Arayüz'den ya da Ctrl+K ile açılır, tek tıkla klasiğe dönülür
 - **Görünüm:** 37 hazır tema (12'si kendi yazı tipi, çizimleri ve sesi olan karakterli tema), üzerine gelince önizleme, favoriler, sunucuya özel tema, tema stüdyosu (kendi renklerin, kodla ya da sohbette paylaşma), sisteme ya da saate göre otomatik tema, arka plan görseli ve hareketli zeminler, balonlu ya da düz sohbet, yazı tipi, ölçek, yüksek kontrast, odak ve yayıncı modu, performans modu (yavaş bilgisayarda kendiliğinden açılır), kare sayacı
+- **Discord köprüsü (isteğe bağlı):** kendi Discord botunla bir SCORD kanalını bir Discord kanalına bağlama: iki yönlü mesaj, yanıt, tepki, düzenleme, silme, resimler, konular, Discord'daki kanal listesini alma ([kurulumu](#discord-köprüsü))
+- **Eklentiler:** Ayarlar > Eklentiler'de aranabilir 27 anahtar ve özel CSS: silinen mesajın izi, mesaj bağlantısı önizlemesi, klavyeyle yanıt, bağlantı temizleyici, metin kuralları, mercek, alıntı görseli, anahtar sözcük bildirimi, ilişki haberleri ve ötekiler. Kapalı olan indirilmez; "Hepsi" ve "Sade" hazır seçimleri vardır
+- **Arkadaşların nerede:** arkadaşının açık sunucusu ve ses kanalı (yalnızca ortak sunucularda), tek tıkla katılma; kimin göreceğini herkes kendisi seçer
+- **Emoji ve çıkartma her yerde:** sunucunun emojisi, hareketli emojisi ve çıkartması özel mesajda ve başka sunucuda da görünür
 - **Yönetim:** roller ve yetkiler, özel kanallar, üyelerin kendi seçtiği roller, otomatik koruma (kelime, bağlantı, davet, spam), mesaj raporları ve uyarılar, zaman aşımı, atma, yasaklama, süreli davetler, denetim kaydı, istatistik, sunucu yedeği indirme ve yedekten kurma
 
 ## Çalıştırma
@@ -51,6 +55,7 @@ Sonra `http://localhost:8000`. Mikrofon ve kamera yalnızca `localhost` ya da **
 | `SCORD_ADMINS` | Site yöneticilerinin kullanıcı adları, virgülle ayrılmış. **Önce hesabı açın, sonra yazın:** listedeki adla yeni hesap açılamaz. Ayarlar'da Site yönetimi bölümünü açar; bütün sunuculara girip yönetebilir, özel mesajları göremez. |
 | `SCORD_IP_HEADER` | Giriş ve kayıt denemeleri adres başına sınırlıdır. Bir vekil sunucunun arkasındaysanız, istemci adresini **her istekte kendisi yazan** başlığın adı (nginx, Caddy: `X-Forwarded-For`, son adres alınır; Cloudflare: `CF-Connecting-IP`). Render'da kendiliğinden ayarlıdır. Vekil yoksa boş bırakın: istemci bu başlığı uydurabilir. Vekil varken boş kalırsa herkes aynı adresten görünür; sınırlar kimse kilitlenmesin diye on kat gevşer. |
 | `SCORD_BOTS` | Canlı demo: üyeleri bot olan üç açık sunucu (bkz. aşağıda). `1` açar, `0` kapatıp siler. Boşsa yalnızca Render'da açıktır. |
+| `SCORD_DISCORD_TOKEN` | Discord köprüsünü açar: kendi Discord **botunuzun** anahtarı (bkz. aşağıda). Yoksa Discord ile hiç bağlantı kurulmaz. |
 | `SCORD_AI_KEY` | İsteğe bağlı: demo botları gerçek kişilere yapay zekâyla cevap verir ve yeni sohbetler yazar |
 | `SCORD_AI_MODEL`, `SCORD_AI_URL`, `SCORD_AI_DAILY` | Gerekmez, sağlayıcı anahtardan tanınır. Elle seçmek için: model, OpenAI uyumlu adres ve günlük en çok çağrı |
 | `SCORD_BOT_TOPICS` | `0`: demo botları hava, dizi, tatil ve tarihte bugün için açık kaynaklara sormaz |
@@ -108,6 +113,37 @@ Render'da hiçbir ayar gerekmez. Yönetmek için Render → servis → **Environ
 
 GitHub yedeği bot sohbeti için sürekli çalışmaz: yalnızca botlar konuştuysa en çok saatte bir ve düzgün kapanırken kaydedilir, insanların yazdıkları eskisi gibi kaydedilir.
 
+### Discord köprüsü
+
+Bir SCORD kanalında yazılanlar bir Discord kanalında, oradakiler SCORD'da görünür. Discord'un izin verdiği yolla, yani kendi botunuzla çalışır. SCORD'a Discord hesabıyla girilmez: kişisel hesabı başka bir programla kullanmak Discord kurallarına aykırıdır ve hesabı kapattırır.
+
+**Bir kez, siteyi işleten yapar (yaklaşık 5 dakika):**
+
+1. [discord.com/developers/applications](https://discord.com/developers/applications) adresine Discord hesabınızla girin, sağ üstte **New Application** deyin, ad yazın (örneğin `SCORD Köprü`), **Create**.
+2. Soldan **Bot** bölümünü açın. **Message Content Intent** anahtarını açıp **Save Changes** deyin. Bu kapalıysa bot bağlanamaz. (10.000 kişiden fazlasına ulaşan botlarda Discord ayrıca onay ister.)
+3. Aynı sayfada **Reset Token** deyip çıkan anahtarı kopyalayın. Bu anahtar botun parolasıdır: **yalnızca Render'a yazın;** koda, GitHub'a, sohbete ya da ekran görüntüsüne koymayın. Sızarsa yine Reset Token ile yenileyin.
+4. Botu sizden başkası sunucusuna ekleyemesin isterseniz önce **Installation** bölümünde Install Link'i **None** yapın, sonra **Bot** bölümünde **Public Bot** anahtarını kapatın.
+5. Render → servis → **Environment** → **Add Environment Variable**: ad `SCORD_DISCORD_TOKEN`, değer kopyaladığınız anahtar. **Save Changes** deyin, site yeniden açılır.
+
+**Her kanal için, SCORD sunucusunu yöneten yapar:**
+
+6. SCORD'da sunucu adına basın → **Sunucu ayarları** → **Discord köprüsü**. Üstte "Bot Discord'a bağlı" yazmalı.
+7. **Botu davet et** deyin, açılan Discord sayfasında sunucunuzu seçip onaylayın. Yalnızca dört izin istenir: kanalları görmek, mesaj geçmişini okumak, tepki eklemek, webhook'ları yönetmek.
+8. SCORD kanalını seçip **Kod al**, sonra **Kopyala** deyin.
+9. Discord'da bağlanacak kanala kodu yapıştırın (`/scord` yazınca komut çıkar, `kod` kutusuna kodu yazın) ve gönderin. Orada Kanalları Yönet ya da Webhook'ları Yönet yetkiniz olmalı. Kod 10 dakika geçerlidir. Komut görünmüyorsa Discord'u yenileyin.
+
+Bağlanınca iki kanala da haber yazılır ve Discord'daki son 30 mesaj gelir. Aynı sayfadan duraklatabilir ya da kaldırabilirsiniz; Discord'daki yetkili de `/scord kod:kapat` ile kapatabilir. **Kanalları göster** düğmesi Discord'daki herkese açık kanalları kategorileriyle SCORD'da oluşturur, mesajlarını taşımaz.
+
+Bilmeniz gerekenler:
+
+- Bağlı kanala yazan herkesin adı, profil resmi ve yazdığı karşı tarafta görünür. SCORD'da başlıktaki **DISCORD** rozeti bunu söyler. Özel bir kanalı bağlarsanız içindekileri Discord'daki kanalı gören herkes okur.
+- Bahsetmeler karşı tarafta yalnızca ad olarak görünür, kimseye bildirim gitmez.
+- Silme, yazıldığı yerden işler: Discord'da silinen Discord mesajı SCORD'dan, SCORD'da silinen SCORD mesajı Discord'dan kalkar. Karşı tarafın yetkilisi yalnızca kendi tarafındaki kopyayı siler.
+- Resim ve dosyalar SCORD'a kopyalanmaz, Discord'dan açılır. Köprü kaldırılınca ya da mesaj Discord'da silinince açılmaz olur.
+- Render ücretsiz planda site uyurken köprü de uyur. Uyanınca Discord'daki son 100 mesaja bakılıp kaçanlar yazıldıkları saatle eklenir; bu sırada konuların içine yazılanlar gelmez.
+- Discord'un sınırı 2000 karakterdir; uzun mesajın devamı SCORD'da okunur. Oyun, kapsül, plan gibi kartlar Discord'a gitmez.
+- Discord ses kanallarına SCORD'dan girilemez, yalnızca yazılar taşınır.
+
 ### Ücretli barındırma
 
 **Render gibi servislerde kalıcı disk bağlayın** ve `SCORD_DB` ile `SCORD_UPLOADS` değerlerini o diske verin; yoksa her yeniden başlatmada hesaplar ve mesajlar silinir. Tek süreç çalıştırın (`--workers` kullanmayın).
@@ -160,7 +196,7 @@ node tests/plan.mjs && node tests/ink.mjs && node tests/ambience.mjs
 
 ```bash
 node tests/e2e.cjs && node tests/comfort.cjs && node tests/together.cjs && node tests/effects.cjs
-node tests/e2e.cjs && node tests/comfort.cjs && node tests/music_sim.cjs && node tests/street.cjs && node tests/mobile.cjs
+node tests/e2e.cjs && node tests/comfort.cjs && node tests/music_sim.cjs && node tests/street.cjs && node tests/mobile.cjs && node tests/akis.cjs && node tests/bridge.cjs
 ```
 
 Hız ölçümü (ağır örnek veri, yavaşlatılmış işlemci):

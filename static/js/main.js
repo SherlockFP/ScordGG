@@ -19,9 +19,14 @@ import "./views/friends.js";
 import "./views/inbox.js";
 import "./views/saved.js";
 import "./lazy.js";
+import "./nerede.js";
+import "./eklentiler.js";
 
 const app = $("#app");
 let shell = null;
+
+/** Discord'dan dönüşün sonucu (scord/discord.py); adresten bir kez okunur. */
+function fromDiscord() { const code = new URLSearchParams(location.search).get("discord"); if (code) history.replaceState(null, "", "/" + location.hash); return code; }
 
 function authScreen(mode = "login") {
   shell?.(); shell = null; document.body.classList.remove("in-app");
@@ -32,10 +37,7 @@ function authScreen(mode = "login") {
   let face = null; // hazır profil resmi; hesap açılınca yazılır, fotoğraf sonra ayarlardan yüklenebilir
   const faceBtn = button("Profil resmi seç", async () => { const { pickReady } = await import("./views/hazir.js"), v = await pickReady("avatar", face); if (v) { face = v; faceBtn.replaceChildren(h("img", { src: v, width: 40, height: 40, alt: "", style: { borderRadius: "50%" } }), "Değiştir"); } }, { kind: "ghost", icon: "sparkles" });
   const error = h("p.auth-error", { role: "alert" });
-  if (new URLSearchParams(location.search).get("discord") === "error") {
-    error.textContent = "Discord girişi tamamlanamadı. Tekrar deneyebilirsin.";
-    history.replaceState(null, "", "/" + location.hash);
-  }
+  if (fromDiscord()) error.textContent = "Discord girişi tamamlanamadı. Tekrar deneyebilirsin.";
   const discord = h("div", { hidden: true },
     h("a.btn.wide.dc-login", { href: "/api/auth/discord/start" }, "Discord ile giriş yap"),
     h("small.muted", null, "İlk girişte ayrı bir SCORD profili açılır."));
@@ -60,7 +62,7 @@ function authScreen(mode = "login") {
     field("Parola", h("div.pass-wrap", null, password, reveal), register && "En az 8 karakter. Kurtarma e-postası olmadığı için bir yere not et."),
     error, submit, discord,
     h("p.auth-switch", null, register ? "Zaten hesabın var mı? " : "Hesabın yok mu? ", h("button", { type: "button", onclick: () => authScreen(register ? "login" : "register") }, register ? "Giriş yap" : "Hesap oluştur")));
-  fill(app, h("div.auth", null,
+  fill(app, h("div.auth", null, h("div.auth-scene", { "aria-hidden": "true" }, h("div.tablo", null, ["su", "su b", "isik", "isik b", "vapur", "guverte", "yama", "kuyruk", "buhar", "buhar b", "yildiz"].map(c => h("i", { class: c })))),
     h("section.auth-form", null, h("img", { src: "/static/logo.svg", width: 72, height: 72, alt: "" }), form)));
   username.focus();
 }
@@ -85,7 +87,7 @@ async function mount() {
   shell?.(); shell = mountShell(app, layout); document.body.classList.add("in-app");
   if (layout && first && S.route.name === "home" && (S.servers.size || [...S.relations.values()].some(r => r.kind === "friend"))) openNav(); // adreste yer yoksa bütün sokak karşılar
   emit("arayuz:ready");
-  if (first) offer();
+  if (first) { offer(); const code = fromDiscord(); if (code) import("./views/discord-hesap.js").then(m => m.arrived(code)).catch(() => {}); }
 }
 on("arayuz", mount);
 /** Yeni arayüz bir kez önerilir: çevresi olana, aramada değilken. İlk gününde olan önce SCORD'u tanısın (kimlik, açılış anını taşır: core.py new_id). */

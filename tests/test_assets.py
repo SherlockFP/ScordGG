@@ -1,6 +1,6 @@
 import re
 
-from tests.helpers import ApiTest
+from tests.helpers import ApiTest, User
 
 
 class Assets(ApiTest):
@@ -37,3 +37,20 @@ class Assets(ApiTest):
             self.assertEqual(packed.content, plain.content, url)
             for k in ("content-type", "cache-control", "content-security-policy", "x-content-type-options", "referrer-policy"):
                 self.assertEqual(packed.headers[k], plain.headers[k], (url, k))
+
+
+class Share(ApiTest):
+    """Paylaşım kartı tam adres taşır; tablo yalnızca giriş ekranını görecek olana önceden istenir."""
+
+    def test_index(self):
+        page = self.http.get("/", headers={"Host": "scord.example", "X-Forwarded-Proto": "https"}).text
+        self.assertIn('property="og:image" content="https://scord.example/static/og.jpg"', page)
+        self.assertIn("/static/gece.webp", page)
+        self.assertNotIn("__SITE__", page)
+        bad = self.http.get("/", headers={"Host": 'x"><script>alert(1)</script>'}).text
+        self.assertNotIn("alert(1)", bad)
+        self.assertNotIn('rel="preload" as="image"', User(self).http.get("/").text)
+
+    def test_icons(self):
+        for icon in self.http.get("/static/manifest.webmanifest").json()["icons"] + [{"src": "/static/icon-180.png"}, {"src": "/static/og.jpg"}]:
+            self.assertEqual(self.http.get(icon["src"]).status_code, 200, icon)

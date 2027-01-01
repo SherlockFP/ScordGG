@@ -49,5 +49,5 @@ class Ready(ApiTest):
         self.a.post(f"/servers/{s['id']}/emojis", {"name": "kedi", "url": AVATAR}, 422)
 
     def test_listing_matches_disk(self):
-        self.assertEqual({k: len(v) for k, v in core.READY.items()}, {"zemin": 16, "avatar": 40, "sunucu": 24, "kanal": 24, "kapak": 12})
+        self.assertEqual({k: len(v) for k, v in core.READY.items()}, {"zemin": 17, "avatar": 40, "sunucu": 24, "kanal": 24, "kapak": 12})
         self.assertEqual(self.http.get(WALL).headers["cache-control"], "public, max-age=86400")

@@ -3,7 +3,7 @@ import * as api from "../api.js";
 import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, named, on, pref, relation, setPref, user } from "../store.js";
 import { avatar, botTag, button, busy, confirmBox, copy, copyLink, dayOf, duration, empty, fileSize, fill, fullTime, h, icon, iconButton, menu, modal, oops, popover, serverIcon, spinner, timed, timeOf, toast, setIcon } from "../ui.js";
 import { SPRING, animate, burst, roll, still } from "../motion.js";
-import { emojiNode, format, plain, urls, youtubeId } from "../format.js";
+import { borrow, emojiNode, format, plain, stickerUrl, urls, youtubeId } from "../format.js";
 import { fold, pickEmoji, quickEmojis, useEmoji } from "../emoji.js";
 import { confetti, scene, sticker } from "../art.js";
 import { goChannel } from "../router.js";
@@ -22,6 +22,7 @@ import { themeCard } from "./theme-studio.js";
 import { albumItem, isLate, lateCard } from "../together.js";
 import { dress, watchEffect } from "../fx.js";
 import { phone } from "../touch.js";
+import { acik, hooks, tint } from "../kanca.js";
 
 const STICKER = /^<sticker:([a-z0-9_-]+)>$/, GIF = /^https:\/\/[\w.-]+\.giphy\.com\/\S+$/;
 const POST = new RegExp(`${location.origin.replaceAll(".", "\\.")}/#/gonderi/(\\d+)`); // akıştan paylaşılan gönderi
@@ -56,6 +57,7 @@ export function pinged(m) {
 
 /** Mesaj öğesi. el.m güncel mesajdır; değişiklik updateMessage ile işlenir. fresh: şu an geldi (zar yuvarlansın). */
 export function messageEl(m, { compact = false, thread = false, preview = false, fresh = false } = {}) {
+  borrow(m.emojis);
   const el = h("article.msg", { class: [`k-${m.kind}`, mine(m) && "own", compact && "compact", preview && "preview"].filter(Boolean).join(" "), tabIndex: preview ? null : -1, dataset: { id: m.id, author: m.author.id }, "data-bub": bubbleOf(user(m.author.id)) });
   Object.assign(el, { m, inThread: thread, isPreview: preview });
   if (m.kind === "system") return systemRow(el, m, fresh);
@@ -94,7 +96,7 @@ function build(el, fresh) {
 
 /** Yeni hali işler; yalnızca değişen parçaya dokunur. */
 export function updateMessage(el, m) {
-  const old = el.m; el.m = m;
+  const old = el.m; el.m = m; borrow(m.emojis);
   if (m.kind === "system" || el.classList.contains("blocked")) return;
   if (old.content !== m.content || old.edited_at !== m.edited_at) { if (!el.editor) { paintContent(el); animate(el.content, [{ opacity: .2, transform: "translateX(-5px)" }, {}], { duration: 260 }); } el.classList.toggle("pinged", pinged(m)); }
   if (m.kind === "poll" || m.kind === "roles" || isLate(m)) el.card.update(m);
@@ -106,9 +108,10 @@ export function paintName(el) {
   if (!el.nameEl) return;
   const { m } = el, d = m.author.id ? display(m.author, serverId(m)) : m.author;
   el.nameEl.textContent = d.name; el.nameEl.style.color = d.color || ""; el.nameEl.dataset.named = m.author.id; const fx = styled(d)["data-fx"]; fx ? el.nameEl.dataset.fx = fx : delete el.nameEl.dataset.fx;
+  if (m.author.id && acik("kullaniciAdi") && d.username !== "?") el.nameEl.append(h("small.msg-at", null, ` @${d.username}`));
 }
 function paintFlags(el) {
-  fill(el.flags, el.m.pinned && h("span", { role: "img", "data-tip": "Sabitlenmiş", "aria-label": "Sabitlenmiş" }, icon("pin", 13)),
+  fill(el.flags, el.m.meta?.silent && h("span", { role: "img", "data-tip": "Bildirim göndermeden yollandı", "aria-label": "Sessiz mesaj" }, icon("bell-off", 13)), el.m.pinned && h("span", { role: "img", "data-tip": "Sabitlenmiş", "aria-label": "Sabitlenmiş" }, icon("pin", 13)),
     S.saved.has(el.m.id) && !el.isPreview && h("span", { role: "img", "data-tip": "Kaydedildi", "aria-label": "Kaydedildi" }, icon("bookmark", 13)));
 }
 on("saved", d => document.querySelectorAll(`.msg[data-id="${d.message_id}"]`).forEach(el => { if (el.flags) paintFlags(el); if (el === barFor && bar) { bar.remove(); barFor = null; if (el.matches(":hover")) showToolbar(el); } }));
@@ -116,7 +119,7 @@ on("saved", d => document.querySelectorAll(`.msg[data-id="${d.message_id}"]`).fo
 function replyRow(r) {
   const gone = r.deleted, who = !gone && display(r.author);
   return h("button.msg-reply", { type: "button", dataset: { reply: r.id }, disabled: gone, onclick: e => { const el = e.currentTarget.closest(".msg"); emit("chat:jump", { id: r.id, el }); } },
-    h("i.reply-line", { "aria-hidden": "true" }), gone ? h("span.ellipsis", null, "Yanıtlanan mesaj silinmiş.") : [avatar(who, 18), h("b", null, who.name), botTag(who), h("span.ellipsis", null, summary(r))]);
+    h("i.reply-line", { "aria-hidden": "true" }), gone ? h("span.ellipsis", null, "Yanıtlanan mesaj silinmiş.") : [avatar(who, 18), h("b", { style: tint(r.author.id, channel(S.route.channelId)?.server_id) }, who.name), botTag(who), h("span.ellipsis", null, summary(r))]);
 }
 /** Yanıtlanan mesaj değişince ya da silinince önizlemeyi tazeler. */
 export function refreshReply(el, ref) { el.m.reply_to = ref; el.querySelector(":scope > .msg-reply")?.replaceWith(replyRow(ref)); }
@@ -127,7 +130,7 @@ function streakRow(el, m, fresh) {
   if (fresh) requestAnimationFrame(() => confetti(card));
   return fill(el, h("div.msg-gutter"), h("div.msg-main", null, card));
 }
-const SYSTEM_ICONS = { capsule: "hourglass", plan: "calendar-clock", join: "user-plus", leave: "log-out", pin: "pin", call: "phone", event: "calendar", level: "sparkles", rename: "pencil" };
+const SYSTEM_ICONS = { trace: "trash-2", capsule: "hourglass", plan: "calendar-clock", join: "user-plus", leave: "log-out", pin: "pin", call: "phone", event: "calendar", level: "sparkles", rename: "pencil", bridge: "arrow-right-left" };
 function systemRow(el, m, fresh) {
   const e = m.meta.event, other = m.author.id && !mine(m);
   if (e === "streak") return streakRow(el, m, fresh);
@@ -142,7 +145,7 @@ function systemRow(el, m, fresh) {
 
 // ── İçerik ──
 function paintContent(el) {
-  const { m } = el, box = el.content, st = STICKER.exec(m.content), art = st && sticker(st[1], 148), gif = GIF.test(m.content), post = pref("embeds") && m.kind === "text" && POST.exec(m.content), text = post ? m.content.replace(post[0], "").trim() : m.content;
+  const { m } = el, box = el.content, st = STICKER.exec(m.content), art = st && (sticker(st[1], 148) || serverSticker(st[1])), gif = GIF.test(m.content), post = pref("embeds") && m.kind === "text" && POST.exec(m.content), text = post ? m.content.replace(post[0], "").trim() : m.content;
   fill(box);
   const theme = THEME.exec(m.content);
   if (theme) box.append(themeCard(theme[1], theme[2]));
@@ -154,7 +157,9 @@ function paintContent(el) {
   else if (m.attachments.length) box.append(attachments(m.attachments));
   if (pref("embeds") && !gif && m.kind === "text") box.append(...[...new Set(urls(m.content).map(youtubeId).filter(Boolean))].slice(0, 3).map(youtube), ...imageLinks(m.content).map(linkImage));
   if (m.meta?.effect) dress(el);
+  for (const f of hooks.content) f(el);
 }
+const serverSticker = key => { const src = stickerUrl(key); return src ? h("img.server-sticker", { src, alt: "Çıkartma", loading: "lazy", draggable: false }) : /^s\d+$/.test(key) && h("em.muted", null, "Bu çıkartma artık yok"); };
 
 function attachments(list) {
   const type = a => a.type.split("/")[0], images = list.filter(a => type(a) === "image"), rest = list.filter(a => type(a) !== "image");
@@ -337,8 +342,15 @@ function rollCard(m, fresh) {
   return el;
 }
 
+// ── Silinenin izi ── İçerik hiçbir yerde tutulmaz; ardışık silmeler tek satırda sayılır.
+export function traceOf({ m }, n = 1) {
+  return messageEl({ id: m.id, channel_id: m.channel_id, thread_id: m.thread_id, author: m.author, kind: "system", content: n > 1 ? `${n} mesaj silindi` : "Mesaj silindi", meta: { event: "trace", n }, attachments: [], reactions: [], created_at: m.created_at });
+}
+
 // ── Tepkiler ──
 const names = ids => { const n = ids.map(id => id === S.me.id ? "Sen" : user(id).username === "?" ? null : named(display({ id }, channel(S.route.channelId)?.server_id))).filter(Boolean).slice(0, 8), more = ids.length - n.length; return (n.length ? n.join(", ") + (more ? ` ve ${more} kişi daha` : "") : `${ids.length} kişi`); };
+/** SCORD'dakilerle Discord'dakilerin toplamı ve kimler. */
+const countOf = r => r.users.length + (r.discord || 0), whoOf = r => [r.users.length && names(r.users), r.discord && `Discord'dan ${r.discord} kişi`].filter(Boolean).join(", ");
 const sparkle = (b, emoji) => { const box = b.parentElement, at = h("span.burst-at", { style: { left: `${b.offsetLeft + 16}px`, top: `${b.offsetTop + 14}px` } }); box.append(at); burst(at, () => emojiNode(emoji)); if (at.childElementCount) setTimeout(() => at.remove(), 600); else at.remove(); };
 export function paintReactions(el) {
   const { m, reacts: box } = el;
@@ -346,24 +358,25 @@ export function paintReactions(el) {
   const have = new Map([...box.querySelectorAll(".reaction")].map(b => [b.dataset.emoji, b])), first = !el.painted; el.painted = true;
   for (const r of m.reactions) {
     let b = have.get(r.emoji); have.delete(r.emoji);
-    const n = r.users.length;
+    const n = countOf(r);
     if (!b) {
-      b = h("button.reaction", { type: "button", class: first ? "" : "pop", dataset: { emoji: r.emoji, n }, onclick: () => react(el.m, r.emoji), onpointerenter: () => { b.dataset.tip = names(b.users); } }, h("span", null, emojiNode(r.emoji)), h("b", null, n));
+      b = h("button.reaction", { type: "button", class: first ? "" : "pop", dataset: { emoji: r.emoji, n }, onclick: () => react(el.m, r.emoji), onpointerenter: () => { b.dataset.tip = whoOf(b.r); } }, h("span", null, emojiNode(r.emoji)), h("b", null, n));
       box.insertBefore(b, box.querySelector(".add-reaction"));
       if (!first && b.isConnected && r.users.includes(S.me.id)) sparkle(b, r.emoji);
     } else if (+b.dataset.n !== n) { if (n > +b.dataset.n && r.users.at(-1) === S.me.id) sparkle(b, r.emoji); b.lastChild.replaceWith(h("b", { class: n > +b.dataset.n ? "up" : "down" }, n)); b.dataset.n = n; }
-    b.users = r.users; b.dataset.tip = names(r.users); b.setAttribute("aria-pressed", String(r.users.includes(S.me.id))); b.setAttribute("aria-label", `${r.emoji.startsWith(":") ? r.emoji.split(":")[1] : r.emoji}, ${n} tepki`);
+    b.r = r; b.dataset.tip = whoOf(r); b.setAttribute("aria-pressed", String(r.users.includes(S.me.id))); b.setAttribute("aria-label", `${r.emoji.startsWith(":") ? r.emoji.split(":")[1] : r.emoji}, ${n} tepki`);
     b.disabled = !canReact(m);
   }
   have.forEach(b => b.remove());
   const add = box.querySelector(".add-reaction");
   if (m.reactions.length && !add && !el.isPreview && canReact(m)) box.append(iconButton("smile-plus", "Tepki ekle", e => pickReaction(el.m, e.currentTarget), { class: "add-reaction" }));
   if (!m.reactions.length) add?.remove();
+  for (const f of hooks.reactions) f(el);
 }
 /** Tepkiyi hemen gösterir, sunucu reddederse geri alır. */
 export async function react(m, emoji) {
   const before = m.reactions, has = before.find(r => r.emoji === emoji)?.users.includes(S.me.id), show = reactions => emit("reaction", { message_id: m.id, channel_id: m.channel_id, reactions });
-  show(has ? before.map(r => r.emoji === emoji ? { ...r, users: r.users.filter(u => u !== S.me.id) } : r).filter(r => r.users.length)
+  show(has ? before.map(r => r.emoji === emoji ? { ...r, users: r.users.filter(u => u !== S.me.id) } : r).filter(countOf)
     : before.some(r => r.emoji === emoji) ? before.map(r => r.emoji === emoji ? { ...r, users: [...r.users, S.me.id] } : r) : [...before, { emoji, users: [S.me.id] }]);
   try { await api[has ? "del" : "put"](`/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`); if (!has) useEmoji(emoji); } catch (e) { show(before); oops(e); }
 }
@@ -374,7 +387,7 @@ async function pickReaction(m, anchor) {
   if (v && !m.reactions.find(r => r.emoji === v)?.users.includes(S.me.id)) react(m, v);
 }
 function showReactions(m) {
-  modal({ title: "Tepkiler", size: "small", body: m.reactions.map(r => h("section.react-list", null, h("h4", null, emojiNode(r.emoji), ` ${r.users.length}`), h("div", null, people(r.users)))) });
+  modal({ title: "Tepkiler", size: "small", body: m.reactions.map(r => h("section.react-list", null, h("h4", null, emojiNode(r.emoji), ` ${countOf(r)}`), h("div", null, people(r.users)), r.discord && h("p.muted", null, `Discord'dan ${r.discord} kişi`))) });
 }
 
 export function paintThread(el) {
@@ -404,7 +417,7 @@ export function hideToolbar() { if (bar && !bar.matches(":focus-within")) { bar.
 
 export function messageMenu(e, el) {
   const { m } = el;
-  if (m.pending || m.failed || el.isPreview) return;
+  if (m.pending || m.failed || el.isPreview || m.meta?.event === "trace") return;
   const sys = m.kind === "system", anchor = e.type === "contextmenu" ? e : e.currentTarget || el;
   const picked = selected()?.el === el ? selected().text : ""; // menü açılınca seçim kaybolabilir
   if (e.type === "contextmenu") e.preventDefault();
@@ -431,6 +444,7 @@ export function messageMenu(e, el) {
     m.edited_at && { label: "Düzenleme geçmişi", icon: "history", run: () => showHistory(m) },
     m.reactions.length > 0 && { label: "Tepkileri gör", icon: "users", run: () => showReactions(m) },
     canPin(m) && { label: m.pinned ? "Sabitlemeyi kaldır" : "Sabitle", icon: m.pinned ? "pin-off" : "pin", run: () => togglePin(m) },
+    ...[...hooks.menu].flatMap(f => f(m, el) || []),
     (mine(m) && !sys || canModerate(m) || canReport(m)) && "-",
     canReport(m) && { label: "Mesajı raporla", icon: "flag", danger: true, run: () => reportModal(m) },
     (mine(m) && !sys || canModerate(m)) && { label: "Sil", icon: "trash-2", danger: true, hint: e.shiftKey ? "Hemen" : "", run: () => remove(m, e.shiftKey) },

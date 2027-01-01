@@ -61,7 +61,7 @@ export function membersPanel(ch) {
     for (const i of shown) nodes.get(i.key).style.transform = `translateY(${i.y}px)`;
   }
   const row = ({ u, owner, timeout }) => h("div.member", { role: "listitem", class: u.status === "offline" ? "off" : "" }, h("button", { type: "button", onclick: e => openProfile(u.id, e.currentTarget), oncontextmenu: e => userMenu(e, u.id, sid) },
-    avatar(u, 34, { status: true }), h("span.grow", null, h("b.ellipsis", { style: u.color ? { color: u.color } : {} }, u.name), subline(u)), botTag(u),
+    avatar(u, 34, { status: true }), h("span.grow", null, h("b.ellipsis", { style: u.color ? { color: u.color } : {} }, u.name), subline(u, sid)), botTag(u),
     timeout && h("span", { "data-tip": "Susturuldu" }, icon("timer", 15)), owner && h("span.crown", { "data-tip": sid ? "Sunucu sahibi" : "Grubu kuran" }, icon("crown", 15))));
 
   const load = async () => {

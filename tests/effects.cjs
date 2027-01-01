@@ -70,7 +70,7 @@ const box = ".chat-col .composer textarea";
   await step("sayı, sabitleme, silme ve düzenleme canlandırmaları iz bırakmaz", async () => {
     const m = await ada.say(ch, "ilk hali"); await ada.api("patch", `/messages/${m.id}`, { content: "son hali" }); await ada.api("put", `/messages/${m.id}/pin`); await sleep(900);
     const left = await bora.evaluate(id => { const e = document.querySelector(`.msg[data-id="${id}"]`); return [...e.querySelectorAll("*")].filter(x => x.style.transform || x.style.opacity).length; }, m.id); assert.equal(left, 0);
-    await ada.api("delete", `/messages/${m.id}`); await bora.waitForSelector(`.msg[data-id="${m.id}"]`, { state: "detached" });
+    await ada.api("delete", `/messages/${m.id}`); await bora.waitForSelector(`.msg:not(.k-system)[data-id="${m.id}"]`, { state: "detached" });
   });
   await step("ilk arkadaş ve seviye kutlaması; olmayan sayfa", async () => {
     await bora.api("post", "/friends", { username: "ada" }); await ada.api("put", `/friends/${bora.id}`); await ada.waitForSelector(".cheer"); await sleep(500); await ada.shot("ilk-arkadas");
