@@ -2,19 +2,19 @@
 import * as api from "../api.js";
 import { PERM, S, can, canSend, channel, display, memberOf, on, pref, relation, user } from "../store.js";
 import { loadMembers, send } from "../socket.js";
-import { add, ago, avatar, button, busy, confirmBox, copy, fill, h, icon, iconButton, menu, modal, oops, popover, promptBox, range, segmented, serverIcon, spinner, statusName, toast } from "../ui.js";
+import { add, ago, avatar, button, busy, confirmBox, copy, fill, h, icon, iconButton, menu, modal, oops, popover, promptBox, range, segmented, serverIcon, spinner, statusName, timeOf, toast, toggle } from "../ui.js";
 import { emojiNode, format } from "../format.js";
 import { go, goChannel } from "../router.js";
 import { openServer, subline } from "../shell.js";
 import { confetti } from "../art.js";
 import { insertMention } from "./chat.js";
-import { openSettings, statusModal } from "./settings.js";
+import { loadFeed, openSettings, statusModal, warnModal } from "../lazy.js";
 import { V, joinVoice, setUserVolume, startCall } from "./voice.js";
+import { isFor, setFor } from "../voice/person.js";
 import { birthdayModal, openDM, startDM } from "./friends.js";
-import { postFeed } from "./feed.js";
 import { badgePage, badgeStrip } from "../badges.js";
 import { streakHint, streakOf } from "../streaks.js";
-import { warnModal } from "./moderation.js";
+import { favItem } from "../favs.js";
 
 const date = (ms, year = true) => new Date(ms).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: year ? "numeric" : undefined });
 export const birthdayText = md => date(new Date(`2000-${md}T12:00`), false);
@@ -81,7 +81,7 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
     fill(head,
       h("div.pf-name", null, h("h2", null, shown.name), badges.map(([ic, tip]) => h("span.pf-badge", { "data-tip": tip, role: "img", "aria-label": tip }, icon(ic, 15)))),
       h("p.pf-user", { class: self ? "secret" : "" }, "@", p.username, m?.nick && m.nick !== p.name && ` · ${p.name}`, p.pronouns && ` · ${p.pronouns}`),
-      p.status && h("span.sr-only", null, statusName(p.status)));
+      p.status && h("span.sr-only", null, statusName(p.status)), p.quiet_until > Date.now() && h("p.pf-line", null, icon("moon-star", 15), `Odaklanıyor, bitiş ${timeOf(p.quiet_until)}`));
     const a = p.activity, ch = a?.type === "voice" && channel(a.channel_id);
     fill(live, a && h("div.pf-activity", null, h("span.pf-act-icon", null, icon(activityMeta(a)[0], 20)),
       h("div.grow", null, h("small", null, activityMeta(a)[1]), h("b.ellipsis", null, a.name), a.details && h("small.ellipsis", null, a.details), a.since && Date.now() - a.since > 60_000 && h("small", null, `${ago(a.since)} önce başladı`), ch && ch.server_id && h("small.ellipsis", null, S.servers.get(ch.server_id)?.name)),
@@ -154,13 +154,13 @@ export function profileCard(id, { close = () => {}, full = false, onsize = () =>
         h("div.pf-foot", null, !self && friend, button("Profilin tamamı", leave(() => fullProfile(id)), { kind: self ? "wide" : "" })));
     }
     const pane = h("div.pf-pane");
-    let posts;
+    let posts, turn = 0;
     const show = tab => {
-      posts?.destroy(); posts = null;
-      if (tab === "gonderiler") { posts = postFeed({ user: id, empty: self ? "Henüz bir şey paylaşmadın." : `${p.name} henüz bir şey paylaşmadı.` }); fill(pane, posts.el); } else fill(pane, tab === "ortak" ? mutual() : tab === "rozetler" ? badgePage(p, self) : about());
+      const mine = ++turn; posts?.destroy(); posts = null;
+      if (tab === "gonderiler") { fill(pane, spinner()); loadFeed().then(({ postFeed }) => { if (mine !== turn) return; posts = postFeed({ user: id, empty: self ? "Henüz bir şey paylaşmadın." : `${p.name} henüz bir şey paylaşmadı.` }); fill(pane, posts.el); }).catch(oops); } else fill(pane, tab === "ortak" ? mutual() : tab === "rozetler" ? badgePage(p, self) : about());
       drawTop(); drawRoles();
     };
-    offs.push(() => posts?.destroy());
+    offs.push(() => { turn = -1; posts?.destroy(); });
     fill(body, segmented([["hakkinda", "Hakkında"], ["gonderiler", p.posts ? `Gönderiler (${p.posts})` : "Gönderiler"], ["rozetler", p.badges?.length ? `Rozetler (${p.badges.length})` : "Rozetler"], !self && ["ortak", "Ortak"]].filter(Boolean), full, show, "Profil bölümleri"), pane);
     show(full);
   };
@@ -264,17 +264,19 @@ export async function userMenu(event, id, serverId = null) {
     !self && rel !== "blocked" && { label: "Ara", icon: "phone", run: run(() => callUser(id)) },
     !self && rel !== "blocked" && { label: "El salla", icon: "hand", run: run(() => wave(id)) },
     view && canSend(view) && (!view.server_id || m) && { label: "Bahset", icon: "at-sign", run: () => insertMention(id) },
-    { label: "Kullanıcı adını kopyala", icon: "copy", run: run(() => copy(u.username)) },
+    !self && rel !== "blocked" && favItem(`u${id}`),
+    { label: "Kullanıcı adını kopyala", icon: "copy", run: run(() => copy(u.username, "Kullanıcı adı kopyalandı")) },
     !self && "-",
     !self && { friend: { label: "Arkadaşlıktan çıkar", icon: "user-minus", danger: true, run: run(() => unfriend(id)) }, out: { label: "Arkadaşlık isteğini geri çek", icon: "user-x", run: run(() => api.del(`/friends/${id}`)) },
       in: { label: "Arkadaşlık isteğini kabul et", icon: "user-check", run: run(() => accept(id)) } }[rel],
     !self && !rel && { label: "Arkadaş ekle", icon: "user-plus", run: run(async () => { await api.post("/friends", { user_id: id }); toast("Arkadaşlık isteği gönderildi.", { kind: "ok" }); }) },
     !self && (rel === "blocked" ? { label: "Engeli kaldır", icon: "ban", run: run(() => api.del(`/blocks/${id}`)) } : { label: "Engelle", icon: "ban", danger: true, run: run(() => block(id)) }),
     mod.length && "-", ...mod,
-  ]);
+  ], { key: "user" });
   if (talking) {
     pop.el.querySelector(".menu").prepend(h("div.menu-volume", { onkeydown: e => e.stopPropagation() },
-      range("Ses düzeyi", pref("userVolumes")[id] ?? 100, { max: 200, oninput: v => setUserVolume(id, v) })), h("hr"));
+      range("Ses düzeyi", pref("userVolumes")[id] ?? 100, { max: 200, oninput: v => setUserVolume(id, v) }),
+      toggle("Bende sustur", isFor("localMuted", id), v => setFor("localMuted", id, v)), (vs?.video || isFor("hiddenCams", id)) && toggle("Kamerasını gizle", isFor("hiddenCams", id), v => setFor("hiddenCams", id, v))), h("hr"));
     keepInside(pop.el);
   }
 }

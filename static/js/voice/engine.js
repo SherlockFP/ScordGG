@@ -1,14 +1,15 @@
 // WebRTC ses motoru: oda üyeliği, kişi bağlantıları, mikrofon, kamera, ekran ve ölçümler. Arayüz içermez.
-import { S, channel, emit, on, pref } from "../store.js";
+import { S, channel, emit, on, pref, serverOf } from "../store.js";
 import { send } from "../socket.js";
 import { ac, keepAwake } from "./ctx.js";
 import { close as closeMic, configure, devicesChanged, mic, open as openMic, prepare } from "./mic.js";
 import { Peer } from "./peer.js";
 import { Player, rerouteAll, resumeAll } from "./player.js";
-import { SIZES, baseBuffer, codecOrder, downscale, packetTime, targetBitrate, videoBitrate } from "./tune.js";
+import { SIZES, baseBuffer, codecOrder, downscale, levelGain, packetTime, targetBitrate, videoBitrate } from "./tune.js";
 
-/** status: idle | connecting | connected | reconnecting. media: kişi → {cam, screen} akışları; local: kendi görüntülerimiz. */
-export const V = { channelId: null, muted: false, deaf: false, video: false, screen: false, stats: { peers: {} },
+/** replay: "Ne dedi?" açık; clip: yayınından klip tamponu tuttuğum kişi; noclip: yayınımdan klip alınamaz.
+ * status: idle | connecting | connected | reconnecting. media: kişi → {cam, screen} akışları; local: kendi görüntülerimiz. */
+export const V = { channelId: null, muted: false, deaf: false, video: false, screen: false, replay: false, clip: null, noclip: false, stats: { peers: {} },
   status: "idle", since: 0, ptt: false, blocked: false, media: new Map(), local: {}, speaking: new Set() };
 
 const peers = new Map(), players = new Map(), local = {}, missing = new Map();
@@ -40,7 +41,7 @@ function dropPeer(id) {
   if (!p) return;
   p.close(); peers.delete(id); missing.delete(id);
   for (const role of ["mic", "saud"]) { players.get(id + role)?.stop(); players.delete(id + role); }
-  delete V.stats.peers[id];
+  delete V.stats.peers[id]; emit("voice:heard", id);
   setSpeaking(id, false);
   if (V.media.delete(id)) emit("voice:media", id);
   emit("voice:board", { from: id, gone: true });
@@ -77,7 +78,7 @@ function applyMedia(p) {
 let staged = 0;
 export function stageShown(n) { staged += n; tellWatching(); }
 function tellWatching() {
-  const on = !!document.pictureInPictureElement || staged > 0 && !document.hidden;
+  const on = !!document.pictureInPictureElement || V.clip !== null && V.clip !== S.me?.id || staged > 0 && !document.hidden; // klip tamponu, sahne kapalıyken de görüntü ister
   if (host.watching !== on) { host.watching = on; peers.forEach(p => p.tellWatching()); }
 }
 for (const e of ["visibilitychange", "enterpictureinpicture", "leavepictureinpicture"]) document.addEventListener(e, tellWatching);
@@ -85,9 +86,27 @@ for (const e of ["visibilitychange", "enterpictureinpicture", "leavepictureinpic
 /** Kişinin ses düzeyi; "saud" ekran sesidir ve ayrı ayarlanır. */
 export const volumeOf = (id, role = "mic") => pref("userVolumes")[role === "saud" ? `${id}:ekran` : id] ?? 100;
 export function applyVolume(id) {
-  const out = pref("outputVolume") / 100, silent = S.voice.get(V.channelId)?.find(s => s.user.id === id)?.force_muted;
-  players.get(id + "mic")?.volume(volumeOf(id) / 100 * out, V.deaf || !!silent);
-  players.get(id + "saud")?.volume(volumeOf(id, "saud") / 100 * out, V.deaf);
+  const out = pref("outputVolume") / 100, silent = S.voice.get(V.channelId)?.find(s => s.user.id === id)?.force_muted, voice = players.get(id + "mic");
+  if (voice) {
+    const gain = volumeOf(id) / 100 * out * lift(id, voice), muted = V.deaf || !!silent || !!pref("localMuted")[id];
+    voice.volume(gain * hushed, muted, pref("leveling")); voice.heard = muted ? 0 : gain; emit("voice:heard", id);
+  }
+  players.get(id + "saud")?.volume(volumeOf(id, "saud") / 100 * out * hushed, V.deaf);
+}
+/** "Ne dedi?" tekrarı çalarken canlı sesler kısılır ki tekrar anlaşılsın. */
+let hushed = 1;
+export function hushVoices(k) { hushed = k; for (const id of peers.keys()) applyVolume(id); }
+/** Kulağıma gelen sesler: [{id, stream, gain}]. Yalnızca okunur, çalma yoluna dokunmaz. */
+export const heardVoices = () => [...peers.keys()].map(id => ({ id, player: players.get(id + "mic") })).filter(x => x.player).map(({ id, player }) => ({ id, stream: player.stream, gain: player.heard ?? 1 }));
+/** Kişinin yayınındaki sistem sesi izi ya da null. */
+export const streamSound = id => id === S.me.id ? local.saud?.track || null : peers.get(id)?.media.saud || null;
+
+// Ses dengeleme: ölçüm, konuşanı göstermek için zaten okunan düzeyden yapılır; sese yalnızca düzey uygulanır
+const levels = new Map(); // kişi → {db, heard, power, gain}; kopup dönende sürer
+function lift(id, player) {
+  const g = pref("leveling") && levels.get(id)?.gain || 1;
+  if (g <= 1 || player.gain) return g;
+  return g > 1.25 && !V.speaking.has(id) ? g : 1; // WebAudio yoluna geçiş cümle arasında yapılır
 }
 
 // ── Oda ──
@@ -116,7 +135,7 @@ function stop() {
   closeMic(); clearInterval(ticker); clearInterval(meter); ticker = meter = null;
   joined = false; lastPlan = "";
   setSpeaking(S.me.id, false);
-  Object.assign(V, { channelId: null, status: "idle", video: false, screen: false, ptt: false, stats: { peers: {} }, local: {}, blocked: false });
+  Object.assign(V, { channelId: null, status: "idle", video: false, screen: false, ptt: false, clip: null, stats: { peers: {} }, local: {}, blocked: false });
   keepAwake(false); changed();
 }
 
@@ -131,8 +150,10 @@ on("voice_joined", d => {
   if (d.channel_id !== V.channelId) return;
   joined = true; session = d.session;
   for (const id of d.peers) if (!peers.get(id)?.connected) addPeer(id, true); // WebSocket koptu ama ses sürüyorsa bağlantı korunur
-  if (V.video || V.screen) send("voice_state", { video: V.video, screen: V.screen });
-  refreshStatus();
+  V.noclip = !pref("clipAllow"); V.replay = mayReplay() && pref("replay");
+  if (V.video || V.screen || V.noclip || V.replay || V.clip !== null) send("voice_state", { video: V.video, screen: V.screen, noclip: V.noclip, replay: V.replay });
+  if (V.clip === S.me.id || d.peers.includes(V.clip)) send("voice_state", { clip: V.clip });
+  emit("voice:replay"); refreshStatus();
 });
 on("voice", d => {
   if (d.channel_id !== V.channelId || !joined) return;
@@ -206,12 +227,14 @@ const quiet = new Map();
 function setSpeaking(id, speaking) {
   if (V.speaking.has(id) === speaking) return;
   speaking ? V.speaking.add(id) : V.speaking.delete(id);
+  if (!speaking && (levels.get(id)?.gain || 1) > 1 && peers.has(id)) applyVolume(id);
   emit("voice:level", { userId: id, speaking });
 }
 function listen() {
   for (const p of peers.values()) {
     const src = p.pc.getReceivers().find(r => r.track === p.media.mic)?.getSynchronizationSources?.()[0];
-    const loud = src && performance.timeOrigin + performance.now() - src.timestamp < 400 && (src.audioLevel ?? p.stats?.level ?? 0) > .006;
+    const level = src && performance.timeOrigin + performance.now() - src.timestamp < 400 ? src.audioLevel ?? p.stats?.level ?? 0 : 0, loud = level > .006;
+    if (pref("leveling")) { const s = levels.get(p.id) || levels.set(p.id, { gain: 1 }).get(p.id), g = levelGain(s, level, .09); if (Math.abs(g / s.gain - 1) > .01) { s.gain = g; applyVolume(p.id); } }
     if (loud) quiet.set(p.id, 0); else quiet.set(p.id, (quiet.get(p.id) ?? 9) + 1);
     setSpeaking(p.id, quiet.get(p.id) < 3);
   }
@@ -234,12 +257,20 @@ export function setAudio({ muted = V.muted, deaf = V.deaf }) {
   if (V.channelId) send("voice_state", { muted, deaf });
   changed();
 }
+/** Bulunduğum sunucuda "Ne dedi?" serbest mi? */
+export const mayReplay = () => serverOf(channel(V.channelId))?.voice_rules?.replay !== false;
+function setReplay(on) { V.replay = on && mayReplay(); send("voice_state", { replay: V.replay }); emit("voice:replay"); changed(); }
+on("voice", d => { const s = d.channel_id === V.channelId && joined && myState(); if (s && V.replay && !s.replay && !mayReplay()) { V.replay = false; emit("voice:replay", "yasak"); changed(); } });
+/** Klip tamponu tutulan yayın; yayıncı bunu görür. */
+export function setClip(id) { V.clip = id; send("voice_state", { clip: id }); tellWatching(); changed(); }
 export function setPtt(down) { if (V.ptt !== down) { V.ptt = down; transmit(); emit("voice:ptt", down); } }
 
 on("prefs", key => {
-  if (["userVolumes", "outputVolume"].includes(key)) for (const id of peers.keys()) applyVolume(id);
+  if (["userVolumes", "outputVolume", "localMuted", "leveling"].includes(key)) for (const id of peers.keys()) applyVolume(id);
   if (key === "speakerId") rerouteAll();
   if (!V.channelId) return;
+  if (key === "replay") setReplay(pref("replay"));
+  if (key === "clipAllow") { V.noclip = !pref("clipAllow"); send("voice_state", { noclip: V.noclip }); }
   if (["micId", "echo", "noise", "gain"].includes(key)) openMic();
   if (["inputVolume", "sensitivity", "voiceMode", "voiceFilter"].includes(key)) { configure(); transmit(); }
   if (key === "quality") { openMic(); replan(); }

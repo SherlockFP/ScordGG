@@ -1,23 +1,32 @@
 // Ayarlar penceresi, özel durum penceresi ve görsel kırpma. Tercihler anında, profil metni "Kaydet" ile yazılır.
 import * as api from "../api.js";
-import { DEFAULTS, S, channel, channelName, on, pref, setPref } from "../store.js";
-import { $, add, ago, avatar, busy, button, confirmBox, copy, field, fileSize, fill, h, icon, iconButton, modal, oops, pickFile, range, segmented, select, serverIcon, spinner, statusName, toast, toggle } from "../ui.js";
+import { DEFAULTS, S, channel, channelName, focusHour, on, pref, setPref } from "../store.js";
+import { $, add, ago, avatar, busy, button, confirmBox, copy, field, fileSize, fill, h, icon, iconButton, modal, oops, pickFile, range, segmented, select, serverIcon, spinner, statusName, timeOf, toast, toggle } from "../ui.js";
 import { emojiNode, format } from "../format.js";
 import { fold, pickEmoji } from "../emoji.js";
+import { slide, spot } from "../motion.js";
 import { confetti, scene } from "../art.js";
 import { messageEl } from "./message.js";
 import { play } from "../sfx.js";
 import { SHORTCUTS } from "../switcher.js";
-import { PRESETS as MORE, THEMES, isLight } from "../theme.js";
-import { LOOK, activeTheme, allThemes, focusMode, setFocusMode } from "../look.js";
-import { importTheme, miniTheme, removeTheme, shareTheme, themeEditor, useTheme } from "./theme-studio.js";
+import { forgetAuto, liteOn } from "../perf.js";
+import { LOOK, allThemes, applyPrefs, focusMode, setFocusMode, tryTheme } from "../look.js";
+import { useTheme } from "./theme-studio.js";
+import { themePicker } from "./theme-picker.js";
 import { uploadImage } from "./server-modals.js";
 import { levelValue, levels, pickLevel } from "./notify-level.js";
 import { threshold } from "../voice/tune.js";
+import { FILTERS } from "../voice/effects.js";
+import { playTake, treat } from "../voice/take.js";
+import { duckOptions } from "../voice/duck.js";
+import { micCheck } from "../voice/stage.js";
+import { HOTKEYS, comboOf, conflict, hotkey, keysOf, setHotkey } from "../hotkeys.js";
 import { captureShape } from "../voice/engine.js";
 import { cameraOptions, screenOptions } from "../voice/share.js";
 import { isSiteAdmin, siteAdmin } from "./site-admin.js";
 import { sohbet } from "./settings-chat.js";
+import { NAV, SECTIONS } from "./settings-nav.js";
+import { focusHours } from "../lazy.js";
 
 const ACCENTS = ["#6366f1", "#8b5cf6", "#e5679a", "#ef5350", "#ff7a59", "#f5a524", "#7fb83d", "#2fbfa7", "#45c4d6", "#4ea8f5"];
 const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
@@ -27,20 +36,15 @@ const INDEX = [
   ["hesap", "Kullanıcı adı"], ["hesap", "Parola", "şifre değiştir"], ["hesap", "Açık oturumlar", "cihaz çıkış güvenlik"], ["hesap", "Dosya alanı", "kota depolama yer yükleme"], ["hesap", "Hesabı sil", "kapat kaldır"],
   ["profil", "Profil fotoğrafı", "avatar resim"], ["profil", "Kapak görseli", "banner arka plan"], ["profil", "Profil rengi", "vurgu"], ["profil", "Görünen ad", "isim"], ["profil", "Zamirler"], ["profil", "Hakkında", "biyografi bio"], ["profil", "Doğum günü", "yaş tarih"],
   ["gizlilik", "Sana kim yazabilir?", "dm özel mesaj istek"], ["gizlilik", "Sana kim istek gönderebilir?", "arkadaşlık isteği"], ["gizlilik", "Çevrimiçi durumu", "görünmez boşta rahatsız etme"], ["gizlilik", "Okundu bilgisi", "görüldü mavi tik"], ["gizlilik", "Özel durum", "emoji etkinlik oynuyor"], ["gizlilik", "Engellenenler", "blok"],
-  ["gorunum", "Tema", "karanlık açık gece gün okyanus orman renk safir zümrüt özel stüdyo palet"], ["gorunum", "Otomatik tema", "sistem saat gündüz gece"], ["gorunum", "Kodla ekle", "tema paylaş kod içe aktar"], ["gorunum", "Sohbet görünümü", "balon baloncuk klasik düz mesaj tasarımı"], ["gorunum", "Emoji boyutu", "büyük küçük"], ["gorunum", "Yazı tipi", "font"], ["gorunum", "Arka plan görseli", "duvar kağıdı resim bulanık"], ["gorunum", "Kanal arka planlarını göster", "duvar kağıdı"], ["gorunum", "Arayüz ölçeği", "yakınlaştır zoom büyüt"], ["gorunum", "Yüksek kontrast", "erişilebilirlik okunur"], ["gorunum", "Odak modu", "gizle sade"], ["gorunum", "Yayıncı modu", "gizle bulanık davet streamer"], ["gorunum", "Vurgu rengi", "accent renk"], ["gorunum", "Yoğunluk", "sıkı rahat kompakt"], ["gorunum", "Yazı boyutu", "font punto büyük"], ["gorunum", "Sohbet zemini", "arka plan desen noktalı aurora yıldız hareketli"], ["gorunum", "Hareket", "animasyon azalt"],
+  ["gorunum", "Tema", "karanlık açık gece gün okyanus orman renk safir zümrüt özel stüdyo palet karakterli boğaz çay kaset terminal defter kapadokya piksel kar çini uzay lunapark gazete favori rastgele"], ["gorunum", "Otomatik tema", "sistem saat gündüz gece"], ["gorunum", "Kodla ekle", "tema paylaş kod içe aktar"], ["gorunum", "Sohbet görünümü", "balon baloncuk klasik düz mesaj tasarımı"], ["gorunum", "Emoji boyutu", "büyük küçük"], ["gorunum", "Yazı tipi", "font"], ["gorunum", "Arka plan görseli", "duvar kağıdı resim bulanık"], ["gorunum", "Kanal arka planlarını göster", "duvar kağıdı"], ["gorunum", "Arayüz ölçeği", "yakınlaştır zoom büyüt"], ["gorunum", "Yüksek kontrast", "erişilebilirlik okunur"], ["gorunum", "Hareket", "animasyon azalt"], ["gorunum", "Performans modu", "hız kasma fps yavaş donma oyun"], ["gorunum", "Kare ve bellek sayacı", "fps ram performans"], ["gorunum", "Odak modu", "gizle sade"], ["gorunum", "Yayıncı modu", "gizle bulanık davet streamer"], ["gorunum", "Vurgu rengi", "accent renk"], ["gorunum", "Yoğunluk", "sıkı rahat kompakt"], ["gorunum", "Yazı boyutu", "font punto büyük"], ["gorunum", "Sohbet zemini", "arka plan desen noktalı aurora yıldız hareketli"], ["gorunum", "Hareket", "animasyon azalt"],
   ["gorunum", "Enter ile gönder", "klavye mesaj"], ["gorunum", "24 saatlik saat", "zaman biçimi"], ["gorunum", "Fotoğrafları küçülterek gönder", "resim kalite boyut internet veri"], ["gorunum", "Bağlantı önizlemeleri", "youtube gömülü embed"], ["gorunum", "Seviye ve XP", "puan"],
   ["ses", "Mikrofon", "giriş aygıt"], ["ses", "Hoparlör", "kulaklık çıkış aygıt"], ["ses", "Mikrofon düzeyi", "ses yüksekliği"], ["ses", "Çıkış düzeyi", "ses yüksekliği"], ["ses", "Kendini dinle", "mikrofon testi deneme"],
-  ["ses", "Konuşma biçimi", "bas konuş ptt ses algılama tuş"], ["ses", "Ses eşiği", "hassasiyet"], ["ses", "Gürültü engelleme"], ["ses", "Yankı giderme"], ["ses", "Otomatik kazanç"], ["ses", "Ses kalitesi", "bit hızı müzik"], ["ses", "Gecikme", "ping tampon"], ["ses", "Kamera", "görüntü video"], ["ses", "Ses filtresi", "bas boost radyo efekt"], ["ses", "Kamera görüntüsü", "4k 1080p fps kalite çözünürlük"], ["ses", "Ekran paylaşımı", "fps yayın akıcılık 60 120 144 240 300 4k 1440p 1080p kalite çözünürlük bit hızı sistem sesi netlik"], ["ses", "Küçük önizleme", "yayın kamera kendi"],
-  ["bildirim", "Masaüstü bildirimleri", "izin"], ["bildirim", "Uygulama sesleri", "bildirim efekt ses panosu"], ["bildirim", "Ses yüksekliği"], ["bildirim", "Özel mesajlar"], ["bildirim", "Bahsetmeler ve yanıtlar", "mention"], ["bildirim", "Arkadaşlık", "istek el salla"], ["bildirim", "Sohbete özel bildirimler", "sustur sessiz kanal sunucu bahsetme"],
-  ["sohbet", "İfadeleri emojiye çevir", "gülücük smiley"], ["sohbet", "Görsel bağlantılarını kendiliğinden aç", "resim link"], ["sohbet", "Çeviri", "dil google ingilizce türkçe yazarken çevir"],
-  ["kisayol", "Tek tuşla mikrofon ve ses", "m v kısayol"], ["kisayol", "Klavye kısayolları", "tuş"], ["hakkinda", "Hakkında", "lisans sürüm bağlantı ping"],
+  ["ses", "Konuşma biçimi", "bas konuş ptt ses algılama tuş"], ["ses", "Ses eşiği", "hassasiyet"], ["ses", "Gürültü engelleme"], ["ses", "Yankı giderme"], ["ses", "Otomatik kazanç"], ["ses", "Ses kalitesi", "bit hızı müzik"], ["ses", "Gecikme", "ping tampon"], ["ses", "Kamera", "görüntü video"], ["ses", "Ses filtresi", "bas boost radyo efekt ses değiştirici kalın ince robot yankı telefon fısıltı"], ["ses", "Mikrofon kontrolü", "deneme kayıt ses gelmiyor"], ["ses", "Ses dengeleme", "yükselt kıs eşitle bağıran kısık"], ["ses", "Ne dedi?", "tekrar son 15 saniye geri sar"], ["ses", "Biri konuşurken müziği ve videoyu kıs", "müzik botu izleme ducking"], ["ses", "Yayınımdan klip alınabilsin", "klip"], ["ses", "Kamera görüntüsü", "4k 1080p fps kalite çözünürlük"], ["ses", "Ekran paylaşımı", "fps yayın akıcılık 60 120 144 240 300 4k 1440p 1080p kalite çözünürlük bit hızı sistem sesi netlik"], ["ses", "Küçük önizleme", "yayın kamera kendi"],
+  ["bildirim", "Masaüstü bildirimleri", "izin"], ["bildirim", "Uygulama sesleri", "bildirim efekt ses panosu"], ["bildirim", "Ses yüksekliği"], ["bildirim", "Özel mesajlar"], ["bildirim", "Bahsetmeler ve yanıtlar", "mention"], ["bildirim", "Arkadaşlık", "istek el salla"], ["bildirim", "Odak saati", "rahatsız etme süre pomodoro sessiz"], ["bildirim", "Kaçırdıkların özeti", "yokken okunmamış"], ["bildirim", "Sohbete özel bildirimler", "sustur sessiz kanal sunucu bahsetme"],
+  ["sohbet", "Göndermeyi geri al", "gönder sil iptal"], ["sohbet", "Biçim çubuğu", "kalın italik"], ["sohbet", "Akıllı yapıştırma", "kod tablo excel dosya"], ["sohbet", "Taslakları cihazlarımda eşitle", "yarım mesaj"], ["sohbet", "Metin kısayolları", "snippet hazır yanıt şablon"], ["sohbet", "Çift tıklayınca tepki ver", "kalp favori emoji"], ["sohbet", "Kaydırarak yanıtla", "dokunmatik"], ["sohbet", "Sık kullandıklarım menülerde başta", "sağ tık"], ["sohbet", "İfadeleri emojiye çevir", "gülücük smiley"], ["sohbet", "Görsel bağlantılarını kendiliğinden aç", "resim link"], ["sohbet", "Çeviri", "dil google ingilizce türkçe yazarken çevir"],
+  ["kisayol", "Tek tuşla mikrofon ve ses", "m v kısayol"], ["kisayol", "Ses kısayolları", "tuş değiştir bas konuş mikrofon sağırlaştır klip ne dedi"], ["kisayol", "Klavye kısayolları", "tuş"], ["hakkinda", "Hakkında", "lisans sürüm bağlantı ping"],
 ];
-const NAV = [
-  ["Hesap", [["hesap", "Hesabım", "user"], ["profil", "Profil", "pencil"], ["gizlilik", "Gizlilik", "shield"]]],
-  ["Uygulama", [["gorunum", "Görünüm", "palette"], ["sohbet", "Sohbet ve çeviri", "message-circle"], ["ses", "Ses ve görüntü", "mic"], ["bildirim", "Bildirimler", "bell"], ["kisayol", "Klavye kısayolları", "keyboard"], ["hakkinda", "Hakkında", "info"], ["site", "Site yönetimi", "crown"]]],
-];
-const names = Object.fromEntries(NAV.flatMap(([, items]) => items));
-export const SECTIONS = NAV.flatMap(([, items]) => items);
+const names = Object.fromEntries(SECTIONS);
 
 // ── Parçalar ──
 const card = (title, hint, ...children) => h("section.set-card", null, title && h("header", null, h("h3", null, title), hint && h("p", null, hint)), children);
@@ -74,7 +78,7 @@ function reveal(e, fn) {
   const t = document.startViewTransition(fn);
   t.ready.catch(() => {}); t.finished.finally(() => root.classList.remove("theme-swap"));
 }
-export const setTheme = (id, e) => reveal(e, () => useTheme(id));
+export const setTheme = (id, e) => reveal(e, () => { tryTheme(null, true); useTheme(id); applyPrefs(); });
 
 // ── Hesabım ──
 function hesap(el) {
@@ -266,21 +270,7 @@ function gorunum(el) {
   };
   drawPreview();
 
-  // Temalar: üç grup tek seçim gibi davranır
-  const themes = h("div.theme-groups"), auto = h("div.col");
-  const own = () => Object.entries(pref("themes")).map(([id, t]) => [`ozel-${id}`, t.name]);
-  const group = (title, list) => list.length > 0 && h("div", null, h("b.set-label", null, title), choices(list.map(([id, n, d]) => [id, n, typeof d === "string" ? d : null, miniTheme(id)]), activeTheme(), (v, e) => setTheme(v, e), title, "themes"));
-  let drawn = "";
-  const drawThemes = () => {
-    const now = activeTheme(), key = JSON.stringify([now, pref("themes")]); if (key === drawn) return; drawn = key;
-    const held = themes.contains(document.activeElement) && document.activeElement.dataset.value;
-    fill(themes, group("Kendi temaların", own()), group("SCORD temaları", THEMES), group("Koyu", MORE.filter(([, , c]) => !isLight(c))), group("Açık", MORE.filter(([, , c]) => isLight(c))),
-      h("div.row.wrap", null, button("Yeni tema", () => themeEditor(), { kind: "primary", icon: "swatch-book" }), now.startsWith("ozel-") && button("Düzenle", () => themeEditor(now), { icon: "pencil" }), button("Paylaş", e => shareTheme(e.currentTarget, now), { icon: "share-2" }), button("Kodla ekle", () => importTheme().catch(oops), { icon: "download" }),
-        now.startsWith("ozel-") && button("Sil", () => removeTheme(now), { kind: "ghost", icon: "trash-2" })));
-    for (const b of themes.querySelectorAll(".choice")) b.tabIndex = b.getAttribute("aria-checked") === "true" ? 0 : -1;
-    for (const g of themes.querySelectorAll(".choices")) if (!g.querySelector('[tabindex="0"]')) g.firstElementChild.tabIndex = 0;
-    if (held) themes.querySelector(`[data-value="${held}"]`)?.focus({ preventScroll: true });
-  };
+  const themes = themePicker(setTheme, () => { const dlg = el.closest("dialog"); dlg.querySelector('[aria-label="Kapat"]').click(); return dlg; }), auto = h("div.col");
   const themeSelect = (key, label) => field(label, select(allThemes(), pref(key), v => setPref(key, v)));
   const clock = (key, label) => field(label, h("input.input", { type: "time", value: pref(key), required: true, onchange: e => { if (e.target.value) setPref(key, e.target.value); } }));
   const drawAuto = () => { const mode = pref("themeAuto"); fill(auto,
@@ -296,9 +286,12 @@ function gorunum(el) {
     w && [range("Perde", w.dim, { min: 70, max: 96, oninput: live("--wall-dim", "%"), onchange: v => setWall({ dim: v }) }), range("Bulanıklık", w.blur, { min: 0, max: 40, unit: " px", oninput: live("--wall-blur", "px"), onchange: v => setWall({ blur: v }) }), toggle("Kenar çubuğunun arkasında da göster", w.all, v => setWall({ all: v }))]); };
 
   const bubble = h("div"), drawBubble = () => fill(bubble, pref("chatStyle") === "balon" && line("Balon biçimi", null, segmented([["yumusak", "Yumuşak"], ["duz", "Düz"], ["cizgili", "Çizgili"]], pref("bubble"), v => setPref("bubble", v), "Balon biçimi")));
-  drawThemes(); drawAuto(); drawWall(); drawBubble();
+  const AUTO_ON = "Kareler yavaşladığı için şu an açık.", AUTO_OFF = "Kareler uzun süre yavaşlarsa kendiliğinden açılır. Şu an kapalı.";
+  const perf = h("div"), PERF = { kapali: "Bütün görsel efektler açık kalır.", acik: "Hareketli zemin, bulanıklık, gölge ve süslemeler durur. Düşük güçlü bilgisayarda ve oyun oynarken rahatlatır." };
+  const drawPerf = () => { const mode = pref("perfMode"); fill(perf, line("Performans modu", PERF[mode] || (liteOn() ? AUTO_ON : AUTO_OFF), segmented([["kapali", "Kapalı"], ["oto", "Otomatik"], ["acik", "Açık"]], mode, v => { if (v === "oto") forgetAuto(); setPref("perfMode", v); }, "Performans modu"))); };
+  drawAuto(); drawWall(); drawBubble(); drawPerf();
   const reset = button("Görünümü sıfırla", e => reveal(e, () => { for (const k of LOOK) setPref(k, DEFAULTS[k]); setFocusMode(false); openSettings("gorunum", true); }), { icon: "refresh-cw", kind: "ghost" });
-  add(el, card("Tema", null, themes),
+  add(el, card("Tema", null, themes.el),
     h("section.set-card", null, auto),
     card("Vurgu rengi", "Düğmelerde, seçimlerde ve bağlantılarda kullanılır.", swatches(pref("accent"), v => setPref("accent", v), { none: "Temanın kendi rengi" })),
     card("Mesajlar", null, preview,
@@ -313,6 +306,7 @@ function gorunum(el) {
       line("Arayüz ölçeği", "Yazılarla birlikte düğme ve boşluklar da büyür.", segmented([80, 90, 100, 110, 125].map(v => [v, `%${v}`]), pref("zoom"), v => setPref("zoom", v), "Arayüz ölçeği")),
       prefToggle("contrast", "Yüksek kontrast", "Kenarlıklar belirginleşir, soluk yazılar güçlenir."),
       line("Hareket", "Azaltılmış seçenekte geçişler, hareketli zemin ve çizim animasyonları durur.", segmented([["tam", "Tam"], ["az", "Azaltılmış"]], pref("motion"), v => setPref("motion", v), "Hareket")),
+      perf, prefToggle("perfMeter", "Kare ve bellek sayacı", "Köşede saniyedeki kareyi ve kullanılan belleği gösterir."),
       toggle("Odak modu", focusMode(), setFocusMode, "Üye listesini gizler, sohbet genişler. Ctrl+Shift+F ile de açılır."),
       prefToggle("focusSide", "Odak modunda kanal listesini de gizle"),
       line("Yayıncı modu", "Kullanıcı adını, davet kodlarını ve davet bağlantılarını bulanıklaştırır. Üzerine gelince görünür.", segmented([["kapali", "Kapalı"], ["yayin", "Yayındayken"], ["acik", "Açık"]], pref("streamer"), v => setPref("streamer", v), "Yayıncı modu"))),
@@ -322,13 +316,14 @@ function gorunum(el) {
       prefToggle("shrink", "Fotoğrafları küçülterek gönder", "Daha hızlı yüklenir, konum bilgisi silinir. Özgün boyutta göndermek için kapat."),
       prefToggle("embeds", "Bağlantı önizlemeleri", "Video ve görsel bağlantıları sohbetin içinde açılır."),
       prefToggle("showXp", "Seviye ve XP", "Profil kartlarında sunucudaki seviyeyi gösterir."), h("div.row.end", null, reset)));
-  return on("prefs me_update", key => {
+  const off = on("prefs me_update perf", key => {
     const k = typeof key === "string" ? key : "";
+    if (!k || k === "perfMode") perf.querySelector("small").textContent = PERF[pref("perfMode")] || (liteOn() ? AUTO_ON : AUTO_OFF);
     if (!k || k === "clock24") drawPreview();
-    if (!k || k.startsWith("theme") || k.startsWith("day")) drawThemes();
-    if (k.startsWith("theme")) drawAuto();
+    if (/^theme(s|Auto|Day|Night)$/.test(k)) drawAuto();
     if (k === "wall") drawWall(); if (k === "chatStyle") drawBubble();
   });
+  return () => { off(); themes.destroy(); };
 }
 
 // ── Ses ve görüntü ──
@@ -368,8 +363,8 @@ function ses(el) {
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: pref("micId") || undefined, noiseSuppression: !music() && pref("noise"), echoCancellation: !music() && pref("echo"), autoGainControl: !music() && pref("gain") } }); } catch (e) { throw mediaError(e); }
     if (dead) return stream.getTracks().forEach(t => t.stop());
-    const ctx = new AudioContext(), src = ctx.createMediaStreamSource(stream), gain = ctx.createGain(), tint = pref("voiceFilter") === "bas" ? new BiquadFilterNode(ctx, { type: "lowshelf", frequency: 200, gain: 15 }) : pref("voiceFilter") === "radyo" ? new BiquadFilterNode(ctx, { type: "bandpass", frequency: 1000, Q: 2 }) : null, an = ctx.createAnalyser(), out = ctx.createMediaStreamDestination(), data = new Float32Array(an.fftSize = 2048);
-    src.connect(gain); gain.connect(an); (tint ? gain.connect(tint) : gain).connect(out);
+    const ctx = new AudioContext(), src = ctx.createMediaStreamSource(stream), gain = ctx.createGain(), an = ctx.createAnalyser(), out = ctx.createMediaStreamDestination(), data = new Float32Array(an.fftSize = 2048);
+    src.connect(gain); gain.connect(an); src.connect(out); // kayıt ham alınır, filtre ve düzey çalınırken gerçek ses yolundan geçirilir
     mic = { stream, ctx, out: out.stream };
     let level = 0, tick = 0;
     const loop = () => {
@@ -385,6 +380,10 @@ function ses(el) {
     };
     loop(); meter.classList.add("on"); paintTest(); devices();
   };
+  /** Son kaydı seçili filtreyle çalar: filtre değişince yeniden konuşmak gerekmez. */
+  let take = null, playing = null;
+  const hearTake = () => { playing?.stop(); playing = playTake(treat(take)); return playing.done; };
+  offs.push(() => playing?.stop());
   const testBtn = button("Mikrofonu dene", busy(async () => mic ? stopMic() : startMic()), { icon: "mic" });
   const hear = button("Kendini dinle", null, { icon: "ear" });
   const paintTest = () => { $("span", testBtn).textContent = mic ? "Denemeyi bitir" : "Mikrofonu dene"; testBtn.setAttribute("aria-pressed", String(!!mic)); };
@@ -398,20 +397,18 @@ function ses(el) {
       for (let s = 5; s > 0 && recorder.state === "recording"; s--) { label.textContent = `Konuş, kaydediliyor: ${s}`; await new Promise(r => setTimeout(r, 1000)); }
       if (recorder.state === "recording") recorder.stop();
       await done; meter.classList.remove("rec"); if (mine) stopMic(); if (dead) return;
-      label.textContent = "Kaydın çalıyor";
-      const url = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType })), audio = new Audio(url);
-      if (pref("speakerId")) await audio.setSinkId?.(pref("speakerId")).catch(() => {});
-      audio.volume = Math.min(1, pref("outputVolume") / 100); offs.push(() => audio.pause());
-      await audio.play(); await new Promise(r => { audio.onended = audio.onpause = audio.onerror = r; }); URL.revokeObjectURL(url);
+      const raw = await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer(), ctx = new AudioContext(), buffer = await ctx.decodeAudioData(raw); ctx.close();
+      take = { pcm: buffer.getChannelData(0), rate: buffer.sampleRate };
+      label.textContent = "Kaydın çalıyor"; await hearTake();
     } finally { label.textContent = "Kendini dinle"; meter.classList.remove("rec"); }
   });
-  offs.push(() => { dead = true; stopMic(); }, on("prefs", key => { if (key === "quality") paintMark(pref("sensitivity")); if (mic && ["micId", "noise", "echo", "gain", "quality", "voiceFilter"].includes(key)) { stopMic(); startMic().catch(oops); } }));
+  offs.push(() => { dead = true; stopMic(); }, on("prefs", key => { if (key === "quality") paintMark(pref("sensitivity")); if (mic && ["micId", "noise", "echo", "gain", "quality"].includes(key)) { stopMic(); startMic().catch(oops); } }));
 
   // Bas konuş tuşu
   const mode = h("div.set-sub");
   const keyBtn = () => {
     const b = button(keyName(pref("pttKey")), () => {
-      const label = $("span", b), end = code => { removeEventListener("keydown", grab, true); b.removeEventListener("blur", cancel); b.classList.remove("listening"); if (code) setPref("pttKey", code); label.textContent = keyName(pref("pttKey")); };
+      const label = $("span", b), end = code => { const no = code && conflict(code.replace(/^(Key|Digit)/, ""), "ptt"); if (no) { toast(no, { kind: "error" }); code = null; } removeEventListener("keydown", grab, true); b.removeEventListener("blur", cancel); b.classList.remove("listening"); if (code) setPref("pttKey", code); label.textContent = keyName(pref("pttKey")); };
       const grab = e => { e.preventDefault(); e.stopPropagation(); end(e.code === "Escape" ? null : e.code); }, cancel = () => end();
       label.textContent = "Bir tuşa bas"; b.classList.add("listening"); addEventListener("keydown", grab, true); b.addEventListener("blur", cancel); offs.push(cancel);
     }, { icon: "keyboard" });
@@ -439,12 +436,14 @@ function ses(el) {
 
   add(el, card("Aygıtlar", null, ask, picks,
       h("div.set-two", null, range("Mikrofon düzeyi", pref("inputVolume"), { max: 300, onchange: v => setPref("inputVolume", v), oninput: v => { volume = v; } }), range("Çıkış düzeyi", pref("outputVolume"), { max: 200, onchange: v => setPref("outputVolume", v) })),
-      h("div.meter-box", null, meter, state, h("div.row", null, testBtn, hear))),
+      h("div.meter-box", null, meter, state, h("div.row", null, testBtn, hear, button("Mikrofon kontrolü", () => micCheck().catch(oops), { icon: "circle-check" })))),
+    card("Karşıdan gelen sesler", "Yalnızca senin duyduğunu değiştirir.", prefToggle("leveling", "Ses dengeleme", "Bağıranı kısar, kısık konuşanı yükseltir. Kişiye özel ses düzeyin üstüne uygulanır. Yükseltilen kişinin sesi yaklaşık 20 ms geç gelir."),
+      prefToggle("replay", "Ne dedi?", `Başkalarının son 15 saniyesi yalnızca belleğinde durur, ${hotkey("replay") ? keysOf(hotkey("replay")).join(" ") + " ile" : "sahnedeki düğmeyle"} yeniden dinlersin. Odadakiler sende açık olduğunu görür.`), duckOptions()),
     card("Konuşma biçimi", null, choices([["ses", "Ses algılama", "Konuşmaya başlayınca kendiliğinden iletir."], ["ptt", "Bas konuş", "Yalnızca tuşa basılıyken iletir."]], pref("voiceMode"), v => { setPref("voiceMode", v); drawMode(); }, "Konuşma biçimi", "two"), mode),
     card("Ses işleme", "Stüdyo mikrofonu ya da müzik için hepsini kapatmayı dene.", prefToggle("noise", "Gürültü engelleme", "Klavye, fan ve sokak sesini azaltır."), prefToggle("echo", "Yankı giderme", "Hoparlör kullanıyorsan açık kalsın."), prefToggle("gain", "Otomatik kazanç", "Uzaklaşınca sesini kendiliğinden yükseltir.")),
     card("Ses kalitesi", "Her konuşmacı için, senden çıkan sese uygulanır.", choices([["dusuk", "Veri tasarrufu", "32 kbps. Mobil veri ve zayıf bağlantı için."], ["yuksek", "Yüksek", "Kanalın kalitesinde, net konuşma. Çoğu kişi için doğru seçim."], ["muzik", "Müzik", "256 kbps'ye kadar, ses işleme ve eşik kapalı. Enstrüman ve yayın için."]], pref("quality"), v => setPref("quality", v), "Ses kalitesi", "three")),
     card("Gecikme", "Düşük gecikme daha canlı bir sohbet, büyük tampon daha az kesinti demektir.", choices([["dusuk", "En düşük", "Ses gelir gelmez çalınır. Bağlantı bozulursa tampon kendiliğinden büyür."], ["dengeli", "Dengeli", "Yaklaşık 60 ms tampon. Kablosuz ağlarda küçük takılmaları gizler."], ["kararli", "Kararlı", "Yaklaşık 150 ms tampon. Sesin sık kesiliyorsa bunu seç."]], pref("latency"), v => setPref("latency", v), "Gecikme", "three")),
-    card("Ses filtresi", "Karşıdakilerin duyduğu sese uygulanır. \"Kendini dinle\" ile deneyebilirsin.", choices([["yok", "Normal", "Sesin olduğu gibi gider."], ["bas", "Bas güçlendirme", "Kalın sesleri 15 dB yükseltir."], ["radyo", "Lo-Fi radyo", "Telsizden konuşuyormuşsun gibi."]], pref("voiceFilter"), v => setPref("voiceFilter", v), "Ses filtresi", "three")),
+    card("Ses filtresi", "Karşıdakilerin duyduğu sese uygulanır. \"Kendini dinle\" ile deneyebilirsin.", choices(FILTERS, pref("voiceFilter"), v => { setPref("voiceFilter", v); if (take) hearTake(); }, "Ses filtresi", "three"), h("small", null, "Bir kez \"Kendini dinle\" dersen, seçtiğin her filtre o kayıtla hemen çalar. Kalın ve ince ses yaklaşık 13 ms gecikme ekler.")),
     card("Kamera görüntüsü", "Kameran seçtiğini desteklemiyorsa en yakın değere iner. Açık kameraya hemen uygulanır.", h("div.cam-row", null, view, h("div.col.grow", null, camPick, camBtn)), cameraOptions(), prefToggle("camQuick", "Kamerayı sormadan aç", "Kamera düğmesi önizleme penceresini atlar.")),
     card("Ekran paylaşımı", "Süren yayına da hemen uygulanır.", screenOptions(), prefToggle("screenQuick", "Yayını sormadan başlat", "Paylaş düğmesi seçenek penceresini atlar, doğrudan kaynak seçimine geçer."), prefToggle("selfPreview", "Küçük önizleme", "Yayındayken ya da kameran açıkken başka sayfaya geçince kendi görüntün köşede durur.")));
   return () => offs.forEach(f => f());
@@ -464,20 +463,37 @@ function bildirim(el) {
     const rows = ids.map(id => { const s = S.servers.get(id), c = !s && channel(id); return s ? [id, s.name, "Sunucu", serverIcon(s, 38)] : c && [id, c.server_id ? c.name : channelName(c), c.server_id ? S.servers.get(c.server_id).name : "Özel mesaj", h("span.set-icon", null, icon(c.kind === "voice" ? "volume-2" : c.server_id ? "hash" : "message-circle", 19))]; }).filter(Boolean);
     fill(muted, rows.length ? rows.map(([id, name, sub, art]) => { const pick = select(levels(id), levelValue(id), v => pickLevel(id, v)); pick.setAttribute("aria-label", `${name} bildirimleri`); return h("div.set-item", null, art, h("div.grow", null, h("b.ellipsis", null, name), h("small.ellipsis", null, sub)), h("div.set-level", null, pick)); }) : h("p.muted", null, "Bir sohbetin, kanalın ya da sunucunun menüsünden Bildirimler'i seçersen burada listelenir."));
   };
-  drawDesk(); drawMuted();
+  const hours = h("div"), drawHours = () => { const f = focusHour(); fill(hours, line("Odak saati", f ? `${timeOf(f.until)} saatine kadar açık.` : "Bir süre sessizlik; seçtiğin kişi ve sunucular yine haber verir, süre dolunca kendiliğinden biter.", button(f ? "Değiştir" : "Başlat", () => focusHours(), { icon: "moon-star" }))); };
+  drawDesk(); drawMuted(); drawHours();
   const vol = range("Ses yüksekliği", pref("soundVolume"), { onchange: v => { setPref("soundVolume", v); play("message"); } });
   const sound = h("div.set-sub", { inert: !pref("sounds") }, vol, h("div.row", null, [["message", "Mesaj"], ["mention", "Bahsetme"], ["call", "Arama"]].map(([id, l]) => button(l, () => play(id), { icon: "play", kind: "small" }))));
   add(el, card(null, null, desk, toggle("Uygulama sesleri", pref("sounds"), v => { setPref("sounds", v); sound.inert = !v; }, "Bildirim, arama, mikrofon ve ses panosu efektleri."), sound),
     card("Neler için haber verilsin?", "Tek bir sohbet, kanal ya da sunucu için ayrı seçim de yapabilirsin.", prefToggle("notifyDm", "Özel mesajlar", "Birebir ve grup sohbetleri."), prefToggle("notifyMention", "Bahsetmeler ve yanıtlar", "Biri adını yazdığında ya da mesajını yanıtladığında."), prefToggle("notifyFriends", "Arkadaşlık", "İstekler, kabuller ve el sallamalar.")),
+    card("Yokken ve odaklanırken", null, hours,
+      line("Kaçırdıkların özeti", "Bu kadar uzak kalınca döndüğünde ne olduğunu kısaca söyler. Ctrl+K ile her zaman açabilirsin.", h("div.set-level", null, (() => { const s = select([[0, "Önerme"], [1, "1 saat"], [3, "3 saat"], [8, "8 saat"], [24, "1 gün"]], pref("catchupAfter"), v => setPref("catchupAfter", +v)); s.ariaLabel = "Özet önerme süresi"; return s; })()))),
     card("Sohbete özel bildirimler", null, muted));
-  const offs = [on("prefs", k => k === "notify" && drawMuted()), on("server_remove channel_delete", drawMuted)];
+  const offs = [on("me_update", drawHours), on("prefs", k => k === "notify" && drawMuted()), on("server_remove channel_delete", drawMuted)];
   return () => offs.forEach(f => f());
 }
 
 // ── Kısayollar ve hakkında ──
 function kisayol(el) {
   add(el, card(null, null, prefToggle("voiceKeys", "Tek tuşla mikrofon ve ses", "Yazı kutusunda değilken M mikrofonu açıp kapatır, V sese katılır ya da ayrılır. Açıkken bu iki harfle yazmaya başlamak için önce kutuya tıkla.")));
-  add(el, SHORTCUTS.map(([title, list]) => card(title, null, h("dl.keys", null, list.map(([keys, text]) => h("div", null, h("dt", null, text), h("dd", null, keys.map(k => h("kbd", null, k === "PTT" ? keyName(pref("pttKey")) : k)))))))));
+  const rows = h("div.hk-rows"), list = h("div.hk-list"), note = h("p.set-error", { role: "alert" });
+  const drawRows = () => { drawList(); fill(rows, Object.entries(HOTKEYS).map(([id, [label, first]]) => {
+    const now = hotkey(id), b = h("button.btn.hk", { type: "button", "aria-label": `${label}: ${now ? keysOf(now).join(" ") : "kapalı"}, değiştir` }, now ? keysOf(now).map(k => h("kbd", null, k)) : h("span", null, "Kapalı"));
+    b.onclick = () => {
+      note.textContent = ""; fill(b, h("span", null, "Tuşlara bas")); b.classList.add("listening");
+      const end = () => { removeEventListener("keydown", grab, true); b.onblur = null; if (b.isConnected) { drawRows(); rows.querySelectorAll(".hk")[Object.keys(HOTKEYS).indexOf(id)].focus(); } };
+      const grab = e => { e.preventDefault(); e.stopPropagation(); if (e.key === "Escape") return end(); const combo = comboOf(e); if (!combo) return; const no = conflict(combo, id); if (no) note.textContent = `${keysOf(combo).join(" ")}: ${no}`; else setHotkey(id, combo === first ? null : combo); end(); };
+      addEventListener("keydown", grab, true); b.onblur = () => { removeEventListener("keydown", grab, true); drawRows(); };
+    };
+    return h("div.set-line", null, h("div.grow", null, h("b", null, label)), b, now !== first && iconButton("undo-2", `${label}: varsayılana dön (${keysOf(first).join(" ")})`, () => { const no = conflict(first, id); note.textContent = no || ""; if (!no) { setHotkey(id, null); drawRows(); } }, { class: "small" }), now && iconButton("x", `${label} kısayolunu kapat`, () => { note.textContent = ""; setHotkey(id, ""); drawRows(); }, { class: "small" }));
+  })); };
+  const drawList = () => fill(list, SHORTCUTS.map(([title, keys]) => card(title, null, h("dl.keys", null, keys.map(([keys, text]) => h("div", null, h("dt", null, text), h("dd", null, keys.flatMap(k => k.startsWith("HK:") ? hotkey(k.slice(3)) ? keysOf(hotkey(k.slice(3))) : "Kapalı" : k).map(k => h("kbd", null, k === "PTT" ? keyName(pref("pttKey")) : k)))))))));
+  drawRows();
+  add(el, card("Ses kısayolları", "Değiştirmek için üstüne bas, sonra yeni tuşlara bas. SCORD ya da mini pencere öndeyken çalışır.", rows, note, h("small", null, "Bas konuş tuşu Ses ve görüntü bölümünde, konuşma biçiminin altındadır.")));
+  add(el, list);
 }
 function hakkinda(el) {
   const ping = h("b"), draw = () => { ping.textContent = S.ping === null ? "Bağlı değil" : `${S.ping} ms`; };
@@ -507,7 +523,9 @@ export function openSettings(section, again = false) {
       cleanup?.(); current = id; title.textContent = names[id];
       const page = h("div.set-page", { class: again ? "" : "enter" }); fill(body, page); scroll.scrollTop = 0;
       cleanup = RENDER[id](page, mark) || null;
+      const from = spot(nav.querySelector("[aria-current]"), "::after");
       for (const [k, b] of Object.entries(links)) k === id ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+      slide(from, links[id], "::after");
     }
     if (find) jump(find);
   };

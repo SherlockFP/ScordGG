@@ -19,7 +19,9 @@ export function connect() {
     if (stopped) return;
     if (was) emit("offline");
     if (e.code === 4001 && !was) return emit("unauthorized");
-    reconnectTimer = setTimeout(connect, Math.min(15000, 500 * 2 ** retry++) * (0.7 + Math.random() * 0.6));
+    const wait = Math.min(15000, 500 * 2 ** retry++) * (0.7 + Math.random() * 0.6);
+    S.retryAt = Date.now() + wait; emit("retry"); // ses paneli geri sayar
+    reconnectTimer = setTimeout(connect, wait);
   };
 }
 /** Kullanıcı isteyince: açık bağlantıyı bırakıp hemen yenisini kurar. */
@@ -62,7 +64,7 @@ const reducers = {
     d.dms.forEach(c => c.members.forEach(putUser));
     S.voice = new Map(Object.entries(d.voice).map(([k, v]) => [+k, v]));
     S.voice.forEach(v => v.forEach(s => putUser(s.user)));
-    S.members.clear(); S.unseen = d.unseen; S.saved = new Set(d.saved); S.reminders = d.reminders; S.scheduled = d.scheduled; S.online = true; away = false; retry = missed = 0;
+    S.members.clear(); S.unseen = d.unseen; S.saved = new Set(d.saved); S.reminders = d.reminders; S.scheduled = d.scheduled; S.drafts = d.drafts || []; S.online = true; away = false; retry = missed = 0;
     clearTimeout(readyTimer); clearInterval(pingTimer); pingTimer = setInterval(ping, 5000); ping();
   },
   pong(d) { missed = 0; S.ping = Math.round(performance.now() - d); },

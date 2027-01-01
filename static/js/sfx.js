@@ -2,7 +2,7 @@
 import { S, on, pref } from "./store.js";
 import { ac } from "./voice/ctx.js";
 
-let bus, hiss;
+let bus, hiss, target = null; // target: ses panosunda çalınan sesin kendi düzeyi
 function output() {
   const ctx = ac();
   if (!bus) {
@@ -19,7 +19,7 @@ function output() {
 function shape(ctx, node, at, len, gain, attack) {
   const g = new GainNode(ctx, { gain: 0 });
   g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(gain, at + attack); g.gain.exponentialRampToValueAtTime(.0001, at + len);
-  node.connect(g).connect(bus);
+  node.connect(g).connect(target || bus);
 }
 function tone(freq, { at = 0, len = .2, to, type = "sine", gain = .3, attack = .006, wobble, detune = 0 } = {}) {
   const ctx = output(), t = ctx.currentTime + at + .01, o = new OscillatorNode(ctx, { type, frequency: freq, detune });
@@ -36,7 +36,23 @@ function noise({ at = 0, len = .2, freq = 1000, to, q = 1, type = "bandpass", ga
   n.start(t, Math.random()); n.stop(t + len + .02);
 }
 /** Tahta çubuk tınısı: temel + dördüncü harmonik. */
-const mallet = (freq, at, gain = .28, len = .45) => { tone(freq, { at, len, gain }); tone(freq * 4, { at, len: len * .25, gain: gain * .25 }); };
+const wood = (freq, at, gain, len) => { tone(freq, { at, len, gain }); tone(freq * 4, { at, len: len * .25, gain: gain * .25 }); };
+/** Karakterli temanın çalgısı. Ezgi değişmez, yalnızca tınısı: hangi olay olduğu yine tanınır. */
+const VOICES = {
+  bogaz: (f, at, g, len) => { tone(f / 2, { at, len: len * 1.5, gain: g, attack: .03 }); tone(f, { at, len: len * 1.2, gain: g * .4, attack: .02, wobble: [5, 3] }); noise({ at, len: len * 1.6, freq: 500, to: 260, q: .5, gain: g * .18, attack: .08 }); },
+  cay: (f, at, g, len) => { for (const [k, v] of [[1, .7], [2.76, .5], [5.4, .22]]) tone(f * k, { at, len: len * 1.5 / Math.sqrt(k), gain: g * v, attack: .001 }); },
+  kaset: (f, at, g, len) => { for (const d of [-9, 9]) tone(f, { at, len, gain: g * .36, type: "triangle", detune: d, wobble: [6, 5] }); tone(f / 2, { at, len, gain: g * .5, type: "triangle" }); },
+  terminal: (f, at, g, len) => { tone(f, { at, len: Math.min(.09, len), gain: g * .32, type: "square", attack: .001 }); noise({ at, len: .018, freq: 3200, gain: g * .5 }); },
+  defter: (f, at, g, len) => { noise({ at, len: .07, freq: 2600, to: 4200, q: .8, gain: g * .45, attack: .012 }); tone(f, { at, len: len * .6, gain: g * .75, type: "triangle", attack: .004 }); },
+  kapadokya: (f, at, g, len) => { tone(f, { at, len: len * 1.4, gain: g * .8, attack: .05, wobble: [4.5, 6] }); noise({ at, len: len * 1.1, freq: f * 2, q: 6, gain: g * .5, attack: .05 }); },
+  piksel: (f, at, g, len) => { tone(f, { at, len: Math.min(.06, len), gain: g * .3, type: "square", attack: .001 }); tone(f * 1.5, { at: at + .045, len: len * .6, gain: g * .26, type: "square", attack: .001 }); },
+  kartanesi: (f, at, g, len) => { tone(f * 2, { at, len: len * 1.6, gain: g * .55, attack: .002 }); tone(f * 6.02, { at, len: len * .7, gain: g * .18, attack: .001 }); tone(f * 4, { at: at + .05, len, gain: g * .16, attack: .002 }); },
+  cini: (f, at, g, len) => { for (const [k, v] of [[1, .6], [2, .34], [3, .2], [4, .1]]) tone(f * k, { at, len: len * 1.3 / k ** .6, gain: g * v, type: "triangle", attack: .001 }); tone(f, { at: at + .07, len: len * .8, gain: g * .3, type: "triangle", attack: .001 }); },
+  uzay: (f, at, g, len) => [1, .45, .2].forEach((v, i) => tone(f, { at: at + i * .13, len: len * 1.2, gain: g * v * .8, attack: .01, wobble: [9, f * .012] })),
+  lunapark: (f, at, g, len) => { tone(f, { at, len, gain: g * .42, type: "triangle", attack: .02, wobble: [7, 7] }); tone(f * 2, { at, len, gain: g * .34, attack: .02 }); tone(f * 3, { at, len: len * .5, gain: g * .1, attack: .01 }); },
+  gazete: (f, at, g, len) => { noise({ at, len: .035, freq: 1900, q: 1.2, gain: g * 1.3, attack: .001 }); noise({ at: at + .03, len: .03, freq: 700, gain: g * .8 }); tone(f * 2, { at, len: len * .9, gain: g * .28, attack: .001 }); },
+};
+const mallet = (freq, at, gain = .28, len = .45) => (VOICES[document.documentElement.dataset.sound] || wood)(freq, at, gain, len);
 const kick = at => tone(150, { at, len: .3, to: 42, gain: .9, attack: .002 });
 const snare = at => { noise({ at, len: .16, freq: 2200, q: .6, gain: .5 }); tone(190, { at, len: .1, gain: .3, type: "triangle" }); };
 
@@ -81,4 +97,22 @@ const BOARD = {
   roket: ["Roket", "rocket", () => { noise({ len: 1.7, freq: 180, to: 4200, q: .8, gain: .55, attack: .5 }); tone(70, { len: 1.7, to: 520, type: "sawtooth", gain: .1, attack: .4 }); }],
 };
 export const SOUNDBOARD = Object.entries(BOARD).map(([id, [label, icon]]) => ({ id, label, icon }));
-export function playSound(id) { if (pref("sounds") && pref("soundVolume")) BOARD[id]?.[2](); }
+/** Ses panosundaki bir sesin bendeki düzeyi (0-100). */
+export const soundLevel = id => pref("soundLevels")[id] ?? 100;
+const files = new Map(); // adres → çözülmüş ses; en son kullanılan 30 tanesi
+async function decoded(url) {
+  const kept = files.get(url) || fetch(url).then(r => { if (!r.ok) throw new Error("Ses dosyasına ulaşılamadı."); return r.arrayBuffer(); }).then(b => ac().decodeAudioData(b));
+  files.delete(url); files.set(url, kept); kept.catch(() => files.delete(url));
+  if (files.size > 30) files.delete(files.keys().next().value);
+  return kept;
+}
+/** Ses panosundan çalar. url verilirse yüklenmiş sestir ve en çok 10 saniye sürer. */
+export async function playSound(id, url) {
+  const level = soundLevel(id) / 100 * pref("boardVolume") / 100;
+  if (!pref("sounds") || !pref("soundVolume") || !level || !url && !BOARD[id]) return;
+  const buffer = url && await decoded(url), ctx = output(), mix = new GainNode(ctx, { gain: level ** 1.5 });
+  mix.connect(bus);
+  if (!buffer) { target = mix; try { BOARD[id][2](); } finally { target = null; } return; }
+  const src = new AudioBufferSourceNode(ctx, { buffer });
+  src.connect(mix); src.start(0, 0, 10);
+}

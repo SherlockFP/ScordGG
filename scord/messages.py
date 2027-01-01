@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from . import automod, community, core, db, hub, progress, social, storage, views
+from . import automod, community, core, db, drafts, hub, progress, social, storage, views
 from .core import ATTACH, MANAGE_MESSAGES, MENTION_ALL, SEND, Me, fail, limit, new_id, now, text
 from .ws import on
 
@@ -212,6 +212,7 @@ class NewMessage(BaseModel):
     attachments: list[Attachment] = Field([], max_length=10)
     nonce: str | int | None = None
     voice: Voice | None = None
+    draft: bool = False  # yazma kutusundan gidiyor: bekleyen taslağı da bitirir
 
 
 def _attachments(items: list[Attachment], uid: int, kinds) -> list[dict]:
@@ -234,6 +235,8 @@ async def send(channel_id: int, body: NewMessage, me: Me):
         fail(422, "Gönderilen bilgi eksik ya da hatalı.")
     key = f"{me['id']}:{channel_id}:{body.nonce}"
     if body.nonce and (saved := db.one("SELECT m.* FROM sent s JOIN messages m ON m.id=s.message_id WHERE s.key=?", key)):
+        if body.draft:
+            drafts.drop(me["id"], channel_id, body.thread_id)
         return views.message(saved)  # yanıtı yolda kaybolan isteğin tekrarı
     ch, p = gate(channel_id, me["id"], content)
     if body.attachments and not p & ATTACH:
@@ -243,6 +246,8 @@ async def send(channel_id: int, body: NewMessage, me: Me):
                  files, body.reply_to, body.thread_id, body.nonce)
     if body.nonce:
         db.run("INSERT OR REPLACE INTO sent VALUES(?,?)", key, msg["id"])
+    if body.draft:
+        drafts.drop(me["id"], ch["id"], body.thread_id)
     return msg
 
 

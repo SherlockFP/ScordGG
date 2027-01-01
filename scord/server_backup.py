@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from . import automod, db, hub, messages, servers, views
 from .automod import Rules
 from .core import ALL_PERMS, DEFAULT_PERMS, Me, audit, color, fail, id_at, limit, new_id, now, text
-from .looks import Look
+from .looks import Look, Theme, save_theme
 from .social import Id
 
 api = APIRouter(prefix="/api")
@@ -40,7 +40,7 @@ async def export(server_id: Id, me: Me):
     chans = db.rows("SELECT * FROM channels WHERE server_id=? ORDER BY position, id", server_id)
     keep = ("id", "kind", "name", "topic", "category", "slowmode", "bitrate", "view_roles", "send_roles", "expire", "background")
     names = {r["user_id"]: r["username"] for r in db.rows("SELECT m.user_id, u.username FROM members m JOIN users u ON u.id=m.user_id WHERE m.server_id=?", server_id)}
-    head = {"version": 2, "exported_at": now(), "server": {k: s[k] for k in ("name", "icon", "banner", "description", "welcome", "welcome_channel")},
+    head = {"version": 2, "exported_at": now(), "server": {k: s[k] for k in ("name", "icon", "banner", "description", "welcome", "welcome_channel")} | {"theme": views.server_theme(server_id)},
             "roles": [views.role(r) for r in db.rows("SELECT * FROM roles WHERE server_id=? ORDER BY position DESC, id", server_id)],
             "channels": [{k: v for k, v in views.channel(c).items() if k in keep} for c in chans],
             "emojis": [views.emoji(e) for e in db.rows("SELECT * FROM emojis WHERE server_id=? ORDER BY name", server_id)],
@@ -102,6 +102,7 @@ class ServerIn(BaseModel):
     description: str = ""
     welcome: str = ""
     welcome_channel: int | None = None
+    theme: Theme | None = None
 
 
 class EmojiIn(BaseModel):
@@ -154,6 +155,7 @@ async def restore(body: Backup, me: Me):
                 messages.set_expire(cid, c.expire)
             if c.background and (url := image(c.background.url)):
                 db.insert("channel_looks", channel_id=cid, url=url, dim=c.background.dim)
+        save_theme(sid, src.theme)
         if src.welcome_channel in chans:
             db.update("servers", sid, welcome_channel=chans[src.welcome_channel])
         for e in body.emojis:

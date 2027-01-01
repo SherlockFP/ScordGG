@@ -29,7 +29,25 @@ export const PRESETS = [
   ["sakura", "Sakura", "f3d5de f8e3e9 fff7f9 fae8ed 40202c 7d4f60 d6336c"],
   ["lavanta", "Lavanta", "ded6f2 e9e3f8 fbf9ff efeafb 2a1f47 625688 7048e8"],
 ].map(([id, name, hex]) => [id, name, Object.fromEntries(hex.split(" ").map((c, i) => [KEYS[i], `#${c}`]))]);
-export const preset = id => PRESETS.find(p => p[0] === id)?.[2] || null;
+/** Karakterli temalar: renkleri buradan, biçimi (köşe, kenar, yazı tipi, zemin çizimi, süs) css/themes.css içindeki [data-char="kimlik"] kurallarından gelir.
+ *  [kimlik, ad, açıklama, renkler, yazının altına gelebilecek en zor zemin rengi, arama sözcükleri]. */
+export const CHARACTERS = [
+  ["bogaz", "Boğaz Gecesi", "Koyu su, köprü ışıkları", "06121c 0a1c2b 0b2133 15364d eaf3f9 9fbdd0 f6b95a", "#1d4761", "istanbul deniz vapur köprü lacivert koyu"],
+  ["cay", "Çay Bahçesi", "İnce belli, kareli örtü", "ead9bd f5e8d0 fdf6e8 f3e2c6 3b1a12 703f31 b3261e", "#eebb9a", "kırmızı krem açık bardak"],
+  ["kaset", "Kaset 90'lar", "Kalın çizgi, düz renk", "ffd05c a9e7dc fffaf0 ffe0ea 1c1433 4b4266 e8346f", "#c9bfd6", "retro müzik neşeli açık sarı nane"],
+  ["terminal", "Terminal", "Yeşil fosfor, imleç", "040704 070d08 0a100b 132016 c4f7c8 78c584 3dff74", "#12301a", "hacker mono kod siyah koyu"],
+  ["defter", "Defter", "Çizgili kağıt, fosforlu kalem", "e2d8c3 f3ecdb fefdf6 f1ecdc 1f2a4d 4e5772 2456c9", "#ccd4e3", "okul el yazısı açık kağıt"],
+  ["kapadokya", "Kapadokya", "Gün doğumu, balonlar", "241326 2f1830 3a1f38 54304a fff0e2 e6c0ae ff9d5c", "#70493a", "peri bacası sıcak mor turuncu koyu"],
+  ["piksel", "Piksel", "8 bit köşeler, adım adım", "13112b 1b1940 222049 34316d f6f3ff b7b1e4 ffcc33", "#3a3672", "oyun retro atari mor koyu"],
+  ["kartanesi", "Kar Tanesi", "Buz mavisi, usul kar", "cfe0ec e2eef6 f6fbfe e4eff7 14283a 3f586e 1d6fc0", "#b9d4e6", "kış buz açık mavi beyaz"],
+  ["cini", "Çini", "Kobalt ve turkuaz İznik", "06153a 0a1f52 0c265f 16397f f4f8ff b9cef2 35cfd0", "#1c5a86", "iznik motif lale mavi koyu"],
+  ["uzay", "Uzay", "Kayan yıldızlar, yörünge", "04040d 0a0a1c 0c0c22 1d1c42 eeedff b9b7e2 8f9bff", "#4a3f86", "gezegen yıldız koyu siyah mor"],
+  ["lunapark", "Lunapark", "Ampul dizisi, dönme dolap", "1e0d1c 2a1428 331a30 4a2944 fff1dd e4bda6 ffb72e", "#6b4a36", "panayır gece sıcak koyu"],
+  ["gazete", "Gazete", "Mürekkep, serif, tek kırmızı", "dcd6c8 eae5d9 f7f4ec ebe6d9 151310 544f47 ad1a1f", "#ddd7c9", "siyah beyaz açık basılı"],
+].map(([id, name, hint, hex, worst, words]) => [id, name, hint, Object.fromEntries(hex.split(" ").map((c, i) => [KEYS[i], `#${c}`])), worst, words]);
+export const character = id => CHARACTERS.find(c => c[0] === id)?.[3] || null;
+/** Hazır temanın renkleri; css içinde tanımlı olanda null. */
+export const preset = id => PRESETS.find(p => p[0] === id)?.[2] || character(id);
 
 const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
 const hex = v => "#" + v.map(x => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, "0")).join("");

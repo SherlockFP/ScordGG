@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from . import core, db, hub, messages, saved, social, storage
+from . import core, db, focus, hub, messages, saved, social, storage
 from .core import ATTACH, SEND, Me, fail, limit, new_id, now, text
 from .messages import Attachment
 from .saved import when
@@ -151,7 +151,7 @@ async def ticker():
     for r in db.rows("SELECT * FROM scheduled WHERE error=?", SENDING):
         _failed(r, "Sunucu gönderim sırasında kapandı. Sohbette görünmüyorsa yeniden gönder.")
     while True:
-        for job in (saved.due, due):
+        for job in (saved.due, due, focus.due):
             try:
                 job()
             except Exception:

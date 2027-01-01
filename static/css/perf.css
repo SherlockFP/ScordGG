@@ -1,0 +1,10 @@
+/* ── Performans modu (js/perf.js) ── Hareketli zemin, bulanıklık, gölge ve süs canlandırması yok; geçişler ve bekleme göstergeleri kalır. En sonda yüklenir. */
+[data-lite] { --shadow: 0 0 0 1px var(--line-strong); --wall-blur: 0px !important; }
+[data-lite] .wall::before, [data-lite] .wall::after { animation: none !important; }
+[data-lite] .wall > i, [data-lite] .cut, [data-lite] .watch-go .icon { filter: none; }
+[data-lite] :is(.msg-tools, .switch, .segmented button, .tray-item .icon-btn, .range)::before, [data-lite] :is(.msg-tools, .segmented button, .modal-card, .popover, .toast, .mp, .tray-item .icon-btn) { box-shadow: none; }
+[data-lite] :is(.skeleton, .pulse-dot)::after, [data-lite] :is(.msg.arrive, .soc-in, .badge, .reaction.pop, .streak .icon, .splash .logo, .post-heart .icon, .big-heart), [data-lite] .msg-sticker, [data-lite] .rolling .roll-stage, [data-lite] .mp-bars i, [data-lite] .mp-art > .icon, [data-lite] g[class^="a-"], [data-lite] .a-clap > g { animation: none !important; }
+
+/* Kare ve bellek sayacı */
+.perf-meter { position: fixed; z-index: 60; right: 10px; bottom: 6px; padding: 3px 9px; border-radius: 7px; background: color-mix(in oklch, var(--bg) 86%, transparent); border: 1px solid var(--line); color: var(--text-2); font-size: 11.5px; font-variant-numeric: tabular-nums; pointer-events: none; contain: layout paint style; }
+@media (max-width: 860px) { .perf-meter { top: 58px; bottom: auto; } }

@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Path
 from pydantic import BaseModel, Field
 
-from . import auth, db, hub, progress, views, voice, ws
+from . import auth, db, focus, hub, progress, views, voice, ws
 from .core import Me, asset, blocked_between, color, fail, id_time, limit, new_id, now, text
 
 api = APIRouter(prefix="/api")
@@ -153,6 +153,8 @@ async def patch_me(body: MePatch, me: Me):
         cols["custom_text"] = text(body.custom.text, 128, "Durum mesajı", required=False)
     for field in sent & {"status", "dm_policy"}:
         cols[field] = getattr(body, field)
+    if "status" in sent:
+        focus.forget(uid)
     if "settings" in sent:
         try:
             if _depth(body.settings) > 10:

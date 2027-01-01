@@ -1,23 +1,29 @@
 // Görünüm tercihlerini sayfaya uygular: tema (saate göre de), ölçek, yazı tipi, arka plan, odak ve yayıncı modu.
-import { DEFAULTS, S, emit, on, pref } from "./store.js";
+import { DEFAULTS, S, channel, emit, on, pref } from "./store.js";
 import { h } from "./ui.js";
-import { PARTS, PRESETS, THEMES, isLight, onAccent, preset, unpack, within } from "./theme.js";
+import { CHARACTERS, PARTS, PRESETS, THEMES, character, isLight, onAccent, preset, unpack, within } from "./theme.js";
 import { V } from "./voice/engine.js";
 
 /** Giriş ekranında da geçerli olsun diye tarayıcıda da saklananlar. */
-const KEPT = ["theme", "accent", "density", "fontSize", "motion", "background", "themes", "themeAuto", "themeDay", "themeNight", "dayFrom", "dayTo", "font", "zoom", "contrast", "chatStyle", "bubble", "emojiSize"];
+const KEPT = ["theme", "accent", "density", "fontSize", "motion", "background", "themes", "themeAuto", "themeDay", "themeNight", "dayFrom", "dayTo", "font", "zoom", "contrast", "chatStyle", "bubble", "emojiSize", "perfMode", "themeFont"];
 /** "Görünümü sıfırla" bunları varsayılana döndürür; kullanıcının kendi temaları durur. */
-export const LOOK = [...KEPT.filter(k => k !== "themes"), "wall", "channelWalls", "streamer", "focusSide"];
+export const LOOK = [...KEPT.filter(k => k !== "themes"), "wall", "channelWalls", "streamer", "focusSide", "perfMeter", "themeSound"];
 const dark = matchMedia("(prefers-color-scheme: dark)");
 let stored = {}; try { stored = JSON.parse(localStorage.getItem("scord_look")) || {}; } catch { /* bozuk kayıt varsayılana döner */ }
 const get = k => S.me ? pref(k) : stored[k] ?? DEFAULTS[k];
 
 /** Hazır ve kendi temalarım: [kimlik, ad]. */
-export const allThemes = () => [...THEMES, ...PRESETS, ...Object.entries(pref("themes")).map(([id, t]) => [`ozel-${id}`, t.name])];
+export const allThemes = () => [...THEMES, ...PRESETS, ...CHARACTERS, ...Object.entries(pref("themes")).map(([id, t]) => [`ozel-${id}`, t.name])];
 /** Yedi renkli temanın renkleri; css içinde tanımlı temada ve silinmiş temada null. */
-export const colorsOf = id => preset(id) || (id?.startsWith("ozel-") ? unpack(get("themes")[id.slice(5)]?.c) : null);
+export const colorsOf = id => preset(id) || (id?.startsWith("ozel-") ? unpack(get("themes")[id.slice(5)]?.c) : id?.startsWith("sunucu-") ? unpack(S.servers.get(+id.slice(7))?.theme?.colors) : null);
+/** Açık sunucunun önerdiği, benim de kabul ettiğim tema → kimlik ya da null. Üyenin yanıtı `serverThemes` tercihindedir: {sunucu: true|false}. */
+export function serverTheme() {
+  const s = S.me && S.servers.get(S.route.serverId || channel(S.route.channelId)?.server_id);
+  return s?.theme && pref("serverThemes")[s.id] ? s.theme.id === "ozel" ? `sunucu-${s.id}` : s.theme.id : null;
+}
 /** Şu an geçerli tema: otomatikse sisteme ya da saate göre seçilen. */
 export function activeTheme() {
+  const shared = serverTheme(); if (shared) return shared;
   const auto = get("themeAuto"), now = new Date();
   if (auto === "kapali") return get("theme");
   const day = auto === "sistem" ? !dark.matches : within(`${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`, get("dayFrom"), get("dayTo"));
@@ -26,29 +32,45 @@ export function activeTheme() {
 /** Öğenin (sayfanın ya da küçük önizlemenin) renklerini verir. */
 export function paintTheme(el, id, colors = colorsOf(id)) {
   el.dataset.theme = colors ? "ozel" : THEMES.some(t => t[0] === id) ? id : "klasik";
+  if (colors && colors === character(id)) el.dataset.char = id; else delete el.dataset.char;
   if (colors && isLight(colors)) el.dataset.tone = "acik"; else delete el.dataset.tone;
   for (const [k] of PARTS) colors ? el.style.setProperty(`--t-${k}`, colors[k]) : el.style.removeProperty(`--t-${k}`);
   if (colors) el.style.setProperty("--t-on", onAccent(colors.accent)); else el.style.removeProperty("--t-on");
   return el;
 }
 
-let trial = null, shownTheme = null;
+/** Ayrı seçilen vurgu rengi bu temada da geçerli mi? Kendi temaların ve karakterli temalar vurgusunu kendisi getirir. */
+export const keepsAccent = id => !/^(ozel|sunucu)-/.test(id) && !character(id);
+let trial = null, shownTheme = null; // {id} ya da {colors}
 /** Düzenleyicideki renkleri kaydetmeden bütün uygulamada gösterir; null geri alır. */
-export function tryColors(colors) { trial = colors; applyPrefs(); }
+export function tryColors(colors) { trial = colors && { colors }; applyPrefs(); }
+/** Temayı seçmeden bütün uygulamada gösterir; null geri alır. quiet: ekranı boyamadan, ardından tema yazılacaksa. */
+export function tryTheme(id, quiet) { if ((trial?.id || null) === id) return; trial = id && { id }; if (!quiet) applyPrefs(); }
 
-const wall = h("div.wall", { "aria-hidden": "true" }, h("i"));
+let sheet = null;
+/** css/themes.css ilk açılışta inmez: karakterli tema seçilince ya da önizlenince gelir. Yazı tipleri ve çizimler de yalnızca o temada iner. */
+export const loadCharacters = () => sheet ||= new Promise(done => document.head.append(h("link", { rel: "stylesheet", href: new URL("../css/themes.css", import.meta.url).href, onload: done, onerror: e => { e.target.remove(); sheet = null; done(); } })));
+
+const wall = h("div.wall", { "aria-hidden": "true" }, h("i")), scene = h("div.scene", null, Array.from({ length: 6 }, () => h("i")));
 document.body.prepend(wall);
+
+// Sahne, üye listesi ya da konu paneli açıkken de görünen sütuna oturur
+const width = new ResizeObserver(([e]) => { const r = e.target.getBoundingClientRect(); scene.style.left = `${r.left}px`; scene.style.width = `${r.width}px`; });
+function seat() { width.disconnect(); if (!scene.isConnected) return; const at = document.querySelector(".chat:not(.voice) .chat-col, .chat.voice .chat-stage") || document.querySelector(".main"); scene.toggleAttribute("data-bar", !!document.querySelector(".main .topbar")); if (at) width.observe(at); }
+on("route ready", () => requestAnimationFrame(seat));
 
 export function applyPrefs() {
   const root = document.documentElement, body = document.body, set = (k, v) => v ? root.style.setProperty(k, v) : root.style.removeProperty(k);
   shownTheme = activeTheme();
-  paintTheme(root, shownTheme, trial || undefined);
-  Object.assign(root.dataset, { motion: get("motion"), density: get("density"), font: get("font"), chat: get("chatStyle"), bubble: get("bubble") });
+  const shown = trial?.id || shownTheme, char = !trial?.colors && !!character(shown);
+  if (char) loadCharacters();
+  paintTheme(root, shown, trial?.colors);
+  Object.assign(root.dataset, { motion: get("motion"), density: get("density"), font: char && get("themeFont") && get("font") === "onest" ? "tema" : get("font"), chat: get("chatStyle"), bubble: get("bubble") });
   root.toggleAttribute("data-contrast", !!get("contrast"));
   set("--msg-size", `${get("fontSize")}px`);
   set("--emoji-k", { kucuk: ".82", buyuk: "1.45", dev: "2" }[get("emojiSize")]);
   const zoom = +get("zoom") || 100; root.toggleAttribute("data-zoom", zoom !== 100); set("--zoom", zoom !== 100 && String(zoom / 100));
-  const accent = !trial && get("accent");
+  const accent = !trial?.colors && (trial ? keepsAccent(trial.id) : !serverTheme() || keepsAccent(shownTheme)) && get("accent");
   set("--accent", accent); set("--on-accent", accent && onAccent(accent)); set("--accent-grad", accent && "none");
   // Arka plan
   const w = S.me && pref("wall");
@@ -57,15 +79,17 @@ export function applyPrefs() {
   wall.firstChild.style.backgroundImage = w?.url ? `url("${w.url}")` : "";
   set("--wall-dim", w?.url && `${w.dim}%`); set("--wall-blur", w?.url && `${w.blur}px`);
   body.classList.toggle("no-channel-walls", !get("channelWalls"));
+  // Karakterli temanın sahnesi: kullanıcının kendi zemini ya da görseli varsa o öne geçer
+  body.toggleAttribute("data-scene", char && !w?.url && get("background") === "yok");
+  if (char !== scene.isConnected) { char ? wall.append(scene) : scene.remove(); seat(); }
+  if (char && get("themeSound")) root.dataset.sound = shown; else delete root.dataset.sound;
   paintFocus(); paintStreamer();
   document.querySelector("meta[name=theme-color]").content = getComputedStyle(root).getPropertyValue("--bg").trim();
   if (S.me) localStorage.setItem("scord_look", JSON.stringify(Object.fromEntries(KEPT.map(k => [k, pref(k)]))));
 }
 on("prefs me_update ready", applyPrefs);
-const recheck = () => { if (get("themeAuto") !== "kapali" && activeTheme() !== shownTheme) applyPrefs(); };
-dark.addEventListener("change", recheck); setInterval(recheck, 30_000); document.addEventListener("visibilitychange", recheck);
-// Pencere arkadayken (ör. oyun oynarken) hareketli zemin işlemci harcamasın
-for (const e of ["focus", "blur"]) addEventListener(e, () => document.body.classList.toggle("asleep", e === "blur"));
+const recheck = () => { if (activeTheme() !== shownTheme) applyPrefs(); };
+dark.addEventListener("change", recheck); setInterval(recheck, 30_000); document.addEventListener("visibilitychange", recheck); on("route server_update server_refresh", recheck);
 
 // ── Odak modu ── Cihaza özeldir, bu yüzden hesapta değil tarayıcıda durur.
 const FOCUS = "scord_focus_mode";

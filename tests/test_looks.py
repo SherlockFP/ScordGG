@@ -1,5 +1,7 @@
 from tests.helpers import ApiTest, User, core, db
 
+from scord import views  # helpers sonrasında: veri klasörünü o seçer
+
 
 class Looks(ApiTest):
     def setUp(self):
@@ -34,3 +36,21 @@ class Looks(ApiTest):
         self.b.post("/friends", {"username": self.a.username})
         dm = self.a.post("/dms", {"user_ids": [self.b.id]})
         self.a.put(f"/channels/{dm['id']}/background", {"url": self.a.upload()}, 403)
+
+    def test_server_theme(self):
+        sid = self.ch["server_id"]
+        path = f"/servers/{sid}/theme"
+        self.assertIsNone(views.server_theme(sid))
+        with self.b.ws() as ws:
+            self.assertEqual(self.a.put(path, {"theme": {"id": "cay"}}), {"theme": {"id": "cay", "name": "", "colors": ""}})
+            self.assertEqual(ws.wait("server_update"), {"id": sid, "theme": {"id": "cay", "name": "", "colors": ""}})
+        with self.a.ws() as ws:
+            self.assertEqual(next(s for s in ws.ready["servers"] if s["id"] == sid)["theme"]["id"], "cay")
+        own = {"id": "ozel", "name": "Bizim renk", "colors": "0f172a1721361e293b334155f8fafca9b6ca3b82f6"}
+        self.assertEqual(self.a.put(path, {"theme": own})["theme"], own)
+        self.b.put(path, {"theme": None}, 403)
+        for bad in ({}, {"theme": {"id": "<b>"}}, {"theme": {"id": "ozel"}}, {"theme": {"id": "cay", "colors": own["colors"]}}, {"theme": {"id": "ozel", "colors": "zz"}}):
+            self.a.put(path, bad, 422)
+        self.assertEqual(self.a.http.get(f"/api/servers/{sid}/backup").json()["server"]["theme"], own)
+        self.assertEqual(self.a.post("/servers/import", self.a.http.get(f"/api/servers/{sid}/backup").json())["server"]["theme"], own)
+        self.assertIsNone(self.a.put(path, {"theme": None})["theme"])

@@ -1,9 +1,9 @@
-"""Kanalın herkese görünen arka plan görseli (channel_looks). Üye isterse kendi görünüm ayarından kapatır."""
+"""Kanalın herkese görünen arka plan görseli (channel_looks) ve sunucunun önerdiği tema (server_themes). Üye ikisini de kendi ayarından kapatır; tema ancak üye kabul edince uygulanır."""
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import db, hub, storage, views
-from .core import MANAGE_CHANNELS, Me, asset, audit, limit
+from .core import MANAGE_CHANNELS, MANAGE_SERVER, Me, asset, audit, limit, need, text
 from .core import channel as open_channel
 from .social import Id
 
@@ -30,3 +30,40 @@ async def set_background(channel_id: Id, body: Look, me: Me):
     audit(ch["server_id"], me["id"], "Kanal arka planını değiştirdi" if url else "Kanal arka planını kaldırdı", ch["name"])
     hub.push(hub.channel_users(ch), "channel_update", views.channel(ch))
     return views.channel(ch, me["id"])
+
+
+class Theme(BaseModel):
+    """Hazır temanın kimliği (js/theme.js) ya da "ozel" ve yedi rengi."""
+    id: str = Field(pattern=r"^[a-z]{2,20}$")
+    name: str = Field("", max_length=200)
+    colors: str = Field("", pattern=r"^([0-9a-f]{42})?$")
+
+    @model_validator(mode="after")
+    def colored(self):
+        if (self.id == "ozel") != bool(self.colors):
+            raise ValueError("colors")
+        return self
+
+
+class ThemeIn(BaseModel):
+    theme: Theme | None
+
+
+def save_theme(server_id: int, theme: Theme | None):
+    if theme:
+        db.run("INSERT OR REPLACE INTO server_themes(server_id, theme, name, colors) VALUES(?,?,?,?)", server_id, theme.id, text(theme.name[:24], 24, required=False) if theme.colors else "", theme.colors)
+    else:
+        db.run("DELETE FROM server_themes WHERE server_id=?", server_id)
+
+
+@api.put("/servers/{server_id}/theme")
+async def set_theme(server_id: Id, body: ThemeIn, me: Me):
+    need(server_id, me["id"], MANAGE_SERVER)
+    limit(f"look:{me['id']}", 30, 60)
+    old = views.server_theme(server_id)
+    save_theme(server_id, body.theme)
+    new = views.server_theme(server_id)
+    if new != old:
+        audit(server_id, me["id"], "Sunucu temasını değiştirdi" if new else "Sunucu temasını kaldırdı")
+        hub.push(hub.server_users(server_id), "server_update", {"id": server_id, "theme": new})
+    return {"theme": new}

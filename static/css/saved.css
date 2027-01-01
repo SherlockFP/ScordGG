@@ -14,7 +14,7 @@
 .quote-pop { position: fixed; inset: auto; margin: 0; padding: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-pop); color: var(--text); box-shadow: var(--shadow); } .quote-pop:popover-open { animation: tools calc(.14s * var(--speed)) var(--ease); } .quote-pop button { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 9px; font-size: 13px; font-weight: 600; } .quote-pop button:hover { background: var(--hover); }
 
 /* ── Medya paneli ── */
-.side-panel.media-panel { background: var(--bg-main); } @container chat (min-width: 761px) { .side-panel.media-panel { width: var(--panel-w, min(400px, 44cqw)); } }
+.side-panel.media-panel { background: var(--bg-main); } :where(.chat:not([data-w="dar"])) .side-panel.media-panel { width: var(--panel-w, min(400px, 44%)); }
 .gal-tabs { padding: 12px 16px; border-bottom: 1px solid var(--line); } .gal-tabs .segmented { display: flex; } .gal-tabs .segmented button { flex: 1; justify-content: center; padding-inline: 8px; }
 .gal-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; } .gal { display: flex; flex-direction: column; gap: 6px; }
 .gal[data-kind="image"] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; } .gal .att-img { aspect-ratio: 1; border-radius: 8px; width: auto; height: auto; animation: fade calc(.25s * var(--speed)); } .gal .att-img.broken::after { content: ""; }
@@ -27,6 +27,6 @@
 .msg-text li.task { list-style: none; display: flex; align-items: baseline; gap: 8px; margin-left: -20px; } .task > i { flex: none; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 5px; border: 1.5px solid var(--text-3); translate: 0 3px; } .task.done > i { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .task.done > span { color: var(--text-3); text-decoration: line-through; } .task > span { min-width: 0; }
 
 /* ── Dosya alanı ── */
-.quota { height: 8px; margin-top: 12px; border-radius: 99px; background: var(--line-strong); overflow: hidden; } .quota i { display: block; height: 100%; min-width: 4px; width: calc(var(--p) * 100%); border-radius: inherit; background: var(--accent); transition: width calc(.6s * var(--speed)) var(--ease); } .quota.full i { background: var(--danger); }
+.quota { height: 8px; margin-top: 12px; border-radius: 99px; background: var(--line-strong); overflow: hidden; } .quota i { display: block; height: 100%; transform: translateX(calc(max(4px, var(--p) * 100%) - 100%)); border-radius: inherit; background: var(--accent); transition: transform calc(.6s * var(--speed)) var(--ease); } .quota.full i { background: var(--danger); }
 @media (max-width: 860px) { .kept-bar { flex-wrap: wrap; } .kept-tabs .segmented { display: flex; } .kept-tabs .segmented button { flex: 1; justify-content: center; padding-inline: 8px; } .kept-tabs .segmented .icon { display: none; } .sched-bar { min-height: 38px; } .gal-who { min-height: 32px; } }
 .set-level { flex: none; width: 200px; max-width: 48%; }

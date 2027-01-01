@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import (assets, auth, automod, cloud, community, daily, db, dms, gallery, games, legacy, looks, media, messages, moderation, music, p2p, party, progress, role_panels, saved, scheduled, server_backup, servers, social, storage, voice, ws)
+from . import (assets, auth, automod, catchup, cloud, community, daily, db, dms, drafts, focus, gallery, games, legacy, looks, media, messages, moderation, music, p2p, party, progress, role_panels, saved, scheduled, server_backup, servers, social, sounds, storage, voice, ws)
 from . import admin  # servers, automod yüklendikten sonra içe aktarılabilir (döngü)
 from .core import same_origin
 
@@ -104,7 +104,7 @@ async def not_text(_, exc):  # tek kalmış UTF-16 yarısı (\ud800) ne kaydedil
     return JSONResponse({"detail": "Metinde geçersiz bir karakter var."}, 422)
 
 
-for module in (auth, servers, messages, moderation, admin, server_backup, dms, social, community, automod, progress, role_panels, games, party, daily, media, music, voice, ws, saved, scheduled, gallery, storage, looks):
+for module in (auth, servers, messages, moderation, admin, server_backup, dms, social, community, automod, progress, role_panels, games, party, daily, media, music, voice, ws, saved, scheduled, gallery, storage, looks, catchup, drafts, focus, sounds):
     app.include_router(module.api)
 
 

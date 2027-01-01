@@ -7,24 +7,22 @@ import { parse } from "./router.js";
 import { mountShell } from "./shell.js";
 import { applyPrefs } from "./look.js";
 import { importOld } from "./legacy-prefs.js";
+import "./perf.js";
+import "./away.js";
 import "./notify.js";
 import "./switcher.js";
 import "./views/chat.js";
 import "./views/home.js";
 import "./views/friends.js";
-import "./views/feed.js";
 import "./views/inbox.js";
 import "./views/saved.js";
-import "./views/discover.js";
-import "./views/events.js";
-import "./views/leaderboard.js";
-import "./views/word.js";
+import "./lazy.js";
 
 const app = $("#app");
 let shell = null;
 
 function authScreen(mode = "login") {
-  shell?.(); shell = null;
+  shell?.(); shell = null; document.body.classList.remove("in-app");
   const register = mode === "register";
   const username = h("input.input", { name: "username", autocomplete: "username", required: true, minLength: 3, maxLength: 24, spellcheck: false, autocapitalize: "none", placeholder: "ornek.kullanici" });
   const name = h("input.input", { name: "name", autocomplete: "nickname", maxLength: 32, placeholder: "Arkadaşların seni nasıl görsün?" });
@@ -64,7 +62,7 @@ function start() {
 on("ready", () => {
   S.route = parse();
   putUser(S.me); importOld();
-  if (!shell) shell = mountShell(app);
+  if (!shell) { shell = mountShell(app); document.body.classList.add("in-app"); }
   else if (!["friends", "home"].includes(S.route.name)) emit("route", S.route); // yeniden bağlanınca açık görünüm eksik olanı baştan alır; bu ikisi "ready" ile kendini tazeler, yazılan yazı silinmesin
 });
 on("unauthorized", () => { disconnect(); S.me = null; authScreen(/^#\/(davet|ekle)\//.test(location.hash) ? "register" : "login"); });
@@ -72,7 +70,7 @@ on("error", d => toast(d.message, { kind: "error" }));
 
 export async function logout() {
   await api.post("/auth/logout");
-  localStorage.removeItem("scord_look"); localStorage.removeItem("scord_drafts");
+  localStorage.removeItem("scord_look"); localStorage.removeItem("scord_drafts"); localStorage.removeItem("scord_draft_sync");
   location.hash = ""; location.reload();
 }
 

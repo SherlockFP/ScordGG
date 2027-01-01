@@ -1,8 +1,10 @@
 // Anahtarlı liste eşitleme: imzası değişmeyen satırın DOM'una dokunulmaz, odak ve kaydırma korunur.
-/** keyed(kutu) → (öğeler, {key, sig, make}) => Map(anahtar → düğüm) */
-export function keyed(el) {
+import { flip } from "./motion.js";
+
+/** keyed(kutu, {move}) → (öğeler, {key, sig, make}) => Map(anahtar → düğüm). move: satır eklenince, silinince ya da sıra değişince ötekiler yeni yerine kayar. */
+export function keyed(el, { move = false } = {}) {
   let rows = null;
-  return (items, { key, sig, make }) => {
+  const sync = (items, { key, sig, make }) => {
     const first = !rows, old = rows || new Map(), next = new Map(), keys = new Set(items.map(key));
     for (const [k, r] of old) if (!keys.has(k)) r.node.remove();
     let focus = el.contains(document.activeElement) && document.activeElement;
@@ -29,9 +31,14 @@ export function keyed(el) {
     rows = next;
     return new Map([...next].map(([k, r]) => [k, r.node]));
   };
+  if (!move) return sync;
+  return (items, how) => {
+    const keys = items.map(how.key), same = !rows?.size || keys.length === rows.size && [...rows.keys()].every((k, i) => k === keys[i]);
+    return same ? sync(items, how) : flip(() => el.children, () => sync(items, how));
+  };
 }
 /** Kartta görünen her şeyin imzası. */
-export const userSig = u => `${u.name}|${u.avatar}|${u.accent}|${u.status}|${u.color || ""}|${u.custom?.emoji}|${u.custom?.text}|${u.activity?.type}|${u.activity?.name}|${u.activity?.details}|${u.activity?.channel_id}`;
+export const userSig = u => `${u.name}|${u.avatar}|${u.accent}|${u.status}|${u.quiet_until || ""}|${u.color || ""}|${u.custom?.emoji}|${u.custom?.text}|${u.activity?.type}|${u.activity?.name}|${u.activity?.details}|${u.activity?.channel_id}`;
 /** Art arda gelen olayları tek çizime toplar; cancel() ile iptal edilir. */
 export function batch(fn, ms = 60) {
   let t = 0;

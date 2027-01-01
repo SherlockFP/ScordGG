@@ -10,11 +10,13 @@ export const S = {
   voice: new Map(),      // channelId → [VoiceState]
   unseen: 0,
   saved: new Set(),      // kaydedilen mesajların kimlikleri
+  drafts: [],            // açılışta sunucudaki taslaklar, sonrası drafts.js'te
   reminders: [], scheduled: [], // sunucunun son gönderdiği tam listeler
   config: { ice: [], turn: false, gifs: false, max_upload: 25 * 1024 * 1024 },
   route: { name: "home" },
   online: false,         // WebSocket bağlı mı
   ping: null,            // sunucuya gidiş-dönüş (ms)
+  retryAt: 0,            // bağlantı yokken sıradaki deneme zamanı
 };
 
 const listeners = new Map();
@@ -74,6 +76,10 @@ export function channelName(ch) {
   return ch.name;
 }
 export const isUnread = ch => ch.last_message_id > (ch.last_read_id || 0);
+/** Süren odak saati {until, allow} ya da null. */
+export const focusHour = () => S.me?.focus?.until > Date.now() ? S.me.focus : null;
+/** Bu kişiden ya da sunucudan gelen haber şu an susturulmuş mu? Odak saatinde izinliler geçer. */
+export const hushed = (userId, serverId) => { const f = focusHour(); return f ? !f.allow.includes(`u${userId}`) && !f.allow.includes(`s${serverId}`) : S.me?.status === "dnd"; };
 export const relation = id => S.relations.get(id)?.kind || null;
 
 // ── Tercihler: sunucuda hesaba bağlı saklanır, anında uygulanır ──
@@ -83,13 +89,19 @@ export const DEFAULTS = {
   sounds: true, soundVolume: 60, desktop: false, notifyDm: true, notifyMention: true, notifyFriends: true, muted: {}, notify: {},
   micId: "", speakerId: "", cameraId: "", inputVolume: 100, outputVolume: 100, noise: true, echo: true, gain: true,
   voiceMode: "ses", pttKey: "Backquote", sensitivity: 35, quality: "yuksek", latency: "dusuk", userVolumes: {}, screenFps: 30,
-  musicVolume: 50, musicDuck: false, musicEq: { bass: 0, mid: 0, treble: 0 },
+  musicVolume: 50, musicDuck: false, duckAmount: 70, musicEq: { bass: 0, mid: 0, treble: 0 },
   emoticons: true, autoImages: false, translateOk: false, translateRead: "tr", translateTo: "en", voiceKeys: false, friendRequests: "everyone", // sonuncuyu sunucu da okur
   screenSize: "1080p", screenMode: "oto", screenKbps: 0, screenAudio: true, screenQuick: false, camSize: "720p", camFps: 30, camQuick: false, // 0 kbps = otomatik; "Quick" pencereyi atlar
   voiceFilter: "yok", selfPreview: true,
+  leveling: false, replay: false, replayRate: 1, clipAllow: true, micChecked: false, miniCompact: false, localMuted: {}, hiddenCams: {}, // replay: "Ne dedi?"; localMuted, hiddenCams: {kişi: true}, yalnızca bende
+  boardVolume: 100, soundLevels: {}, hotkeys: {}, // soundLevels: {ses: 0-100}; hotkeys: {eylem: "Ctrl+Shift+M"}, bkz. hotkeys.js
   // Görünüm (bkz. look.js). theme: tema kimliği ya da "ozel-<id>"; themes: {id: {name, c: 42 hane}}; wall: {url, dim, blur, all} | null
   themes: {}, themeAuto: "kapali", themeDay: "gun", themeNight: "klasik", dayFrom: "06:00", dayTo: "18:00", font: "onest", zoom: 100, contrast: false,
   chatStyle: "duz", bubble: "yumusak", emojiSize: "orta", wall: null, channelWalls: true, streamer: "yayin", focusSide: true,
+  themeFont: true, themeSound: true, themeFavs: [], serverThemes: {}, // karakterli temanın yazı tipi ve sesi; yıldızlı temalar; {sunucu: önerdiği tema kabul edildi mi}
+  // Kolaylıklar: undoSend saniye (0 kapalı), dblReact emoji ("" kapalı), catchupAfter saat (0 kapalı), snippets [{k, t}], favs ["k<kanal>" | "u<kişi>"], bookmarks {kanal: mesaj}, focusAllow son odak saatinin izinlileri
+  undoSend: 5, dblReact: "❤️", swipeReply: true, smartPaste: true, formatBar: true, draftSync: true, usedFirst: true, catchupAfter: 3, snippets: [], favs: [], bookmarks: {}, focusAllow: [],
+  perfMode: "oto", perfMeter: false, // Performans modu: kapali | oto | acik (bkz. perf.js)
 };
 export const pref = key => S.me?.settings?.[key] ?? DEFAULTS[key];
 // Bildirim düzeyi: all | mentions | none. `muted` eski kayıttır (sessize alınmış = none), okunur ama artık yazılmaz.

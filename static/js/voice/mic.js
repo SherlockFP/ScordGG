@@ -30,7 +30,7 @@ function pick() {
   emit("voice:track");
 }
 export function configure() {
-  (gate?.port || gate)?.postMessage({ volume: pref("inputVolume") / 100, threshold: gated() ? threshold(pref("sensitivity")) : 0, filter: pref("voiceFilter") });
+  (gate?.port || gate)?.postMessage(gateSettings());
   if (dest) { dest.channelCount = music() ? 2 : 1; pick(); }
 }
 
@@ -64,15 +64,22 @@ function wire() {
 }
 function release(node) { node?.disconnect(); node?.mediaStream.getTracks().forEach(t => t.stop()); }
 
+/** Ayarlara göre mikrofon isteği; mikrofon kontrolü de aynısını kullanır ki duyulan gerçek olsun. */
+export function micConstraints() {
+  const m = music();
+  return {
+    echoCancellation: !m && pref("echo"), noiseSuppression: !m && pref("noise"), autoGainControl: !m && pref("gain"),
+    channelCount: { ideal: m ? 2 : 1 }, sampleRate: { ideal: 48000 }, latency: { ideal: .01 },
+  };
+}
+/** Kapıdan geçerken uygulanan ayarlar. */
+export const gateSettings = () => ({ volume: pref("inputVolume") / 100, threshold: gated() ? threshold(pref("sensitivity")) : 0, filter: pref("voiceFilter") });
+
 export async function open() {
   const turn = ++opening;
   if (!navigator.mediaDevices?.getUserMedia) return setState("insecure");
   if (mic.state !== "ok") setState("pending");
-  const m = music(), id = pref("micId");
-  const audio = {
-    echoCancellation: !m && pref("echo"), noiseSuppression: !m && pref("noise"), autoGainControl: !m && pref("gain"),
-    channelCount: { ideal: m ? 2 : 1 }, sampleRate: { ideal: 48000 }, latency: { ideal: .01 },
-  };
+  const m = music(), id = pref("micId"), audio = micConstraints();
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio })

@@ -12,9 +12,10 @@ export class Player {
   }
   play() { this.el.play().then(() => emit("voice:unblocked"), e => e.name === "NotAllowedError" && emit("voice:blocked")); }
   sink() { for (const el of [this.el, this.out]) el?.setSinkId?.(pref("speakerId") || "").catch(() => {}); }
-  /** percent: 0-200 (kişi × genel düzey en çok 4 kat) */
-  volume(gain, muted) {
-    const boost = gain > 1 && !muted;
+  /** gain: kişi × genel düzey × dengeleme. Doğrudan yol gecikme eklemez ama yükseltemez; WebAudio yolu ~19 ms ekler (ölçüldü).
+   *  stay: dengeleme açıkken düzey 1 çevresinde gezinir, iki yol arasında gidip gelmek duyulur: bir kez geçince orada kal. */
+  volume(gain, muted, stay = false) {
+    const boost = !muted && (gain > 1 || stay && !!this.gain);
     this.el.muted = muted || boost; this.el.volume = Math.min(1, gain);
     if (boost) {
       if (!this.gain) { this.source = ac().createMediaStreamSource(this.stream); this.gain = new GainNode(ac(), { gain }); this.source.connect(this.gain).connect(this.output()); }

@@ -182,7 +182,7 @@ export function sticker(id, size = 140) {
 
 /** Kısa konfeti patlaması; el verilirse ondan, verilmezse ekranın ortasından. Azaltılmış harekette çalışmaz. */
 export function confetti(el) {
-  if (getComputedStyle(document.documentElement).getPropertyValue("--speed").trim() === "0") return;
+  if (getComputedStyle(document.documentElement).getPropertyValue("--speed").trim() === "0" || document.documentElement.hasAttribute("data-lite")) return;
   const canvas = document.createElement("canvas"), g = canvas.getContext("2d"), dpr = Math.min(2, devicePixelRatio || 1);
   canvas.className = "confetti"; canvas.popover = "manual"; canvas.setAttribute("aria-hidden", "true");
   canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr;

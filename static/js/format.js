@@ -17,8 +17,16 @@ const INLINE = [
   [/^<#(\d+)>/, m => { const ch = channel(+m[1]); return ch ? h("a.mention", { href: `#/k/${ch.id}` }, "#" + ch.name) : h("span.mention", null, "#erişilemeyen-kanal"); }],
   [/^<:([a-z0-9_]{2,24}):(\d+)>/, m => customEmoji(m[1], +m[2])],
   [/^@(everyone|here)\b/, m => h("span.mention.me", null, m[0])],
+  [new RegExp(String.raw`^\[([^\[\]\n]{1,300})\]\((${LINK})\)`), m => named(m[1], m[2])],
   [new RegExp(`^${LINK}`), m => h("a", { href: m[0], target: "_blank", rel: "noopener noreferrer nofollow" }, m[0])],
 ];
+
+const hostOf = url => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } };
+/** [metin](adres). Yazı başka bir adres gibi görünüyorsa gerçek site de yazılır: bağlantı kılık değiştiremez. */
+function named(text, url) {
+  const host = hostOf(url), claims = /(?:https?:\/\/|www\.)?((?:[\p{L}\p{N}-]+\.)+\p{L}{2,})/iu.exec(text), fake = claims && hostOf(`https://${claims[1].toLowerCase()}`) !== host;
+  return h("a.named", { href: url, target: "_blank", rel: "noopener noreferrer nofollow", "data-tip": url.length > 120 ? `${url.slice(0, 120)}…` : url }, words(text), fake && h("small", null, ` (${host})`));
+}
 
 /** Sunucu emojisini bulur; silinmiş ya da başka sunucudansa :ad: olarak yazar. */
 export function customEmoji(name, id) {
@@ -41,9 +49,9 @@ function inline(src, ctx) {
   while (i < src.length) {
     // Özel karakter olmayan bölümleri hızla geç
     const c = src[i];
-    if (c === "\\" && /[*_~`|<@\\]/.test(src[i + 1] || "")) { plain += src[i + 1]; i += 2; continue; }
+    if (c === "\\" && /[*_~`|<@[\\]/.test(src[i + 1] || "")) { plain += src[i + 1]; i += 2; continue; }
     let hit = null;
-    if ("`*_~|<@h".includes(c) && !(c === "_" && /[\p{L}\p{N}]$/u.test(plain)) && !(c === "h" && /[\p{L}\p{N}]$/u.test(plain))) {
+    if ("`*_~|<@h[".includes(c) && !(c === "_" && /[\p{L}\p{N}]$/u.test(plain)) && !(c === "h" && /[\p{L}\p{N}]$/u.test(plain))) {
       const rest = src.slice(i);
       for (const [re, make] of INLINE) { const m = re.exec(rest); if (m) { hit = [m, make]; break; } }
     }
@@ -74,10 +82,25 @@ export function format(text, { channelId, serverId = serverOf(channel(channelId)
   return frag;
 }
 
+const RULE = /^[ \t]{0,9}\|?[ \t]{0,9}:?-{3,}:?[ \t]{0,9}(?:\|[ \t]{0,9}:?-{3,}:?[ \t]{0,9})+\|?[ \t]{0,9}$/; // sınırlı boşluk: uzun boş metinde geri izleme patlamasın
+/** "| a | b |" → ["a", "b"]; kaçışlı \\| hücreyi bölmez. */
+const cells = line => line.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map(c => c.trim());
+
 function blocks(src, frag, ctx) {
   const lines = src.split("\n");
   let quote = null, list = null, first = true;
-  for (const line of lines) {
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    if (line.includes("|") && RULE.test(lines[n + 1] || "")) {
+      const aligns = cells(lines[n + 1]).map(c => /^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : null), head = cells(line), row = (tag, list) => h("tr", null, aligns.map((a, i) => h(tag, { style: a ? { textAlign: a } : {} }, inline(list[i] || "", ctx))));
+      if (head.length === aligns.length) {
+        const body = []; n += 2;
+        while (n < lines.length && lines[n].includes("|") && lines[n].trim()) body.push(row("td", cells(lines[n++])));
+        n--; quote = list = null; first = true;
+        frag.append(h("div.md-table", { tabIndex: 0, role: "region", "aria-label": "Tablo" }, h("table", null, h("thead", null, row("th", head)), h("tbody", null, body))));
+        continue;
+      }
+    }
     const q = /^> ?(.*)/.exec(line), li = /^(?:[-*]|(\d{1,9})[.)]) (.+)/.exec(line), hd = /^(#{1,3}) (.+)/.exec(line);
     if (q) { quote ||= frag.appendChild(h("blockquote")); if (quote.childNodes.length) quote.append("\n"); quote.append(...inline(q[1], ctx)); list = null; first = true; continue; }
     if (li) {
@@ -97,9 +120,16 @@ function blocks(src, frag, ctx) {
 /** Önizleme/bildirim için düz metin. */
 export function plain(text) {
   return text.replace(/<tema:([^<>:\n]{1,24}):[0-9a-f]{42}>/gi, "Tema: $1").replace(/<@&?(\d+)>/g, (_, id) => "@" + (S.users.get(+id)?.name || "biri")).replace(/<#(\d+)>/g, (_, id) => "#" + (channel(+id)?.name || "kanal"))
+    .replace(new RegExp(String.raw`\[([^\[\]\n]{1,300})\]\(${LINK}\)`, "g"), "$1").replace(new RegExp(RULE.source, "gm"), " ")
     .replace(/<:([a-z0-9_]+):\d+>/g, ":$1:").replace(/[*_~`|]{2,}|`/g, "").replace(/\s+/g, " ").trim();
 }
 
 const YT = /^https?:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/;
 export const youtubeId = url => YT.exec(url)?.[1] || null;
 export const urls = text => [...text.replace(/```[^]*?```|`[^`]*`/g, "").matchAll(new RegExp(LINK, "g"))].map(m => m[0]);
+
+/** Davet bağlantısından ya da koddan kod. */
+export const inviteCode = value => value.trim().replace(/[/?#]+$/, "").split(/[/#]/).pop();
+// Rapor sebepleri: bildirim kutusu da adlarını yazar
+export const REASONS = [["spam", "Spam ya da istenmeyen içerik"], ["harassment", "Taciz ya da nefret söylemi"], ["safety", "Güvenlik riski"], ["other", "Diğer"]];
+export const reasonText = id => REASONS.find(r => r[0] === id)?.[1] || "Rapor";

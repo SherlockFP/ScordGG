@@ -1,6 +1,10 @@
 // Bildirimler: güne göre gruplu liste. describe/openNotification notify.js tarafından da kullanılır.
 import * as api from "../api.js";
 import { S, channel, emit, on, relation } from "../store.js";
+import { toast, timed } from "../ui.js";
+import { openCatchup } from "../lazy.js";
+import { goMessage } from "./chat.js";
+import { summary } from "./message.js";
 import { add, ago, avatar, button, busy, confirmBox, dayOf, empty, fill, fullTime, h, icon, iconButton, oops, segmented, spinner, timeOf } from "../ui.js";
 import { emojiNode, plain } from "../format.js";
 import { go, goChannel, registerView } from "../router.js";
@@ -8,10 +12,9 @@ import { openServer, topbar } from "../shell.js";
 import { scene } from "../art.js";
 import { accept, fullProfile, openProfile, wave } from "./profile.js";
 import { badgeArt, badgeName } from "../badges.js";
-import { openStory } from "./stories.js";
 import { openSpot } from "./saved.js";
-import { reasonText } from "./moderation.js";
-import { openServerSettings } from "./server-settings.js";
+import { reasonText } from "../format.js";
+import { openServerSettings, openStory } from "../lazy.js";
 
 const server = d => S.servers.get(d.server_id)?.name || "Bir sunucu";
 const place = d => { const c = channel(d.channel_id); return c?.server_id ? `#${c.name} kanalında` : c ? "grupta" : d.where ? `${d.where} içinde` : ""; };
@@ -56,13 +59,13 @@ const GROUPS = { mention: ["mention", "reply"], social: ["friend_request", "frie
 const fits = (n, only) => !only || (only === "other" ? !Object.values(GROUPS).flat().includes(n.kind) : GROUPS[only].includes(n.kind));
 registerView("inbox", el => {
   let only = "";
-  const tabs = segmented([["", "Tümü"], ["mention", "Bahsetmeler"], ["social", "Arkadaşlar"], ["other", "Diğer"]], only, v => { only = v; items = []; more = false; ++turn; loading = false; fill(list); load(); }, "Bildirim türü");
+  const tabs = segmented([["", "Tümü"], ["waiting", "Cevap bekleyenler"], ["mention", "Bahsetmeler"], ["social", "Arkadaşlar"], ["other", "Diğer"]], only, v => { only = v; clear.hidden = true; items = []; more = false; ++turn; loading = false; fill(list); load(); }, "Bildirim türü");
   const list = h("div.inbox"), tail = h("div.inbox-tail"), page = h("div.page", null, h("div.page-inner", null, tabs, list, tail));
   const clear = button("Temizle", async () => {
     if (!await confirmBox({ title: "Bildirimleri temizle", body: "Listedeki bütün bildirimler silinir. Mesajlar ve istekler yerinde kalır.", label: "Temizle", danger: true })) return;
     try { await api.del("/notifications"); items = []; draw(); } catch (e) { oops(e); }
   }, { kind: "small", icon: "check-check" });
-  add(el, topbar("bell", "Bildirimler", clear), page);
+  add(el, topbar("bell", "Bildirimler", button("Kaçırdıkların", () => openCatchup(), { kind: "small", icon: "history" }), clear), page);
   let items = [], more = false, loading = false, alive = true, turn = 0;
 
   const extra = n => {
@@ -77,7 +80,7 @@ registerView("inbox", el => {
     return h("article.inbox-row", { class: [n.seen ? "" : "new", fresh ? "soc-in" : ""].join(" "), "data-actor": n.kind === "friend_request" ? n.actor?.id : null },
       h("button.inbox-main", { type: "button", onclick: e => openNotification(n, e.currentTarget) },
         h("span.inbox-face", { class: `k-${n.kind}` }, d.actor ? avatar(d.actor, 42) : n.kind === "badge" ? badgeArt(n.data.badge, 48) : h("i.inbox-solo", null, icon(d.icon, 20)), d.actor && h("i.inbox-kind", null, icon(d.icon, 12))),
-        h("span.grow", null, h("span.inbox-text", null, d.actor && h("b", null, d.actor.name), " ", d.actor ? d.text : d.text[0].toLocaleUpperCase("tr") + d.text.slice(1)), d.quote && h("span.inbox-quote.ellipsis", null, d.quote), h("small", { title: fullTime(n.created_at) }, ago(n.created_at)))),
+        h("span.grow", null, h("span.inbox-text", null, d.actor && h("b", null, d.actor.name), " ", d.actor ? d.text : d.text[0].toLocaleUpperCase("tr") + d.text.slice(1)), d.quote && h("span.inbox-quote.ellipsis", null, d.quote), h("small", timed(n.created_at), ago(n.created_at)))),
       extra(n), iconButton("x", "Bildirimi kaldır", busy(async e => {
         const r = e.currentTarget.closest(".inbox-row"), box = r.parentElement;
         await api.del(`/notifications/${n.id}`); items = items.filter(i => i !== n); r.remove(); if (!box.querySelector(".inbox-row")) box.remove(); if (!items.length) draw();
@@ -97,6 +100,7 @@ registerView("inbox", el => {
     if (loading) return; loading = true;
     const mine = turn;
     fill(tail, spinner());
+    if (only === "waiting") return waiting(mine);
     try {
       const d = await api.get("/notifications", { before: items.at(-1)?.id, only });
       if (!alive || mine !== turn) return;
@@ -107,13 +111,35 @@ registerView("inbox", el => {
     } catch (e) { fill(tail, h("div.post-none", null, h("p.muted", null, e.message), button("Tekrar dene", load, { kind: "small" }))); more = false; }
     finally { if (mine === turn) loading = false; }
   }
+  // ── Cevap bekleyenler ──
+  const ASK = { question: ["message-circle-question-mark", "sana soruyor"], mention: ["at-sign", "senden bahsetti"], reply: ["reply", "seni yanıtladı"] };
+  async function waiting(mine) {
+    try {
+      const d = await api.get("/me/waiting"); if (!alive || mine !== turn) return;
+      fill(tail); more = false;
+      const none = () => fill(list, empty(scene("bildirim-yok", 150), "Cevap bekleyen yok", "Sana sorulan, senden bahseden ya da seni yanıtlayan mesajlar, sen cevaplayana kadar burada durur."));
+      if (!d.items.length) return none();
+      const where = w => w.peer ? "özel mesajda" : w.server_id ? `#${channel(w.channel_id)?.name || w.where} kanalında` : w.where;
+      const open = async w => { if (channel(w.channel_id)) goMessage(w.channel_id, w.message.id, w.message.thread_id); else await openSpot({ ...w, message_id: w.message.id, thread_id: w.message.thread_id }); };
+      const drop = async (w, r) => {
+        await api.put(`/messages/${w.message.id}/dismiss`); const next = r.nextElementSibling, box = r.parentElement; r.remove(); if (!box.querySelector(".inbox-row")) none();
+        toast("Listeden çıkarıldı.", { ms: 5000, action: { label: "Geri al", run: () => api.del(`/messages/${w.message.id}/dismiss`).then(() => { if (!box.isConnected) fill(list, box); box.insertBefore(r, next?.isConnected ? next : null); }).catch(oops) } });
+      };
+      fill(list, h("p.muted.wait-note", null, "Son 14 gün. Yanıtladığında, tepki verdiğinde ya da hemen ardından yazdığında kendiliğinden düşer."), h("section", null, d.items.map(w => { const m = w.message, [ic, text] = ASK[w.kind];
+        const r = h("article.inbox-row.waiting", null, h("button.inbox-main", { type: "button", onclick: () => open(w).catch(oops) },
+          h("span.inbox-face", null, avatar(m.author, 42), h("i.inbox-kind", null, icon(ic, 12))), h("span.grow", null, h("span.inbox-text", null, h("b", null, m.author.name), ` ${where(w)} ${text}`), h("span.inbox-quote", null, plain(summary(m)).slice(0, 220)), h("small", timed(m.created_at), ago(m.created_at)))),
+          button("Yanıtla", busy(async () => { await open(w); const go = () => emit("chat:reply", { m, thread: !!m.thread_id }); setTimeout(go, 400); }), { kind: "small soft", icon: "reply" }), iconButton("x", "Listeden çıkar", busy(() => drop(w, r)), { class: "small inbox-drop" }));
+        return r; })));
+    } catch (e) { fill(tail, h("div.post-none", null, h("p.muted", null, e.message), button("Tekrar dene", load, { kind: "small" }))); }
+    finally { if (mine === turn) loading = false; }
+  }
   const watcher = new IntersectionObserver(e => { if (e[0].isIntersecting && more) load(); }, { root: page, rootMargin: "400px" });
   watcher.observe(tail);
   clear.hidden = true;
   load();
   const offs = [
     on("notification", n => {
-      if (loading && !items.length || !fits(n, only)) return;
+      if (only === "waiting" || loading && !items.length || !fits(n, only)) return;
       items.unshift(n);
       if (items.length === 1) draw();
       else { const day = dayOf(n.created_at); let s = group(day); if (!s) list.prepend(s = section(day)); s.firstChild.after(row(n, true)); }

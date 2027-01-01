@@ -80,3 +80,76 @@ export function adaptBitrate(s, { loss, rtt }, full, video = false) {
   if (s.good > 4) { if (s.rate < full) s.rate = Math.min(full, s.rate * 1.12); else s.video = Math.min(1, (s.video ?? 1) * 1.12); }
   return s.rate = Math.round(s.rate);
 }
+
+// ── Ses dengeleme ──
+/**
+ * Kişinin yükseltme ya da kısma katı. Konuşurken ölçülen yüksekliğin yavaş ortalamasından hesaplanır, susunca olduğu yerde kalır:
+ * arka plan gürültüsü yükselmez, ses "nefes almaz". Ses örneklerine dokunmaz, yalnızca düzeyi ayarlar.
+ * s: kişinin belleği; level: 0-1 anlık düzey; dt: saniye.
+ */
+export function levelGain(s, level, dt) {
+  s.db ??= 0;
+  if (level > .006) {
+    s.heard = (s.heard || 0) + dt;
+    s.power = s.power === undefined ? level ** 2 : s.power + (level ** 2 - s.power) * (1 - Math.exp(-dt / Math.min(5, .5 + s.heard)));
+    const off = Math.max(-16, Math.min(10, -23 - 10 * Math.log10(s.power))) - s.db; // hedef -23 dBFS
+    if (s.heard > .8 && Math.abs(off) > (s.moving ? .3 : 1.5)) { s.moving = true; s.db += Math.max(-5 * dt, Math.min(2.5 * dt, off)); } else s.moving = false;
+  }
+  return 10 ** (s.db / 20);
+}
+
+// ── Sade dille öneriler ──
+/** Berk'in, Ayşe'nin, Umut'un */
+export function genitive(name) {
+  const v = [...name.toLocaleLowerCase("tr")].filter(c => "aıoueiöü".includes(c)).at(-1), end = { a: "ın", ı: "ın", o: "un", u: "un", e: "in", i: "in", ö: "ün", ü: "ün" }[v] || "in";
+  return `${name}'${/[aıoueiöü]$/i.test(name.toLocaleLowerCase("tr")) ? "n" : ""}${end}`;
+}
+/** Kişiyle bağlantının durumu → {grade: iyi|orta|zayif, text}. crowd: başka kişilerle bağlantılar (hepsi kötüyse sorun bizdedir). */
+export function linkAdvice(s, name, crowd = []) {
+  if (!s) return { grade: "orta", text: "Bağlantı ölçülüyor." };
+  const shaky = p => p.loss > .03 || p.concealed - p.loss > .04 || p.jitter > 45, slow = p => p.rtt > 250;
+  const mine = crowd.length && crowd.every(p => shaky(p) || slow(p));
+  if (mine && (shaky(s) || slow(s))) return { grade: "zayif", text: "Herkesle bağlantın zayıf, sorun büyük olasılıkla senin internetinde. Süren indirmeleri durdur, Wi-Fi yerine kablo dene." };
+  if (s.loss > .08 || s.concealed - s.loss > .1) return { grade: "zayif", text: `${genitive(name)} interneti çok dalgalı, sesi kesik gelebilir. Kamerasını kapatması ya da modeme yaklaşması işe yarar.` };
+  if (shaky(s)) return { grade: "orta", text: `${genitive(name)} interneti dalgalı. Sesi arada takılabilir, SCORD kayıpları onarmaya çalışıyor.` };
+  if (slow(s)) return { grade: "orta", text: `${name} ile aranızdaki yol uzun, sesi yaklaşık ${Math.round(s.rtt / 2 + s.buffer)} ms geç gelir. VPN açıksa kapatmayı deneyin.` };
+  if (s.relay) return { grade: "iyi", text: `${name} ile bağlantın iyi, ama ağınız izin vermediği için bir aktarma sunucusundan geçiyor.` };
+  return { grade: "iyi", text: `${name} ile bağlantın iyi.` };
+}
+/** Mikrofon kaydının değerlendirmesi → [{kind: ok|warn|error, text, fix?}]. fix: gain | noise | volume-up | volume-down */
+export function micAdvice(pcm, rate) {
+  const n = Math.round(rate * .02), rms = [];
+  let top = 0, clipped = 0;
+  for (let i = 0; i + n <= pcm.length; i += n) { let sum = 0; for (let k = i; k < i + n; k++) { const v = Math.abs(pcm[k]); sum += v * v; if (v > top) top = v; if (v > .985) clipped++; } rms.push(Math.sqrt(sum / n)); }
+  const order = [...rms].sort((a, b) => a - b), floor = order[Math.floor(order.length * .1)] || 0, loud = order[Math.floor(order.length * .9)] || 0, db = v => 20 * Math.log10(v || 1e-6);
+  if (top < .0002) return [{ kind: "error", text: "Mikrofonundan hiç ses gelmiyor. Kulaklığın üstündeki sessize alma düğmesine bak ya da aşağıdan başka bir mikrofon seç." }];
+  const out = [], speech = db(loud);
+  if (speech < -44 || speech - db(floor) < 8) out.push({ kind: "warn", text: speech - db(floor) < 8 && speech > -40 ? "Konuşman arka plan sesinden ayrılmıyor. Daha sessiz bir yerde ya da mikrofona yakın dene." : "Sesin neredeyse hiç duyulmuyor. Mikrofona yaklaş, doğru mikrofonun seçili olduğuna bak.", fix: "volume-up" });
+  else if (speech < -33) out.push({ kind: "warn", text: "Sesin biraz kısık. Mikrofona yaklaş ya da mikrofon düzeyini yükselt.", fix: "volume-up" });
+  else if (clipped > rate * .002 || speech > -9) out.push({ kind: "warn", text: "Sesin çok yüksek, patlıyor. Mikrofondan biraz uzaklaş ya da düzeyi düşür.", fix: "volume-down" });
+  else out.push({ kind: "ok", text: "Ses düzeyin iyi, arkadaşların seni rahat duyar." });
+  if (db(floor) > -48 && speech - db(floor) >= 8) out.push({ kind: "warn", text: "Arkada belirgin bir uğultu var. Gürültü engellemeyi açmak ya da fanı uzaklaştırmak işe yarar.", fix: "noise" });
+  return out;
+}
+
+// ── Mikrofon sorunları ── rows: [{me: mikrofon düzeyi, them: başkaları konuşuyor mu}], ~90 ms arayla, son 12 saniye
+/** Hoparlörün sesi mikrofona giriyor mu: ben yalnızca onlar konuşurken, hem de hep "konuşuyorsam" evet. Sohbet eden iki kişi sırayla konuşur. */
+export function echoing(rows) {
+  const on = .012, late = rows.map((r, i) => ({ me: r.me > on, them: rows.slice(Math.max(0, i - 3), i + 1).some(x => x.them) })); // yankı ~0,3 sn geriden gelebilir
+  const during = late.filter(r => r.them), quiet = late.filter(r => !r.them), share = list => list.filter(r => r.me).length / (list.length || 1);
+  return during.length > 35 && quiet.length > 22 && share(during) > .7 && share(quiet) < .1;
+}
+/** Ötme: konuşmadan farklı olarak 3 saniye boyunca hiç kısılmayan yüksek ses. */
+export const howling = rows => { const last = rows.slice(-33).map(r => r.me); return last.length === 33 && Math.min(...last) > .12 && Math.max(...last) / Math.min(...last) < 2.5; };
+
+/** Uzun sessizlikleri kısaltır, baştakini atar: 15 saniyelik tekrar boş beklemeyle geçmesin. */
+export function squeeze(pcm, rate, keep = .35) {
+  const n = Math.round(rate * .02), max = Math.round(keep / .02), out = new Float32Array(pcm.length);
+  let at = 0, quiet = max; // baştaki sessizlik hiç alınmaz
+  for (let i = 0; i < pcm.length; i += n) {
+    const part = pcm.subarray(i, i + n); let sum = 0; for (const v of part) sum += v * v;
+    quiet = Math.sqrt(sum / part.length) > .003 ? 0 : quiet + 1;
+    if (quiet <= max) { out.set(part, at); at += part.length; }
+  }
+  return out.slice(0, at);
+}

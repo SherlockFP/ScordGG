@@ -1,5 +1,6 @@
 // Küçük arayüz takımı: öğe kurma, ikon, avatar, modal, menü, balon, bildirim.
 import { S, on } from "./store.js";
+import { flip, slide, spot } from "./motion.js";
 
 /** Öğe kurar. props: class, dataset, style (nesne), on* (dinleyici), html yoktur; metin her zaman güvenlidir. */
 export function h(tag, props, ...children) {
@@ -58,13 +59,13 @@ export const statusName = s => STATUS[s] || STATUS.offline;
 
 export function avatar(u, size = 36, { status = false } = {}) {
   const el = h("span.avatar", { style: { "--size": `${size}px`, "--accent-user": u.accent || "#8a8f98" }, "data-user": u.id, "aria-hidden": "true" },
-    u.avatar ? h("img", { src: u.avatar, alt: "", loading: "lazy", draggable: false }) : h("b", null, initials(u.name)));
+    u.avatar ? h("img", { alt: "", loading: "lazy", decoding: "async", draggable: false, src: u.avatar }) : h("b", null, initials(u.name)));
   if (status) el.append(h("i.status-dot", { class: u.status || "offline" }));
   return el;
 }
 export const initials = name => ([...(name || "?").trim()].filter((c, i, a) => i === 0 || a[i - 1] === " ").slice(0, 2).join("") || "?").toLocaleUpperCase("tr");
 export function serverIcon(s, size = 48) {
-  return h("span.server-icon", { style: { "--size": `${size}px`, "--hue": (s.id >> 0) % 360 } }, s.icon ? h("img", { src: s.icon, alt: "", draggable: false }) : h("b", null, initials(s.name)));
+  return h("span.server-icon", { style: { "--size": `${size}px`, "--hue": (s.id >> 0) % 360 } }, s.icon ? h("img", { alt: "", decoding: "async", draggable: false, src: s.icon }) : h("b", null, initials(s.name)));
 }
 // Avatar üzerindeki durum noktaları yerinde güncellenir; görünümlerin bunun için yeniden çizmesi gerekmez.
 on("user_update", u => document.querySelectorAll(`.avatar[data-user="${u.id}"] > .status-dot`).forEach(d => { d.className = `status-dot ${u.status}`; }));
@@ -79,19 +80,19 @@ function liftToasts() {
   if (toasts.matches(":popover-open")) toasts.hidePopover();
   if (toasts.children.length) toasts.showPopover();
 }
+/** Yığın değişince duran balonlar yeni yerine kayar. */
+const stack = change => flip(() => [...toasts.children].filter(t => !t.classList.contains("out")), change);
 export function toast(message, { kind = "info", action, ms = 4500, avatar: u, title } = {}) {
   const el = h("div.toast", { class: kind },
     u ? avatar(u, 36) : icon({ info: "info", ok: "circle-check", error: "triangle-alert" }[kind] || "info"),
     h("div.toast-text", null, title && h("strong", null, title), h("span", null, message)));
-  const close = () => { if (el.classList.contains("out")) return; el.classList.add("out"); setTimeout(() => el.remove(), 220); };
+  const close = () => { if (el.classList.contains("out")) return; el.classList.add("out"); setTimeout(() => stack(() => el.remove()), 200); };
   if (action) {
     if (action.whole) { el.classList.add("clickable"); el.onclick = () => { close(); action.run(); }; }
     else el.append(button(action.label, () => { close(); action.run(); }, { kind: "small" }));
   }
   el.append(iconButton("x", "Kapat", e => { e.stopPropagation(); close(); }, { class: "small" }));
-  toasts.append(el);
-  liftToasts();
-  while (toasts.children.length > 4) toasts.firstChild.remove();
+  stack(() => { toasts.append(el); liftToasts(); while (toasts.children.length > 4) toasts.firstChild.remove(); });
   setTimeout(close, ms);
   return close;
 }
@@ -105,9 +106,9 @@ export const busy = fn => async function (e) {
 };
 
 // ── Modal ── (yerel <dialog>: odak tuzağı ve Esc tarayıcıdan gelir)
-/** Açar ve {el, body, close} döndürür. actions: [{label, kind, run}] — run false döndürürse açık kalır. */
-export function modal({ title, subtitle, body, actions = [], size = "", onclose, bare = false }) {
-  const close = () => { if (!dlg.open || dlg.classList.contains("out")) return; dlg.classList.add("out"); setTimeout(() => dlg.close(), 160); };
+/** Açar ve {el, body, close} döndürür. actions: [{label, kind, run}] — run false döndürürse açık kalır. onleave: kapanış başlarken çağrılır, süresini (ms) döndürebilir. */
+export function modal({ title, subtitle, body, actions = [], size = "", onclose, onleave, bare = false }) {
+  const close = () => { if (!dlg.open || dlg.classList.contains("out")) return; const ms = onleave?.() || 160; dlg.classList.add("out"); setTimeout(() => dlg.close(), ms); };
   const first = new Map(); // yazı alanı → pencere açıldığındaki metni
   /** Dışarı tıklama, Esc ve çarpı. Yazılmış metin sorulmadan atılmaz; bare pencereler kendi taslağını yönetir. */
   const dismiss = async () => {
@@ -170,7 +171,8 @@ export function select(options, value, onchange) {
 /** Bölmeli seçim: options [[değer, etiket, ikon?]] */
 export function segmented(options, value, onchange, label = "Seçim") {
   const el = h("div.segmented", { role: "radiogroup", "aria-label": label });
-  const paint = v => [...el.children].forEach(b => b.setAttribute("aria-checked", String(b.dataset.value === String(v))));
+  const on = () => el.querySelector('[aria-checked="true"]');
+  const paint = v => { const from = spot(on(), "::before"); for (const b of el.children) b.setAttribute("aria-checked", String(b.dataset.value === String(v))); slide(from, on(), "::before"); };
   add(el, options.map(([v, l, ic]) => h("button", { type: "button", role: "radio", dataset: { value: v }, onclick: () => { paint(v); onchange(v); } }, ic && icon(ic, 16), l)));
   paint(value);
   return el;
@@ -208,16 +210,27 @@ export function popover(anchor, content, { side = "bottom", class: cls = "", onc
     else if (side === "top" || r.bottom + b.height + 8 > innerHeight) place(box, r.left, r.top - 8, { above: true });
     else place(box, r.left, r.bottom + 6);
   } else place(box, anchor.clientX, anchor.clientY);
+  const from = anchor instanceof Element ? anchor.getBoundingClientRect() : { left: anchor.clientX, top: anchor.clientY, width: 0, height: 0 }, at = (p, start, size) => `${Math.max(0, Math.min(size, p - parseFloat(start)))}px`;
+  box.style.transformOrigin = `${at(from.left + from.width / 2, box.style.left, b.width)} ${at(from.top + from.height / 2, box.style.top, b.height)}`; // düğmeden büyüyerek açılır
   return { el: box, close: () => box.isConnected && box.hidePopover() };
 }
-/** items: [{label, icon, run, danger, checked, disabled} | "-" | {title}] ; anchor: öğe ya da fare olayı */
+/** Menüde en çok seçilen üç eylem (en az üç kez) başa geçer. Tehlikeli eylem yer değiştirmez: alışılan yerde yanlışlıkla silinmesin. */
+const USED = "scord_used", usage = () => { try { return JSON.parse(localStorage.getItem(USED)) || {}; } catch { return {}; } };
+function usedFirst(key, items) {
+  const used = usage()[key] || {}, top = S.me?.settings?.usedFirst === false ? [] : items.filter(i => i.label && !i.danger && !i.disabled && used[i.label] > 2).sort((a, b) => used[b.label] - used[a.label]).slice(0, 3);
+  const rest = items.filter(i => !top.includes(i));
+  return (top.length ? [...top, "-", ...rest] : rest).filter((i, n, a) => i !== "-" || n && a[n - 1] !== "-" && n < a.length - 1);
+}
+function countUse(key, label) { const all = usage(); (all[key] ||= {})[label] = (all[key][label] || 0) + 1; localStorage.setItem(USED, JSON.stringify(all)); }
+/** items: [{label, icon, run, danger, checked, disabled} | "-" | {title}] ; anchor: öğe ya da fare olayı ; opts.key: menünün adı, sık kullanılan eylemleri öne alır */
 export function menu(anchor, items, opts = {}) {
+  items = items.filter(Boolean); if (opts.key) items = usedFirst(opts.key, items);
   if (anchor instanceof Event) { anchor.preventDefault(); anchor.stopPropagation(); }
   const list = h("div.menu", { role: "menu" });
   let p;
-  add(list, items.filter(Boolean).map(i => i === "-" ? h("hr") : i.title ? h("div.menu-title", null, i.title)
+  add(list, items.map(i => i === "-" ? h("hr") : i.title ? h("div.menu-title", null, i.title)
     : h("button", { type: "button", role: i.checked === undefined ? "menuitem" : "menuitemcheckbox", "aria-checked": i.checked === undefined ? null : String(i.checked),
-        class: i.danger ? "danger" : "", disabled: i.disabled, onclick: () => { p.close(); i.run?.(); } }, i.icon && icon(i.icon, 17), h("span", null, i.label),
+        class: i.danger ? "danger" : "", disabled: i.disabled, onclick: () => { p.close(); if (opts.key) countUse(opts.key, i.label); i.run?.(); } }, i.icon && icon(i.icon, 17), h("span", null, i.label),
         i.checked !== undefined && h("i.check", null, i.checked && icon("check", 15)), i.hint && h("kbd", null, i.hint))));
   list.addEventListener("keydown", e => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -241,7 +254,7 @@ document.addEventListener("pointerover", e => {
   if (!t || e.pointerType === "touch") return;
   tipTimer = setTimeout(() => {
     if (!t.isConnected) return;
-    tipEl.textContent = t.dataset.tip;
+    tipEl.textContent = t.dataset.time ? timeTip(+t.dataset.time) : t.dataset.tip;
     tipEl.showPopover();
     const r = t.getBoundingClientRect(), b = tipEl.getBoundingClientRect();
     if (t.dataset.tipSide === "right") { tipEl.style.left = `${r.right + 10}px`; tipEl.style.top = `${r.top + (r.height - b.height) / 2}px`; return; }
@@ -255,22 +268,30 @@ on("route", hideTip); // sayfa değişince ipucu sahipsiz kalmasın
 // ── Zaman ──
 const TZ = "tr-TR";
 const hour12 = () => S.me?.settings?.clock24 === false;
-export const timeOf = ms => new Date(ms).toLocaleTimeString(TZ, { hour: "2-digit", minute: "2-digit", hour12: hour12() });
+/** Biçimleyici kurmak biçimlemekten yüz kat pahalıdır: her seçenek kümesi bir kez kurulur. */
+const formats = new Map(), format = (name, options) => { const k = `${name}${hour12()}`; return formats.get(k) || formats.set(k, new Intl.DateTimeFormat(TZ, { ...options, hour12: options.dateStyle || options.hour ? hour12() : undefined })).get(k); };
+export const timeOf = ms => format("time", { hour: "2-digit", minute: "2-digit" }).format(ms);
 const dayStart = d => new Date(d).setHours(0, 0, 0, 0);
 export function dayOf(ms) {
   const diff = Math.round((dayStart(Date.now()) - dayStart(ms)) / 864e5);
   if (diff === 0) return "Bugün"; if (diff === 1) return "Dün";
   return new Date(ms).toLocaleDateString(TZ, { day: "numeric", month: "long", weekday: diff < 7 ? "long" : undefined, year: diff > 300 ? "numeric" : undefined });
 }
-export const fullTime = ms => new Date(ms).toLocaleString(TZ, { dateStyle: "long", timeStyle: "short", hour12: hour12() });
+export const fullTime = ms => format("full", { dateStyle: "long", timeStyle: "short" }).format(ms);
 export function ago(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return "az önce"; if (s < 3600) return `${Math.floor(s / 60)} dk`; if (s < 86400) return `${Math.floor(s / 3600)} sa`;
   if (s < 604800) return `${Math.floor(s / 86400)} gün`;
   return new Date(ms).toLocaleDateString(TZ, { day: "numeric", month: "short" });
 }
+/** Saatin üzerine gelince: tam tarih ve ne kadar önce olduğu. Öğeye data-tip ile birlikte data-time (ms) verilir. */
+export const timeTip = ms => { const a = ago(ms), old = Date.now() - ms > 6048e5; return `${fullTime(ms)}${old ? "" : `, ${a}${a === "az önce" ? "" : " önce"}`}`; };
+/** h() özellikleri: hazır saat ipucu. */
+export const timed = ms => ({ "data-tip": fullTime(ms), "data-time": ms });
 export const fileSize = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;
 export const duration = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+/** SCORD bağlantısını kopyalar; yazı nereye götürdüğünü söyler. */
+export const copyLink = (path, what = "Bağlantı") => copy(`${location.origin}/#/${path}`, `${what} kopyalandı`);
 export const copy = async (value, message = "Kopyalandı") => {
   try { await navigator.clipboard.writeText(value); } catch { return void toast(value, { title: "Tarayıcı kopyalamaya izin vermedi", kind: "error", ms: 9000 }); } // https dışında pano kapalıdır
   toast(message, { kind: "ok", ms: 2000 });

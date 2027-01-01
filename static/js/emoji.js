@@ -1,6 +1,7 @@
 // Emoji verisi, arama ve seçici. Veri (static/emoji.json) ilk ihtiyaçta yüklenir.
 import { S } from "./store.js";
 import { fill, h, icon, iconButton, popover, spinner } from "./ui.js";
+import { slide, spot } from "./motion.js";
 
 const TONES = ["", "🏻", "🏼", "🏽", "🏾", "🏿"], GROUP_ICONS = ["smile", "hand", "leaf", "coffee", "map-pin", "trophy", "lightbulb", "heart", "flag"];
 const RECENT = "scord_recent_emoji", CELL = 40;
@@ -79,14 +80,15 @@ export function emojiPanel({ custom = true, onpick }) {
     const bare = v => byValue.get(v) || byValue.get(v.replace(/[\u{1F3FB}-\u{1F3FF}]/u, "")) || { value: v, name: v };
     const recent = recents().filter(v => alive(v) && (custom || !v.startsWith(":"))).slice(0, 24).map(v => ({ ...bare(v), value: v, toned: 0 }));
     show([{ name: "Son kullanılanlar", icon: "clock", items: recent }, ...(custom ? customs() : []), ...groups]);
-    fill(tabs, sections.map((s, i) => h("button", { type: "button", role: "tab", "aria-label": s.name, "data-tip": s.name, tabIndex: -1, onclick: () => { list.scrollTop = sections[i].el.offsetTop - list.offsetTop; search.focus(); } },
+    fill(tabs, sections.map((s, i) => h("button", { type: "button", role: "tab", "aria-selected": "false", "aria-label": s.name, "data-tip": s.name, tabIndex: -1, onclick: () => { list.scrollTop = sections[i].el.offsetTop - list.offsetTop; search.focus(); } },
       s.server ? s.server.icon ? h("img", { src: s.server.icon, alt: "" }) : h("b", null, [...s.name][0].toLocaleUpperCase("tr")) : icon(s.icon, 18))));
     mark();
   }
   const mark = () => {
     if (!tabs.children.length) return;
     let n = sections.findLastIndex(s => s.el.offsetTop - list.offsetTop <= list.scrollTop + 8);
-    [...tabs.children].forEach((t, i) => t.setAttribute("aria-selected", String(i === Math.max(0, n))));
+    const t = tabs.children[Math.max(0, n)], old = tabs.querySelector('[aria-selected="true"]'); if (t === old) return; // kaydırırken her karede dokunulmaz
+    const from = spot(old, "::before"); old?.setAttribute("aria-selected", "false"); t.setAttribute("aria-selected", "true"); slide(from, t, "::before");
   };
   const refresh = () => { if (!groups) return; const q = search.value.trim(); tabs.classList.toggle("off", !!q); if (q) show([{ name: "", items: find(q, custom).slice(0, 160) }]); else all(); };
   const pick = (s, n, keep) => { const i = sections[s]?.items[n]; if (!i) return; const v = withTone(i); useEmoji(v); onpick(v, keep); };

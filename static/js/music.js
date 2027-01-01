@@ -4,6 +4,7 @@ import { PERM, S, can, channel, emit, on, pref } from "./store.js";
 import { send } from "./socket.js";
 import { h } from "./ui.js";
 import { ac } from "./voice/ctx.js";
+import { ducked } from "./voice/duck.js";
 import { V } from "./voice/engine.js";
 import { follower, loadApi } from "./voice/watch.js";
 
@@ -23,8 +24,8 @@ on("music", d => {
   tick(true); changed();
 });
 on("voice:me", () => { if (M.state && M.channelId !== V.channelId) { M.state = null; tick(true); changed(); } else if (M.state) volume(); });
-on("voice:level", () => pref("musicDuck") && volume());
-on("prefs", k => { if (["musicVolume", "musicDuck"].includes(k)) volume(); if (k === "musicEq") equalize(); if (k === "speakerId") sink(); });
+on("voice:duck", () => volume());
+on("prefs", k => { if (k === "musicVolume") volume(); if (k === "musicEq") equalize(); if (k === "speakerId") sink(); });
 
 export const act = (action, more) => send("music", { action, ...more });
 export const position = () => { const s = M.state; return !s ? 0 : Math.max(0, s.playing ? s.pos + (Date.now() + offset - s.at) / 1000 : s.pos); };
@@ -94,8 +95,7 @@ export const attach = el => { holder = el; };
 let yt = null, audio = null, nodes = null, loaded = 0, ended = 0, reported = "", timer = 0, seekAt = 0, lead = .05;
 
 function volume() {
-  const talking = pref("musicDuck") && [...V.speaking].some(id => id !== S.me.id);
-  const v = V.deaf ? 0 : pref("musicVolume") * (talking ? .3 : 1);
+  const v = V.deaf ? 0 : pref("musicVolume") * ducked();
   if (audio) audio.volume = v / 100;
   if (yt?.ready) { yt.player.setVolume(v); if (v) yt.player.unMute(); else yt.player.mute(); }
 }

@@ -1,5 +1,5 @@
 // Bildirimlerin dışa dönük yüzü: ses, masaüstü bildirimi, uygulama içi balon, sekme başlığı ve simge sayacı.
-import { S, channel, channelName, isMuted, levelOf, on, ownLevel, pref, relation, user } from "./store.js";
+import { S, channel, channelName, hushed, isMuted, levelOf, on, ownLevel, pref, relation, user } from "./store.js";
 import { oops, toast } from "./ui.js";
 import { plain } from "./format.js";
 import { goChannel } from "./router.js";
@@ -12,7 +12,6 @@ import { accept, wave } from "./views/profile.js";
 
 const away = () => document.hidden || !document.hasFocus();
 const viewing = id => !away() && S.route.name === "channel" && S.route.channelId === id && !document.querySelector(".voice-stage.expanded"); // büyütülmüş sahne sohbeti örter
-const quiet = () => S.me?.status === "dnd";
 
 /** Pencere arkadaysa masaüstü, öndeyse uygulama içi bildirim. */
 function show({ title, body, who, tag, run, action, sound = "message" }) {
@@ -34,20 +33,20 @@ const summary = m => m.content.includes(`${location.origin}/#/gonderi/`) ? "Seni
 const dmLoud = ch => pref("notifyDm") || ownLevel(ch.id) === "all";
 on("message", ({ message: m, server_id }) => {
   const ch = channel(m.channel_id), level = ch && levelOf(ch);
-  if (!ch || level === "none" || m.author.id === S.me.id || m.kind === "system" || quiet() || viewing(ch.id) || relation(m.author.id) === "blocked") return;
+  if (!ch || level === "none" || m.author.id === S.me.id || m.kind === "system" || hushed(m.author.id, server_id) || viewing(ch.id) || relation(m.author.id) === "blocked") return;
   // Sunuculardaki bahsetmeler "notification" olayıyla gelir; burada özel sohbetler ve "hepsi" seçilmiş kanallar var.
   if (server_id ? level !== "all" || pinged(m) : !dmLoud(ch) || level === "mentions" && !pinged(m)) return;
   show({ title: ch.kind === "dm" ? m.author.name : `${m.author.name}, ${server_id ? "#" : ""}${channelName(ch)}`, body: summary(m), who: m.author, tag: `c${ch.id}`, sound: server_id ? "message" : "dm", run: () => goChannel(ch.id, m.id) });
 });
 
 const fromPeer = t => ({ title: user(t.peer).name, who: user(t.peer), tag: `d${t.id}`, run: () => S.dms.has(t.channelId) && goChannel(t.channelId) });
-on("direct:offer", t => { if (!quiet() && !isMuted(t.channelId) && !viewing(t.channelId)) show({ ...fromPeer(t), body: `Sana doğrudan dosya göndermek istiyor: ${t.name}` }); });
-on("direct:done", t => { if (!quiet() && !viewing(t.channelId)) show({ ...fromPeer(t), body: t.out ? `${t.name} karşıya ulaştı` : `${t.name} geldi`, sound: "success" }); });
+on("direct:offer", t => { if (!hushed(t.peer) && !isMuted(t.channelId) && !viewing(t.channelId)) show({ ...fromPeer(t), body: `Sana doğrudan dosya göndermek istiyor: ${t.name}` }); });
+on("direct:done", t => { if (!hushed(t.peer) && !viewing(t.channelId)) show({ ...fromPeer(t), body: t.out ? `${t.name} karşıya ulaştı` : `${t.name} geldi`, sound: "success" }); });
 
 on("notification", n => {
   const mention = n.kind === "mention" || n.kind === "reply", d = n.data, ch = channel(d.channel_id);
   const own = ["reminder", "schedule_failed", "warning"].includes(n.kind); // kendi istediği haber, sessize alınmış sohbette de gelir
-  if (quiet() || !own && (ch ? levelOf(ch) === "none" : isMuted(d.channel_id) || isMuted(d.server_id)) || !own && viewing(d.channel_id) && (!d.thread_id || document.querySelector(".thread-panel")) || (!away() && S.route.name === "inbox")) return;
+  if (hushed(n.actor?.id, d.server_id) || !own && (ch ? levelOf(ch) === "none" : isMuted(d.channel_id) || isMuted(d.server_id)) || !own && viewing(d.channel_id) && (!d.thread_id || document.querySelector(".thread-panel")) || (!away() && S.route.name === "inbox")) return;
   if (mention ? !pref("notifyMention") && !(ch?.server_id && levelOf(ch) === "all") || (ch && !ch.server_id && dmLoud(ch)) : ["friend_request", "friend_accept", "wave"].includes(n.kind) && !pref("notifyFriends")) return;
   if (n.kind === "post_like") return; // beğeniler yalnızca kutuda birikir
   if (n.kind === "game" && ch && !ch.server_id) return; // oyun mesajı zaten haber verdi
@@ -71,7 +70,7 @@ on("relation", d => { if (d.kind !== "in") { requests.get(d.user.id)?.(); reques
 
 // Çalan telefonun arayüzü ve sesi views/voice.js'tedir; burada yalnızca arka plandaki pencere için haber verilir.
 on("call", ({ channel_id, from }) => {
-  if (quiet() || isMuted(channel_id) || !away() || !pref("desktop") || !("Notification" in window) || Notification.permission !== "granted") return;
+  if (hushed(from.id) || isMuted(channel_id) || !away() || !pref("desktop") || !("Notification" in window) || Notification.permission !== "granted") return;
   try { const n = new Notification(from.name, { body: "Seni arıyor", tag: `call${channel_id}`, icon: from.avatar || "/static/logo.svg", requireInteraction: true, silent: true }); ringing.set(channel_id, n); n.onclick = () => { window.focus(); goChannel(channel_id); n.close(); }; } catch { /* yukarıdaki gibi */ }
 });
 const ringing = new Map();

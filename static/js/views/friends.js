@@ -6,7 +6,7 @@ import { goChannel, registerView } from "../router.js";
 import { subline, topbar } from "../shell.js";
 import { confetti, scene, sticker } from "../art.js";
 import { batch, keyed, userSig } from "../keyed.js";
-import { statusModal } from "./settings.js";
+import { statusModal } from "../lazy.js";
 import { V, joinVoice } from "./voice.js";
 import { accept, activityMeta, birthdayText, callUser, friendButton, openProfile, userMenu } from "./profile.js";
 
@@ -76,7 +76,7 @@ export function birthdayModal(u, days) {
 
 // ── Şu an aktif + doğum günleri (arkadaşlar ve akış sayfasının sağ sütunu) ──
 export function activePanel() {
-  const now = h("div.now-list"), sync = keyed(now), quiet = h("div.now-empty"), days = h("section.now-days");
+  const now = h("div.now-list"), sync = keyed(now, { move: true }), quiet = h("div.now-empty"), days = h("section.now-days");
   const el = h("aside.now", { "aria-label": "Şu an aktif" }, h("h2", null, "Şu an aktif"), now, quiet, days);
   const people = ids => ids.length === 1 ? user(ids[0]).name : ids.length === 2 ? `${user(ids[0]).name} ve ${user(ids[1]).name}` : `${user(ids[0]).name} ve ${ids.length - 1} kişi daha`;
   const draw = () => {
@@ -168,7 +168,7 @@ registerView("friends", (el, route) => {
 
   function listPane() {
     const q = h("input.input", { type: "search", placeholder: "Arkadaşlarında ara", "aria-label": "Arkadaşlarında ara", oninput: () => draw() });
-    const list = h("div.fr-list"), sync = keyed(list), none = h("div");
+    const list = h("div.fr-list"), sync = keyed(list, { move: true }), none = h("div");
     fill(pane, h("div.fr-search", null, icon("search", 17), q), list, none);
     draw = () => {
       const query = fold(q.value.trim().replace(/^@/, "")), all = friendIds().map(user);
@@ -182,7 +182,7 @@ registerView("friends", (el, route) => {
     };
   }
   function relationPane(kinds, make, title, text, art) {
-    const list = h("div.fr-list"), sync = keyed(list), none = h("div");
+    const list = h("div.fr-list"), sync = keyed(list, { move: true }), none = h("div");
     fill(pane, list, none);
     draw = () => {
       const items = kinds.flatMap(kind => friendIds(kind).map(id => ({ u: user(id), kind })));

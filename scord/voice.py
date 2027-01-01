@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter
 
-from . import db, hub, views, ws
+from . import db, hub, sounds, views, ws
 from .core import CONNECT, MOVE, SPEAK, STREAM, TIMEOUT, audit, can_view, channel, fail, limit, need, new_id, now, outrank, perms, text
 
 api = APIRouter()
@@ -40,8 +40,25 @@ def _id(value) -> int:
 
 
 def states(channel_id: int) -> list[dict]:
-    return [{"user": views.user(uid)} | {k: s[k] for k in ("muted", "deaf", "video", "screen", "force_muted")}
-            for uid, s in rooms.get(channel_id, {}).items()]
+    room = rooms.get(channel_id, {})
+    return [{"user": views.user(uid)} | {k: s[k] for k in ("muted", "deaf", "video", "screen", "force_muted", "replay", "noclip")}
+            | {"clip": s["clip"] if _clippable(room, s["clip"], uid) else None} for uid, s in room.items()]
+
+
+def _clippable(room: dict, target: int | None, uid: int) -> bool:
+    """target'ın yayınından uid klip alabilir mi: yayın sürmeli, sahibi kapatmamış olmalı (kendi yayını hep serbest)."""
+    t = room.get(target)
+    return bool(t and t["screen"] and (target == uid or not t["noclip"]))
+
+
+def forbid_replay(server_id: int):
+    """Yönetici "Ne dedi?" özelliğini kapattı: açık olanlarda hemen söner."""
+    for cid, room in list(rooms.items()):
+        on_ = [s for s in room.values() if s["server_id"] == server_id and s["replay"]]
+        for s in on_:
+            s["replay"] = False
+        if on_:
+            _broadcast(cid)
 
 
 def activity(user_id: int) -> dict | None:
@@ -95,12 +112,12 @@ def _leave(uid: int, to: int | None = None):
     return s
 
 
-def drop_user(user_id: int, server_id: int | None = None, channel_id: int | None = None):
-    """Atma, yasaklama, kanal silme gibi durumlarda kişiyi (verilen sunucu/kanaldaysa) sesten çıkarır."""
+def drop_user(user_id: int, server_id: int | None = None, channel_id: int | None = None, by: int | None = None):
+    """Atma, yasaklama, kanal silme gibi durumlarda kişiyi (verilen sunucu/kanaldaysa) sesten çıkarır. by: çıkaran yetkili."""
     cid = where.get(user_id)
     if cid is None or channel_id not in (None, cid) or server_id not in (None, rooms[cid][user_id]["server_id"]):
         return
-    _leave(user_id)["conn"].send("voice_kicked", {"reason": "removed", "channel_id": cid})
+    _leave(user_id)["conn"].send("voice_kicked", {"reason": "removed", "channel_id": cid, "by": views.user(by) if by else None})
 
 
 def _closed(c):
@@ -129,7 +146,7 @@ def join(c, d):
     session = new_id()
     c.send("voice_joined", {"channel_id": cid, "peers": list(room), "session": session})
     room[c.uid] = {"conn": c, "session": session, "server_id": ch["server_id"], "muted": bool(d.get("muted")), "deaf": bool(d.get("deaf")),
-                   "video": False, "screen": False, "force_muted": not p & SPEAK or (ch["server_id"], c.uid) in silenced,
+                   "video": False, "screen": False, "replay": False, "noclip": False, "clip": None, "force_muted": not p & SPEAK or (ch["server_id"], c.uid) in silenced,
                    "rtc_at": 0, "rtc_n": 0}
     where[c.uid] = cid
     _broadcast(cid)
@@ -156,9 +173,15 @@ def voice_state(c, d):
     cid, s = _mine(c)
     if not s:
         return
-    changes = {k: bool(d[k]) for k in ("muted", "deaf", "video", "screen") if k in d}
+    changes = {k: bool(d[k]) for k in ("muted", "deaf", "video", "screen", "replay", "noclip") if k in d}
     if (changes.get("video") or changes.get("screen")) and s["server_id"] and not perms(s["server_id"], c.uid) & STREAM:
         fail(403, "Bu kanalda görüntü paylaşma yetkin yok.")
+    if changes.get("replay") and not sounds.rules(s["server_id"])["replay"]:
+        fail(403, "Bu sunucuda \"Ne dedi?\" özelliği kapalı.")
+    if "clip" in d:  # klibini aldığı yayının sahibi; yayıncı bunu kartta görür
+        changes["clip"] = None if d["clip"] is None else _id(d["clip"])
+        if changes["clip"] is not None and not _clippable(rooms[cid], changes["clip"], c.uid):
+            fail(403, "Bu yayından klip alınamıyor.")
     if any(s[k] != v for k, v in changes.items()):
         s.update(changes)
         _broadcast(cid)
@@ -179,6 +202,7 @@ def voice_mod(c, d):
     if action.endswith("mute"):
         (silenced.add if action == "mute" else silenced.discard)((sid, uid))
         s["force_muted"] = action == "mute" or not perms(sid, uid) & SPEAK
+        s["conn"].send("voice_muted", {"channel_id": cid, "muted": action == "mute", "by": views.user(c.uid)})
         _broadcast(cid)
     elif action.startswith("stop"):
         what = "screen" if action == "stop_screen" else "video"
@@ -188,7 +212,7 @@ def voice_mod(c, d):
         s["conn"].send("voice_stop", {"channel_id": cid, "what": what, "by": views.user(c.uid)})
         _broadcast(cid)
     elif action == "kick":
-        drop_user(uid)
+        drop_user(uid, by=c.uid)
     else:
         dest, _ = channel(_id(d["channel_id"]), c.uid)
         if dest["server_id"] != sid or dest["kind"] != "voice":
@@ -198,7 +222,7 @@ def voice_mod(c, d):
         if dest["id"] == cid:
             return
         _leave(uid)
-        s["conn"].send("voice_kicked", {"reason": "moved", "channel_id": dest["id"]})  # istemci bu kanala kendisi katılır
+        s["conn"].send("voice_kicked", {"reason": "moved", "channel_id": dest["id"], "by": views.user(c.uid)})  # istemci bu kanala kendisi katılır
     audit(sid, c.uid, {"mute": "Mikrofonu kapattı", "unmute": "Mikrofonu açtı", "kick": "Sesten çıkardı", "move": "Ses kanalını değiştirdi", "stop_screen": "Yayınını durdurdu", "stop_cam": "Kamerasını kapattı"}[action],
           views.user(uid)["name"])
 
@@ -287,7 +311,11 @@ def sound(c, d):
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", d["sound"]):
         raise ValueError
     limit(f"sound:{c.uid}", 6, 6)
-    _room_send(cid, "sound", {"channel_id": cid, "user_id": c.uid, "sound": d["sound"]})
+    own = {}
+    if m := re.fullmatch(r"c(\d{1,16})", d["sound"]):  # yüklenmiş ses: dinleyen listede olmayanı da çalabilsin diye adresi yanında gider
+        row = sounds.playable(int(m[1]), c.uid, s["server_id"]) or fail(404, "Bu ses artık yok.")
+        own = {"url": row["url"], "name": row["name"]}
+    _room_send(cid, "sound", {"channel_id": cid, "user_id": c.uid, "sound": d["sound"]} | own)
 
 
 @on("voice_emoji")

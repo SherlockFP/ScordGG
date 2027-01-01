@@ -137,7 +137,7 @@ function settingsPop(anchor) {
   const eq = { ...pref("musicEq") }, isYt = cur()?.kind === "yt", band = (key, label) => range(label, eq[key], { min: -12, max: 12, unit: " dB", oninput: v => { eq[key] = v; setPref("musicEq", { ...eq }); } });
   const bands = h("fieldset.mp-eq", { disabled: isYt }, band("bass", "Bas"), band("mid", "Orta"), band("treble", "Tiz"));
   const p = popover(anchor, h("div.mp-settings", null, h("h3", null, "Müzik ayarları"),
-    toggle("Biri konuşurken müziği kıs", pref("musicDuck"), v => setPref("musicDuck", v), "Yalnızca sende"),
+    duckOptions(),
     isDj() && toggle("DJ modu", !!M.state?.dj, v => act("dj", { on: v }), "Müziği yalnızca Müzik kontrolü yetkisi olanlar yönetir ve ekler. Diğerleri geçmek için oy verebilir."),
     h("h4", null, "Ekolayzer"), isYt ? h("p.muted", null, "YouTube, sesinin işlenmesine izin vermez. Ekolayzer yüklediğin ses dosyalarında çalışır.") : null, bands,
     !isYt && button("Düz yap", () => { setPref("musicEq", { bass: 0, mid: 0, treble: 0 }); p.close(); }, { kind: "small ghost" })), { side: "top" });
@@ -253,7 +253,7 @@ function build() {
     const s = M.state, list = s?.queue || [];
     if (!list.length) return reset("bos", h("p.muted", null, s ? "Sırada başka şarkı yok. Yukarıdan arayarak ya da ses dosyası seçerek ekleyebilirsin." : "Bot henüz kanalda değil. Bir şarkı ekleyince gelir ve kanaldaki herkes aynı anda dinler."));
     if (view !== "sira") { const box = h("div.mp-list"), info = h("span"), clear = button("Temizle", async () => { if (await confirmBox({ title: "Sıra temizlensin mi?", body: "Bekleyen bütün şarkılar çıkarılır, çalan şarkı sürer.", label: "Temizle", danger: true })) act("clear"); }, { kind: "small ghost" });
-      reset("sira", h("div.mp-sect", null, info, button("Kaydet", () => newList([cur(), ...M.state.queue].filter(Boolean)), { kind: "small ghost", icon: "list-plus" }), clear), box); syncQueue = Object.assign(keyed(box), { info, clear }); }
+      reset("sira", h("div.mp-sect", null, info, button("Kaydet", () => newList([cur(), ...M.state.queue].filter(Boolean)), { kind: "small ghost", icon: "list-plus" }), clear), box); syncQueue = Object.assign(keyed(box, { move: true }), { info, clear }); }
     const may = mayControl(), total = list.reduce((n, t) => n + t.length, 0);
     syncQueue.info.textContent = `${list.length} şarkı bekliyor${total ? `, ${duration(total)}` : ""}`; syncQueue.clear.hidden = !may;
     syncQueue(list, { key: t => t.key, sig: t => `${t.title}|${t.length}|${may}`, make: t => {
@@ -266,10 +266,10 @@ function build() {
   let dragKey = null;
   const mark = to => body.querySelectorAll(".mp-row").forEach(r => { r.classList.toggle("drop-before", r === to?.row && !to.after); r.classList.toggle("drop-after", r === to?.row && to.after); });
   const target = e => { const r = e.target.closest?.(".mp-row"); if (!r) return null; const b = r.getBoundingClientRect(); return { row: r, after: e.clientY > b.top + b.height / 2 }; };
-  body.addEventListener("dragstart", e => { dragKey = +e.target.dataset?.key || null; if (dragKey) e.dataTransfer.effectAllowed = "move"; });
+  body.addEventListener("dragstart", e => { dragKey = +e.target.dataset?.key || null; if (dragKey) { e.dataTransfer.effectAllowed = "move"; requestAnimationFrame(() => e.target.classList.add("dragging")); } });
   body.addEventListener("dragover", e => { if (dragKey) { e.preventDefault(); mark(target(e)); } });
   body.addEventListener("dragleave", e => { if (!body.contains(e.relatedTarget)) mark(null); });
-  body.addEventListener("dragend", () => { dragKey = null; mark(null); });
+  body.addEventListener("dragend", e => { dragKey = null; mark(null); e.target.classList?.remove("dragging"); });
   body.addEventListener("drop", e => {
     if (!dragKey) return; e.preventDefault(); e.stopPropagation();
     const t = target(e), keys = M.state?.queue.map(x => x.key).filter(k => k !== dragKey) || [];
@@ -303,7 +303,7 @@ function build() {
     had = !!M.state;
     const t = cur(), s = M.state, on = listening() || open && !!V.channelId, yt = t?.kind === "yt";
     el.hidden = !on || M.hidden && !!s;
-    if (!on) { open = false; return; }
+    if (!on) { open = false; return place(); }
     el.classList.toggle("open", open); el.dataset.kind = t?.kind || "bos";
     const quiet = silent(), playing = !!s?.playing && !quiet, may = mayControl();
     if (face.dataset.sig !== (t ? same(t) + t.title : "")) { face.dataset.sig = t ? same(t) + t.title : ""; fill(face, t ? art(t) : botFace()); }
@@ -332,7 +332,7 @@ function build() {
     if (!cur()) { seek.max = 1; seek.value = 0; paint(seek); time.textContent = left.textContent = "0:00"; return; }
     const len = M.length, at = Math.min(position(), len || Infinity);
     seek.max = Math.max(1, Math.floor(len)); seek.value = at; paint(seek); time.textContent = duration(at); left.textContent = len ? duration(len) : "";
-    el.style.setProperty("--done", `${len ? at / len * 100 : 0}%`);
+    el.style.setProperty("--done", len ? at / len : 0);
   }
   function drawUps() { fill(up, uploads.map(u => h("div.mp-up", { style: { "--p": `${Math.round(u.p * 100)}%` } }, icon("upload", 15), h("span.grow.ellipsis", null, u.name), h("small", null, `%${Math.round(u.p * 100)}`)))); up.hidden = !uploads.length; }
 
@@ -340,8 +340,10 @@ function build() {
   const small = matchMedia("(max-width: 860px)");
   let pos = JSON.parse(localStorage.getItem(POS) || "null");
   function place() {
+    const docked = !pos || small.matches && open;
+    if (el.hidden || !docked) delete document.body.dataset.mp; else document.body.dataset.mp = open ? "open" : "on"; // kendi görüntünün penceresi yer açsın; :has(body) her DOM değişiminde bütün sayfayı yeniden hesaplatıyordu
     if (el.hidden) return;
-    if (!pos || small.matches && open) { el.style.left = el.style.top = ""; return; }
+    if (docked) { el.style.left = el.style.top = ""; return; }
     el.style.left = `${Math.max(8, Math.min(pos.left, innerWidth - el.offsetWidth - 8))}px`; el.style.top = `${Math.max(8, Math.min(pos.top, innerHeight - el.offsetHeight - 8))}px`;
   }
   head.addEventListener("pointerdown", e => {

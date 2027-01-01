@@ -70,7 +70,7 @@ export function membersPanel(ch) {
     try { await loadMembers(sid); fill(canvas); layout(); }
     catch (e) { fill(canvas, h("div.members-none", null, h("p.muted", null, e.message), button("Tekrar dene", load, { kind: "small" }))); }
   };
-  const later = batch(layout, 100), mine = d => (d.server_id || d.id) === (sid || ch.id) && later();
+  const later = batch(layout, 250), mine = d => (d.server_id || d.id) === (sid || ch.id) && later();
   const outside = e => { if (innerWidth <= 860 && el.isConnected && !el.contains(e.target) && !e.target.closest("dialog, .popover, .topbar")) requestClose(); };
   document.addEventListener("pointerdown", outside);
   const size = new ResizeObserver(() => items.length && paint()); size.observe(scroller);

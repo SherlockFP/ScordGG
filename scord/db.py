@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS channels(
   view_roles TEXT NOT NULL DEFAULT '[]', send_roles TEXT NOT NULL DEFAULT '[]',
   owner_id INTEGER, dm_key TEXT UNIQUE, last_message_id INTEGER NOT NULL DEFAULT 0, legacy TEXT);
 CREATE INDEX IF NOT EXISTS channels_server ON channels(server_id);
+CREATE TABLE IF NOT EXISTS server_themes(server_id INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE, theme TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', colors TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS channel_looks(channel_id INTEGER PRIMARY KEY REFERENCES channels ON DELETE CASCADE, url TEXT NOT NULL, dim INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS channel_members(
   channel_id INTEGER NOT NULL REFERENCES channels ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
@@ -94,6 +95,7 @@ CREATE TABLE IF NOT EXISTS sent(key TEXT PRIMARY KEY, message_id INTEGER NOT NUL
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id) WHERE thread_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_author ON messages(author_id) WHERE kind <> 'system';
+CREATE INDEX IF NOT EXISTS messages_reply ON messages(reply_to) WHERE reply_to IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_winner ON messages(json_extract(meta, '$.winner')) WHERE kind = 'game';
 CREATE INDEX IF NOT EXISTS messages_pinned ON messages(channel_id) WHERE pinned = 1;
 CREATE TABLE IF NOT EXISTS message_edits(
@@ -122,6 +124,19 @@ CREATE TABLE IF NOT EXISTS saved(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
   message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE, UNIQUE(user_id, message_id));
 CREATE INDEX IF NOT EXISTS saved_message ON saved(message_id);
+-- "Cevap bekleyenler" listesinden kapatılanlar.
+CREATE TABLE IF NOT EXISTS dismissed(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+  PRIMARY KEY(user_id, message_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS dismissed_message ON dismissed(message_id);
+-- Yarım kalan mesajlar; gönderilince silinir. thread_id 0: kanalın kendisi. v: her yazışta artan sürüm.
+CREATE TABLE IF NOT EXISTS drafts(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, channel_id INTEGER NOT NULL REFERENCES channels ON DELETE CASCADE,
+  thread_id INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL, v INTEGER NOT NULL, PRIMARY KEY(user_id, channel_id, thread_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS drafts_channel ON drafts(channel_id);
+-- Odak saati: süreli "Rahatsız etme". prev: bitince dönülecek durum, allow: JSON ["u<kişi>" | "s<sunucu>"].
+CREATE TABLE IF NOT EXISTS focus_hours(
+  user_id INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE, until INTEGER NOT NULL, prev TEXT NOT NULL, allow TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS reminders(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
   message_id INTEGER REFERENCES messages ON DELETE SET NULL, about INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
@@ -207,6 +222,14 @@ CREATE TABLE IF NOT EXISTS music_playlists(
 CREATE INDEX IF NOT EXISTS music_playlists_owner ON music_playlists(owner_id);
 CREATE INDEX IF NOT EXISTS music_playlists_server ON music_playlists(server_id);
 CREATE TABLE IF NOT EXISTS music_settings(server_id INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE, dj INTEGER NOT NULL DEFAULT 0);
+
+-- Ses panosuna yüklenen sesler: server_id doluysa sunucunun, user_id doluysa kişinin kendisinin. voice_rules satırı yoksa hepsi serbest.
+CREATE TABLE IF NOT EXISTS sounds(
+  id INTEGER PRIMARY KEY, server_id INTEGER REFERENCES servers ON DELETE CASCADE, user_id INTEGER REFERENCES users ON DELETE CASCADE,
+  by_id INTEGER NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, length REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS sounds_server ON sounds(server_id);
+CREATE INDEX IF NOT EXISTS sounds_user ON sounds(user_id);
+CREATE TABLE IF NOT EXISTS voice_rules(server_id INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE, replay INTEGER NOT NULL, own_sounds INTEGER NOT NULL);
 
 -- Günün Kelimesi: day = İstanbul günü (YYYY-MM-DD), guesses = JSON [sözcük], state: playing | won | lost
 CREATE TABLE IF NOT EXISTS word_days(day TEXT PRIMARY KEY, word TEXT NOT NULL) WITHOUT ROWID;

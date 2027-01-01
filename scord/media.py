@@ -96,6 +96,15 @@ async def upload(request: Request, me: Me):
     return {"url": f"/uploads/{id_}", "name": name, "size": size, "type": kind}
 
 
+@api.delete("/api/uploads/{file_id}")
+async def discard(file_id: str, me: Me):
+    """Gönderilmekten vazgeçilen ya da düzenlenip değiştirilen dosya; bir yerde kullanılıyorsa durur."""
+    if not db.one("SELECT 1 FROM uploads WHERE id=? AND user_id=?", file_id, me["id"]):
+        fail(404, "Dosya bulunamadı.")
+    storage.release(f"/uploads/{file_id}")
+    return {"ok": True}
+
+
 @api.api_route("/uploads/{file_id}", methods=["GET", "HEAD"])
 async def serve(file_id: str):
     # Yol, istekten değil veritabanındaki kayıttan gelir; klasör dışına çıkılamaz

@@ -112,7 +112,7 @@ function postCard(p, { opened = false, ondelete = () => {} } = {}) {
   };
   const remove = async () => { if (await confirmBox({ title: "Gönderi silinsin mi?", body: "Beğenileri ve yorumlarıyla birlikte kalıcı olarak silinir.", label: "Sil", danger: true })) { await api.del(`/posts/${p.id}`); ondelete(p.id); } };
   const more = e => menu(e.currentTarget, [
-    { label: "Bağlantıyı kopyala", icon: "link", run: () => copy(link).catch(oops) },
+    { label: "Bağlantıyı kopyala", icon: "link", run: () => copy(link, "Gönderinin bağlantısı kopyalandı").catch(oops) },
     own && { label: "Düzenle", icon: "pencil", run: edit }, own && "-", own && { label: "Sil", icon: "trash-2", danger: true, run: () => remove().catch(oops) },
     !own && "-", !own && { label: "Yazanı engelle", icon: "ban", danger: true, run: () => block(p.author.id).then(() => relation(p.author.id) === "blocked" && ondelete(p.id)).catch(oops) }]);
   el = h("article.post", { "data-post": p.id, ondblclick: e => { if (!e.target.closest("button, a, video, textarea, .post-comments")) double(e); } },

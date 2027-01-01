@@ -1,9 +1,10 @@
 // Tema düzenleyici, kodla paylaşma ve sohbetteki tema kartı.
 import { S, pref, setPref } from "../store.js";
 import { button, copy, field, fill, h, icon, iconButton, menu, modal, oops, promptBox, toast } from "../ui.js";
-import { PARTS, cleanName, decode, encode, pack, problems, repair, surprise, unpack } from "../theme.js";
-import { activeTheme, allThemes, colorsOf, paintTheme, tryColors } from "../look.js";
+import { CHARACTERS, PARTS, cleanName, decode, encode, pack, problems, repair, surprise, unpack } from "../theme.js";
+import { activeTheme, allThemes, colorsOf, keepsAccent, loadCharacters, paintTheme, serverTheme, tryColors } from "../look.js";
 import { goChannel } from "../router.js";
+import { answerServerTheme } from "./server-theme.js";
 import { chatItems, choose } from "./message.js";
 import { sendMessage } from "./composer.js";
 
@@ -14,7 +15,8 @@ export const miniTheme = (id, colors) => paintTheme(h("div.mini", { "aria-hidden
 /** Temayı seçer: otomatik geçiş ve ayrı seçilmiş vurgu rengi temanın önüne geçmesin diye kapanır. */
 export function useTheme(id) {
   if (pref("themeAuto") !== "kapali") { setPref("themeAuto", "kapali"); toast("Otomatik tema kapandı."); }
-  if (id.startsWith("ozel-") && pref("accent")) setPref("accent", "");
+  if (serverTheme() && serverTheme() !== id) { answerServerTheme(false); toast("Bu sunucunun teması senin için kapandı. Sunucu menüsünden yeniden açabilirsin."); }
+  if (!keepsAccent(id) && pref("accent")) setPref("accent", "");
   setPref("theme", id);
 }
 /** Kendi temalarıma ekler → tema kimliği; yer yoksa null. */
@@ -98,10 +100,11 @@ export function shareTheme(anchor, id) {
 
 /** Sohbete gelen tema. */
 export function themeCard(name, packed) {
-  const colors = unpack(packed);
+  const colors = unpack(packed), char = CHARACTERS.find(c => pack(c[3]) === packed.toLowerCase())?.[0]; // karakterli tema herkeste var: kod yalnızca renklerini taşır, biçimiyle birlikte açılır
+  if (char) loadCharacters();
   const apply = button("Kullan", () => {
-    const before = [pref("theme"), pref("themeAuto"), pref("accent")], id = store(name, colors); if (!id || id === activeTheme()) return id && toast("Bu temayı zaten kullanıyorsun.");
+    const before = [pref("theme"), pref("themeAuto"), pref("accent")], id = char || store(name, colors); if (!id || id === activeTheme()) return id && toast("Bu temayı zaten kullanıyorsun.");
     useTheme(id); toast(`${name} uygulandı.`, { kind: "ok", action: { label: "Geri al", run: () => ["theme", "themeAuto", "accent"].forEach((k, i) => setPref(k, before[i])) } });
   }, { kind: "small primary", icon: "palette" });
-  return h("div.theme-card", null, miniTheme(null, colors), h("div", null, h("b.ellipsis", null, name), h("small", null, "SCORD teması"), h("div.row", null, apply, iconButton("copy", "Kodu kopyala", () => copy(encode(name, colors), "Tema kodu kopyalandı"), { class: "small" }))));
+  return h("div.theme-card", null, char ? miniTheme(char) : miniTheme(null, colors), h("div", null, h("b.ellipsis", null, name), h("small", null, "SCORD teması"), h("div.row", null, apply, iconButton("copy", "Kodu kopyala", () => copy(encode(name, colors), "Tema kodu kopyalandı"), { class: "small" }))));
 }

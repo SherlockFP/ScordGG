@@ -1,7 +1,8 @@
 // Tek mesajın çizimi, yerinde güncellenmesi, araç çubuğu ve menüsü. Liste ve kaydırma chat.js'tedir.
 import * as api from "../api.js";
-import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, on, pref, relation, user } from "../store.js";
-import { avatar, button, busy, confirmBox, copy, dayOf, duration, empty, fileSize, fill, fullTime, h, icon, iconButton, menu, modal, oops, popover, serverIcon, spinner, timeOf, toast, setIcon } from "../ui.js";
+import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, on, pref, relation, setPref, user } from "../store.js";
+import { avatar, button, busy, confirmBox, copy, copyLink, dayOf, duration, empty, fileSize, fill, fullTime, h, icon, iconButton, menu, modal, oops, popover, serverIcon, spinner, timed, timeOf, toast, setIcon } from "../ui.js";
+import { animate, burst, still } from "../motion.js";
 import { emojiNode, format, plain, urls, youtubeId } from "../format.js";
 import { fold, pickEmoji, quickEmojis, useEmoji } from "../emoji.js";
 import { confetti, scene, sticker } from "../art.js";
@@ -13,21 +14,23 @@ import { startCall } from "./voice.js";
 import { sendMessage, textInput } from "./composer.js";
 import { remindMenu, toggleSaved } from "./saved.js";
 import { playItems, playText } from "./music.js";
-import { reportModal } from "./moderation.js";
+import { reportModal } from "../lazy.js";
 import { translateMessage } from "./translate.js";
 import { CODE as THEME } from "../theme.js";
 import { themeCard } from "./theme-studio.js";
 
 const STICKER = /^<sticker:([a-z0-9_-]+)>$/, GIF = /^https:\/\/[\w.-]+\.giphy\.com\/\S+$/;
 const POST = new RegExp(`${location.origin.replaceAll(".", "\\.")}/#/gonderi/(\\d+)`); // akıştan paylaşılan gönderi
-const calm = () => +getComputedStyle(document.documentElement).getPropertyValue("--speed") === 0;
+const calm = still;
 const serverId = m => channel(m.channel_id)?.server_id || null;
 const mine = m => m.author.id === S.me.id;
 const canModerate = m => { const c = channel(m.channel_id); return c?.server_id ? can(c.server_id, PERM.MANAGE_MESSAGES) : c?.owner_id === S.me.id; };
 const canPin = m => m.kind !== "system" && (!serverId(m) || canModerate(m));
-const canReact = m => !serverId(m) || can(serverId(m), PERM.SEND);
+export const canReact = m => !serverId(m) || can(serverId(m), PERM.SEND);
 const canReport = m => !!serverId(m) && !mine(m) && m.kind !== "system" && m.author.id !== 0;
 const canWrite = m => { const c = channel(m.channel_id); return !!c && canSend(c); };
+
+export const canReply = m => m.kind !== "system" && !m.pending && !m.failed && canWrite(m);
 
 /** Listelerde ve yanıtlarda kullanılan tek satırlık özet. */
 export function summary(m) {
@@ -66,9 +69,9 @@ function build(el, fresh) {
   el.nameEl = h("button.msg-name.ellipsis", who);
   fill(el,
     m.reply_to && replyRow(m.reply_to),
-    h("div.msg-gutter", null, h("button.msg-avatar", { ...who, tabIndex: -1, "aria-hidden": "true" }, avatar(user(m.author.id).username === "?" ? m.author : user(m.author.id), 40)), h("time", { "data-tip": fullTime(m.created_at) }, timeOf(m.created_at))),
+    h("div.msg-gutter", null, h("button.msg-avatar", { ...who, tabIndex: -1, "aria-hidden": "true" }, avatar(user(m.author.id).username === "?" ? m.author : user(m.author.id), 40)), h("time", { ...timed(m.created_at) }, timeOf(m.created_at))),
     h("div.msg-main", null,
-      h("header.msg-head", null, el.nameEl, h("time", { dateTime: new Date(m.created_at).toISOString(), "data-tip": fullTime(m.created_at) }, el.isPreview ? `${dayOf(m.created_at)} ${timeOf(m.created_at)}` : timeOf(m.created_at)), el.flags),
+      h("header.msg-head", null, el.nameEl, h("time", { dateTime: new Date(m.created_at).toISOString(), ...timed(m.created_at) }, el.isPreview ? `${dayOf(m.created_at)} ${timeOf(m.created_at)}` : timeOf(m.created_at)), el.flags),
       el.content, el.card, el.reacts, el.threadBox));
   paintName(el); paintContent(el); paintFlags(el); paintReactions(el); paintThread(el);
   return el;
@@ -119,7 +122,7 @@ function systemRow(el, m, fresh) {
   if (e === "event" && serverId(m)) extra = h("a", { href: `#/s/${serverId(m)}/etkinlikler` }, "Etkinliğe bak");
   if (e === "call" && !serverId(m) && m.meta.duration !== undefined) extra = button(other ? "Geri ara" : "Tekrar ara", () => startCall(m.channel_id), { kind: "small", icon: "phone" });
   const text = m.meta.missed ? h("span.missed", null, format(m.content, { channelId: m.channel_id })) : h("span", null, format(m.content, { channelId: m.channel_id }));
-  return fill(el, h("div.msg-gutter", null, icon(SYSTEM_ICONS[e] || "info", 18)), h("div.msg-main", null, text, h("time", { "data-tip": fullTime(m.created_at) }, timeOf(m.created_at)), extra));
+  return fill(el, h("div.msg-gutter", null, icon(SYSTEM_ICONS[e] || "info", 18)), h("div.msg-main", null, text, h("time", { ...timed(m.created_at) }, timeOf(m.created_at)), extra));
 }
 
 // ── İçerik ──
@@ -130,7 +133,7 @@ function paintContent(el) {
   if (theme) box.append(themeCard(theme[1], theme[2]));
   else if (art) box.append(h("div.msg-sticker", null, art));
   else if (gif) box.append(h("button.att-img.gif", { type: "button", "aria-label": "GIF'i büyüt", onclick: e => lightbox(e.currentTarget) }, h("img", { src: m.content, alt: "GIF", loading: "lazy" })));
-  else if (!el.card && (text || post && m.edited_at)) box.append(h("div.msg-text", null, format(text, { channelId: m.channel_id }), m.edited_at && [" ", h("button.edited", { type: "button", "data-tip": fullTime(m.edited_at), onclick: () => showHistory(m) }, "(düzenlendi)")]));
+  else if (!el.card && (text || post && m.edited_at)) box.append(h("div.msg-text", null, format(text, { channelId: m.channel_id }), m.edited_at && [" ", h("button.edited", { type: "button", ...timed(m.edited_at), onclick: () => showHistory(m) }, "(düzenlendi)")]));
   if (post) box.append(postLink(+post[1]));
   if (m.kind === "voice" && m.attachments[0]) box.append(audioPlayer(m.attachments[0].url, m.meta));
   else if (m.attachments.length) box.append(attachments(m.attachments));
@@ -147,7 +150,7 @@ function attachments(list) {
 }
 const fit = a => ({ width: `${Math.round(Math.min(a.w, 420, 340 * a.w / a.h))}px` });
 function imageBox(a, single) {
-  const img = h("img", { src: a.url, alt: a.name, loading: "lazy", draggable: false, onerror: e => e.target.parentElement.classList.add("broken"), onload: e => e.target.parentElement.classList.add("ready") });
+  const img = h("img", { alt: a.name, loading: "lazy", decoding: "async", draggable: false, width: a.w || null, height: a.h || null, onerror: e => e.target.parentElement.classList.add("broken"), onload: e => e.target.parentElement.classList.add("ready"), src: a.url });
   return h("button.att-img", { type: "button", "aria-label": `${a.name}, büyüt`, dataset: { name: a.name }, style: single && a.w ? { ...fit(a), aspectRatio: `${a.w}/${a.h}` } : {}, onclick: e => lightbox(e.currentTarget) }, img);
 }
 
@@ -166,11 +169,28 @@ export function lightbox(from, go) {
     info.textContent = [fullTime(msg.created_at), all.length > 1 && `${i + 1}/${all.length}`].filter(Boolean).join(", ");
     down.href = open.href = src; down.download = all[i].dataset.name || "gorsel";
     prev.disabled = !i; next.disabled = i === all.length - 1;
-    if (dir && !calm()) img.animate([{ opacity: 0, translate: `${dir * 40}px 0` }, {}], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+    if (dir) animate(img, [{ opacity: 0, transform: `translateX(${dir * 40}px)` }, {}], { duration: 220 });
   }
-  const m = modal({ title: "Görsel", bare: true, size: "lightbox", body: [h("header.lb-head", null, h("span.grow", null, name, info), go && iconButton("message-circle", "Mesaja git", () => { m.close(); go(all[i].m); }), open, down, iconButton("x", "Kapat", () => m.close())), stage, prev, next], onclose: () => from.isConnected && from.focus({ preventScroll: true }) });
+  /** Küçük resimle büyük görsel arasındaki dönüşüm. Küçük resim kırpılmışsa fazlası clip-path ile gizlenir. */
+  function between() {
+    const small = all[i].getBoundingClientRect(), big = img.getBoundingClientRect(); // img: henüz canlandırılmıyor
+    if (!small.width || !big.width || small.bottom < 0 || small.top > innerHeight || stage.classList.contains("zoom")) return null;
+    const k = Math.max(small.width / big.width, small.height / big.height), cx = Math.max(0, (big.width - small.width / k) / 2), cy = Math.max(0, (big.height - small.height / k) / 2);
+    return { transformOrigin: "0 0", transform: `translate(${small.left - big.left - cx * k}px, ${small.top - big.top - cy * k}px) scale(${k})`, clipPath: `inset(${cy}px ${cx}px round ${10 / k}px)` };
+  }
+  const whole = { transformOrigin: "0 0", transform: "none", clipPath: "inset(0px 0px round 8px)" };
+  function leave() {
+    const to = !still() && between(), thumb = all[i]; if (!to) return 0;
+    thumb.style.visibility = "hidden"; setTimeout(() => { thumb.style.visibility = ""; }, 210);
+    animate(img, [whole, to], { duration: 210, fill: "forwards" });
+    return 210;
+  }
+  const m = modal({ title: "Görsel", bare: true, size: "lightbox", onleave: leave, body: [h("header.lb-head", null, h("span.grow", null, name, info), go && iconButton("message-circle", "Mesaja git", () => { m.close(); go(all[i].m); }), open, down, iconButton("x", "Kapat", () => m.close())), stage, prev, next], onclose: () => from.isConnected && from.focus({ preventScroll: true }) });
   m.el.addEventListener("keydown", e => { if (e.key === "ArrowLeft") show(i - 1); if (e.key === "ArrowRight") show(i + 1); });
   show(i);
+  if (still()) return;
+  const thumb = all[i], fly = () => { const at = m.el.isConnected && between(); if (!at) return; thumb.style.visibility = "hidden"; const a = animate(img, [at, whole], { duration: 280 }); if (a) a.onfinish = a.oncancel = () => { thumb.style.visibility = ""; }; };
+  img.complete && img.naturalWidth ? fly() : img.decode?.().then(fly, () => {});
 }
 
 const posts = new Map(); // gönderi id → istek; mesaj yeniden çizilince baştan sorulmaz
@@ -303,6 +323,7 @@ function rollCard(m, fresh) {
 
 // ── Tepkiler ──
 const names = ids => { const n = ids.map(id => id === S.me.id ? "Sen" : user(id).username === "?" ? null : display({ id }, channel(S.route.channelId)?.server_id).name).filter(Boolean).slice(0, 8), more = ids.length - n.length; return (n.length ? n.join(", ") + (more ? ` ve ${more} kişi daha` : "") : `${ids.length} kişi`); };
+const sparkle = (b, emoji) => { const box = b.parentElement, at = h("span.burst-at", { style: { left: `${b.offsetLeft + 16}px`, top: `${b.offsetTop + 14}px` } }); box.append(at); burst(at, () => emojiNode(emoji)); if (at.childElementCount) setTimeout(() => at.remove(), 600); else at.remove(); };
 export function paintReactions(el) {
   const { m, reacts: box } = el;
   if (!box) return;
@@ -313,7 +334,8 @@ export function paintReactions(el) {
     if (!b) {
       b = h("button.reaction", { type: "button", class: first ? "" : "pop", dataset: { emoji: r.emoji, n }, onclick: () => react(el.m, r.emoji), onpointerenter: () => { b.dataset.tip = names(b.users); } }, h("span", null, emojiNode(r.emoji)), h("b", null, n));
       box.insertBefore(b, box.querySelector(".add-reaction"));
-    } else if (+b.dataset.n !== n) { b.lastChild.replaceWith(h("b", { class: n > +b.dataset.n ? "up" : "down" }, n)); b.dataset.n = n; }
+      if (!first && b.isConnected && r.users.includes(S.me.id)) sparkle(b, r.emoji);
+    } else if (+b.dataset.n !== n) { if (n > +b.dataset.n && r.users.at(-1) === S.me.id) sparkle(b, r.emoji); b.lastChild.replaceWith(h("b", { class: n > +b.dataset.n ? "up" : "down" }, n)); b.dataset.n = n; }
     b.users = r.users; b.dataset.tip = names(r.users); b.setAttribute("aria-pressed", String(r.users.includes(S.me.id))); b.setAttribute("aria-label", `${r.emoji.startsWith(":") ? r.emoji.split(":")[1] : r.emoji}, ${n} tepki`);
     b.disabled = !canReact(m);
   }
@@ -384,15 +406,23 @@ export function messageMenu(e, el) {
     ["text", "voice"].includes(m.kind) && { label: "İlet", icon: "forward", run: () => forward(m) }, !sys && "-",
     m.content && !STICKER.test(m.content) && { label: "Metni kopyala", icon: "copy", run: () => copy(picked || getSelection().toString() || m.content.replace(/<@&?\d+>|<#\d+>|<:\w+:\d+>/g, plain)) },
     m.kind === "text" && !STICKER.test(m.content) && /\p{L}/u.test(m.content.replace(/https?:\S+|<[^>]*>/g, "")) && { label: "Çevir", icon: "languages", run: () => translateMessage(el) },
-    { label: "Bağlantıyı kopyala", icon: "link", run: () => copy(`${location.origin}/#/k/${m.channel_id}/${m.id}`) },
+    { label: "Bağlantıyı kopyala", icon: "link", run: () => copyLink(`k/${m.channel_id}/${m.id}`, "Mesajın bağlantısı") },
     !el.inThread && { label: "Buradan okunmadı say", icon: "mail-open", run: () => emit("chat:unread", { m }) },
+    !el.inThread && { label: markOf(m.channel_id) === m.id ? "Kaldığın yer işaretini kaldır" : "Buraya kadar okudum", icon: "book-marked", run: () => toggleMark(m) },
     m.edited_at && { label: "Düzenleme geçmişi", icon: "history", run: () => showHistory(m) },
     m.reactions.length > 0 && { label: "Tepkileri gör", icon: "users", run: () => showReactions(m) },
     canPin(m) && { label: m.pinned ? "Sabitlemeyi kaldır" : "Sabitle", icon: m.pinned ? "pin-off" : "pin", run: () => togglePin(m) },
     (mine(m) && !sys || canModerate(m) || canReport(m)) && "-",
     canReport(m) && { label: "Mesajı raporla", icon: "flag", danger: true, run: () => reportModal(m) },
     (mine(m) && !sys || canModerate(m)) && { label: "Sil", icon: "trash-2", danger: true, hint: e.shiftKey ? "Hemen" : "", run: () => remove(m, e.shiftKey) },
-  ], { onclose: () => el.classList.remove("held") });
+  ], { key: "message", onclose: () => el.classList.remove("held") });
+}
+// ── Kaldığın yer ── Sohbet başına bir işaret; okundu bilgisinden bağımsızdır, kişi kaldırana dek durur.
+export const markOf = channelId => pref("bookmarks")[channelId] || 0;
+function toggleMark(m) {
+  const { [m.channel_id]: old, ...rest } = pref("bookmarks"), all = Object.entries(rest).sort((a, b) => b[1] - a[1]).slice(0, 99);
+  setPref("bookmarks", { ...Object.fromEntries(all), ...(old === m.id ? {} : { [m.channel_id]: m.id }) });
+  toast(old === m.id ? "İşaret kaldırıldı." : "Kaldığın yer işaretlendi. Alt+K ile buraya dönersin.", { kind: "ok", ms: 3000 });
 }
 // ── Alıntı ── Mesaj metninin bir parçası seçilince yanında küçük bir düğme belirir.
 /** Tek bir mesajın metni içindeki seçim → {el, text, range} ya da null. */
@@ -458,14 +488,14 @@ function showHistory(m) {
 
 // ── Seçim penceresi ve iletme ──
 /** items: [{id, name, hint, node}] → seçilen kimlikler ya da null. */
-export function choose({ title, subtitle, items, label, max = 10, none = "Eşleşen yok." }) {
+export function choose({ title, subtitle, items, label, max = 10, none = "Eşleşen yok.", selected = [] }) {
   return new Promise(resolve => {
     let result = null;
-    const chosen = new Set(), list = h("div.choose-list", { role: "group", "aria-label": title });
+    const chosen = new Set(selected), list = h("div.choose-list", { role: "group", "aria-label": title });
     const draw = q => { const found = items.filter(i => fold(`${i.name} ${i.hint || ""}`).includes(fold(q))).slice(0, 100); fill(list, found.length ? found.map(i => h("label.choose", null, i.node, h("span.grow", null, h("b.ellipsis", null, i.name), i.hint && h("small.ellipsis", null, i.hint)), h("input", { type: "checkbox", checked: chosen.has(i.id), onchange: e => { if (!e.target.checked) chosen.delete(i.id); else if (chosen.size < max) chosen.add(i.id); else { e.target.checked = false; toast(`En fazla ${max} seçim yapabilirsin.`); } } }))) : h("p.muted", null, none)); };
     const search = h("input.input", { type: "search", placeholder: "Ara", "aria-label": "Ara", oninput: () => draw(search.value) });
     draw("");
-    modal({ title, subtitle, size: "small", body: [search, list], onclose: () => resolve(result), actions: [{ label: "Vazgeç" }, { label, kind: "primary", run: () => { if (!chosen.size) { toast("Önce birini seç."); return false; } result = [...chosen]; } }] });
+    modal({ title, subtitle, size: "small", body: [search, list], onclose: () => resolve(result), actions: [{ label: "Vazgeç" }, { label, kind: "primary", run: () => { if (!chosen.size && !selected.length) { toast("Önce birini seç."); return false; } result = [...chosen]; } }] });
     search.focus();
   });
 }

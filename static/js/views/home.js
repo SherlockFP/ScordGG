@@ -7,7 +7,8 @@ import { openNav, openServer } from "../shell.js";
 import { batch, keyed, userSig } from "../keyed.js";
 import { scene } from "../art.js";
 import { flame, streakHint, streakOf } from "../streaks.js";
-import { createServerFlow, inviteCode } from "./server-modals.js";
+import { inviteCode } from "../format.js";
+import { createServerFlow, openCatchup } from "../lazy.js";
 import { activePanel, newDmModal, startDM } from "./friends.js";
 import { summary } from "./message.js";
 import { pulse } from "./pulse.js";
@@ -65,8 +66,8 @@ const greeting = () => { const t = new Date().getHours(); return t < 5 ? "İyi g
 /** Sunucusu ya da arkadaşı olanın sayfası → {el, offs, destroy} */
 function dashboard() {
   const title = h("h1"), sub = h("p"), side = activePanel(), events = new Map(), last = new Map(); // last: kanal → {id, m} son mesaj özeti
-  const block = (ic, name) => { const list = h("div.hl-list"), head = h("h2", null, icon(ic, 18), h("span")), box = h("section.hl", { hidden: true }, head, list), sync = keyed(list); return { box, show(items, text, make) { box.hidden = !items.length; head.lastChild.textContent = text || name; sync(items, make); } }; };
-  const unread = block("message-circle", "Okunmamışlar"), series = block("flame", "Serini koru"), agenda = block("calendar", "Bugün");
+  const block = (ic, name, extra) => { const list = h("div.hl-list"), label = h("span"), head = h("h2", null, icon(ic, 18), label, extra && [h("span.grow"), extra]), box = h("section.hl", { hidden: true }, head, list), sync = keyed(list); return { box, show(items, text, make) { box.hidden = !items.length; label.textContent = text || name; sync(items, make); } }; };
+  const unread = block("message-circle", "Okunmamışlar", button("Özet", () => openCatchup(), { kind: "small ghost", icon: "history", "data-tip": "Kaçırdıklarını tek pencerede gör" })), series = block("flame", "Serini koru"), agenda = block("calendar", "Bugün");
   const calm = h("section.hl-calm", { hidden: true }, empty(scene("bildirim-yok", 150), "Kaçırdığın bir şey yok", "Yeni mesajlar, bugünkü etkinlikler ve bitmek üzere olan serilerin burada belirir.",
     button("Birine yaz", () => newDmModal(), { icon: "message-circle" }), button("Akışa göz at", () => go("akis"), { icon: "newspaper" })));
   let ready = false, gone = false;

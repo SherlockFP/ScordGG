@@ -2,15 +2,19 @@
 import * as api from "../api.js";
 import { PERM, S, display, memberOf, on } from "../store.js";
 import { loadMembers } from "../socket.js";
+import { slide, spot } from "../motion.js";
 import { add, avatar, busy, button, confirmBox, copy, dayOf, empty, field, fill, fullTime, h, icon, iconButton, menu, modal, oops, pickFile, popover, promptBox, select, serverIcon, spinner, timeOf, toast, toggle } from "../ui.js";
 import { scene } from "../art.js";
 import { openProfile } from "./profile.js";
 import { serverCard } from "./discover.js";
 import { channelSettings, createChannelModal, createServerFlow, dropFiles, imagePick, inviteModal, loadError, uploadImage } from "./server-modals.js";
 import { automod } from "./automod.js";
+import { serverSounds } from "../voice/soundboard.js";
 import { reports, warnModal } from "./moderation.js";
 import { backup } from "./server-backup.js";
 import { rolePanelModal } from "./role-panel.js";
+import { serverThemeField } from "./server-theme.js";
+import { miniTheme } from "./theme-studio.js";
 export { channelSettings, createChannelModal, createServerFlow, inviteModal };
 
 const num = n => n.toLocaleString("tr-TR");
@@ -27,6 +31,7 @@ const SECTIONS = [
   ["uyeler", "Üyeler", "users", s => s.perms & PEOPLE, people],
   ["kanallar", "Kanallar", "hash", s => s.perms & PERM.MANAGE_CHANNELS, channels],
   ["emojiler", "Emojiler", "smile", s => s.perms & PERM.MANAGE_SERVER, emojis],
+  ["sesler", "Ses ve efektler", "audio-lines", s => s.perms & (PERM.MANAGE_SERVER | PERM.TIMEOUT), serverSounds],
   ["raporlar", "Raporlar", "flag", s => s.perms & PERM.MANAGE_MESSAGES, reports],
   ["yasaklar", "Yasaklar", "ban", s => s.perms & PERM.BAN, ctx => { bans(ctx); ctx.on("member_remove", () => bans(ctx)); }],
   ["koruma", "Otomatik koruma", "shield-check", s => s.perms & PERM.MANAGE_SERVER, automod],
@@ -64,8 +69,9 @@ export function openServerSettings(id, section) {
     current = next[0]; title.textContent = next[1];
     ctx.el = h("div.ss-page"); fill(body, ctx.el); body.scrollTop = 0;
     next[4](ctx);
+    const from = spot(nav.querySelector(".active"), "::after");
     drawNav();
-    nav.querySelector(".active").scrollIntoView({ block: "nearest", inline: "center" });
+    nav.querySelector(".active").scrollIntoView({ block: "nearest", inline: "center" }); slide(from, nav.querySelector(".active"), "::after");
   }
   const close = () => { if (!ctx.blocked()) box.close(); };
   const watch = [
@@ -103,7 +109,7 @@ export function draftOf(ctx, read, save, redraw) {
 // ── Genel ──
 function general(ctx) {
   const read = () => { const { name, icon, banner, description, public: open, welcome, welcome_channel } = ctx.server; return { name, icon, banner, description, public: open, welcome, welcome_channel }; };
-  const preview = h("div.ss-preview", { inert: true });
+  const preview = h("div.ss-preview", { inert: true }), themeBox = serverThemeField(ctx, miniTheme);
   let d;
   const paint = () => fill(preview, serverCard({ ...ctx.server, ...d, online: null }));
   const form = draftOf(ctx, read, diff => api.patch(`/servers/${ctx.id}`, diff), draft => {
@@ -118,6 +124,7 @@ function general(ctx) {
         field("Sunucu adı", text("name", "input.input", { maxLength: 50 })),
         field("Açıklama", text("description", "textarea.input", { maxLength: 300, rows: 3, placeholder: "Burada neler oluyor, kimler gelmeli?" })),
         h("div.srv-boxed", null, toggle("Keşfette göster", d.public, v => { form.set("public", v); }, "Herkes sunucuyu Keşfet sayfasında bulup davetsiz katılabilir.")),
+        themeBox,
         h("h3", null, "Karşılama"),
         field("Karşılama kanalı", select([["", "Kapalı"], ...channels], d.welcome_channel ?? "", v => form.set("welcome_channel", v ? +v : null)), "Katılanlar ve yeni etkinlikler bu kanalda duyurulur."),
         field("Karşılama mesajı", text("welcome", "input.input", { maxLength: 300, placeholder: "{ad} sunucuya katıldı." }), "{ad} katılan kişinin, {sunucu} sunucunun adıyla değişir.")),
@@ -211,7 +218,7 @@ function roles(ctx) {
     if (!r0) { fill(editor, empty(null, "Bir rol seç", "Rengini, yetkilerini ve üyelerini buradan düzenlersin.")); return; }
     const locked = !editable(r0), page = h("div.role-page"), name = h("h3.ellipsis");
     const tabs = h("div.tabs", { role: "tablist" });
-    const drawTabs = () => fill(tabs, [["yetki", "Yetkiler"], !r0.is_default && ["gorunum", "Görünüm"], !r0.is_default && ["uye", `Üyeler (${count.get(picked) || 0})`]].filter(Boolean).map(([k, l]) => h("button", { type: "button", role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; drawTabs(); drawTab(); } }, l)));
+    const drawTabs = () => fill(tabs, [["yetki", "Yetkiler"], !r0.is_default && ["gorunum", "Görünüm"], !r0.is_default && ["uye", `Üyeler (${count.get(picked) || 0})`]].filter(Boolean).map(([k, l]) => h("button", { type: "button", role: "tab", "aria-selected": String(k === tab), onclick: () => { const on = () => tabs.querySelector("[aria-selected=true]"), from = spot(on(), "::after"); tab = k; drawTabs(); slide(from && { ...from, h: on().offsetHeight }, on(), "::after"); drawTab(); } }, l)));
     if (r0.is_default) tab = "yetki";
     fill(editor, h("header.role-head", null, iconButton("arrow-left", "Rol listesi", () => { if (!ctx.blocked()) { wrap.classList.remove("picked"); picked = null; drawEditor(); drawList(); } }, { class: "role-back" }), name,
       !r0.is_default && !locked && [h("span.grow"), iconButton("arrow-up", "Yukarı taşı", () => move(picked, all().findIndex(r => r.id === picked) - 1), { "data-move": -1 }), iconButton("arrow-down", "Aşağı taşı", () => move(picked, all().findIndex(r => r.id === picked) + 1), { "data-move": 1 }),

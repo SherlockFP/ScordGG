@@ -91,6 +91,9 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
   });
   await step("ses iki yönde akar", async () => {
     for (const p of [ayse, berk]) await p.locator(".side-link", { has: p.locator('use[href="#i-volume-2"]') }).first().click();
+    // İlk katılıştan önce mikrofon kontrolü: biri dener, biri atlar
+    await berk.locator("dialog button", { hasText: "3 saniye kaydet" }).click(); await berk.locator(".mc-advice li").waitFor(); await berk.shot("mikrofon-kontrolu");
+    for (const p of [ayse, berk]) await p.locator("dialog button", { hasText: "Kanala katıl" }).click();
     const stats = p => p.evaluate(async () => (await import(document.querySelector("script[type=module]").src.replace("main.js", "") + "views/voice.js")).V.stats);
     for (const p of [ayse, berk]) {
       let st;
@@ -99,6 +102,10 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
       console.log("  ", JSON.stringify(st));
     }
     await ayse.shot("ses");
+    // "Ne dedi?": açan görünür, kısayol son sesleri yalnızca onda çalar
+    await berk.evaluate(async () => (await import(document.querySelector("script[type=module]").src.replace("main.js", "") + "store.js")).setPref("replay", true));
+    await ayse.locator(".vs-watch", { hasText: "Ne dedi? açık: Berk" }).waitFor(); await berk.waitForTimeout(2500); await berk.bringToFront(); await berk.keyboard.press("Alt+r"); await berk.locator(".replay-bar time", { hasText: /\/ 0:0[1-9]/ }).waitFor(); await berk.shot("ne-dedi");
+    await berk.locator(".replay-bar").getByLabel("Kapat").click(); await berk.evaluate(async () => (await import(document.querySelector("script[type=module]").src.replace("main.js", "") + "store.js")).setPref("replay", false)); await ayse.locator(".vs-watch").waitFor({ state: "detached" });
     await ayse.locator('.vc[aria-label="Çizim tahtası"]').click(); await berk.locator(".toast", { hasText: "çizim tahtasını açtı" }).locator("button", { hasText: "Katıl" }).click();
     const r = await ayse.locator(".bd-paper").boundingBox(); await ayse.mouse.move(r.x + 60, r.y + 60); await ayse.mouse.down(); await ayse.mouse.move(r.x + 220, r.y + 140, { steps: 12 }); await ayse.mouse.up();
     await berk.waitForFunction(async () => (await import(document.querySelector("script[type=module]").src.replace("main.js", "") + "voice/board.js")).board.digest().startsWith("0:1:")); await ayse.shot("tahta");
@@ -132,6 +139,10 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     console.log("  ", JSON.stringify(await until(v => v.h === 720)));
     assert.ok(await voice(ayse, "m => Object.values(m.V.stats.peers)[0].bitrate > 5"), "yayın sürerken ses kesilmemeli");
     await ayse.locator(".tile.t-screen .tile-meta", { hasText: "1280×720" }).waitFor(); await ayse.shot("yayin");
+    // Klip: yayıncı görür, son saniyeler sohbete gider
+    await ayse.bringToFront(); await ayse.locator('.tile.t-screen .icon-btn[aria-label="Klip"]').click(); await ayse.locator(".clip-pop .switch").click(); await berk.locator(".vs-watch", { hasText: "Klip alabilir: Ayşe" }).waitFor();
+    await ayse.waitForTimeout(3500); await ayse.keyboard.press("Alt+c"); await ayse.waitForFunction(() => document.querySelector(".clip-view video")?.videoWidth > 0); await ayse.shot("klip");
+    await ayse.locator("dialog button", { hasText: "Sohbete gönder" }).click(); await ayse.locator(".toast", { hasText: "gönderildi" }).waitFor();
     await berk.bringToFront(); await berk.locator('.vc-more[aria-label="Yayın ayarları"]').click(); await berk.locator('.share-pop [data-value="360p"]').click(); await berk.keyboard.press("Escape");
     await ayse.bringToFront(); await until(v => v.w === 640); // yayın kesilmeden küçüldü (sahte ekran 640×480 verebilir)
     await berk.bringToFront(); await berk.goto(`${URL}/#/k/${text}`); await berk.locator(".self-view:visible").waitFor(); await berk.locator(".self-open").click(); await berk.locator(".self-view").waitFor({ state: "hidden" });
@@ -179,6 +190,51 @@ const step = async (name, fn) => { await fn(); console.log("✓", name); };
     const r = await can.evaluate(async ([dm, sid]) => Promise.all([`/api/channels/${dm}/messages`, `/api/servers/${sid}/members`].map(u => fetch(u).then(r => r.status))), [dm, sid]);
     assert.deepEqual(r, [404, 404]);
     errors.splice(0, errors.length, ...errors.filter(e => !/^can:.*404/.test(e))); await can.context().close();
+  });
+  await step("performans modu: ayar, sayaç, arka planda duran canlandırma, kayan gösterge", async () => {
+    const p = ayse; await p.goto(`${URL}/#/`); await p.locator(".me-row [aria-label=Ayarlar]").click();
+    await p.locator(".set-nav .side-link", { hasText: "Görünüm" }).click();
+    await p.locator(".choices.four [data-value=aurora]").click();
+    const pick = p.getByRole("radiogroup", { name: "Performans modu" }).locator("button"), lite = () => p.evaluate(() => document.documentElement.hasAttribute("data-lite")), moving = () => p.evaluate(() => document.getAnimations().filter(a => /^aurora/.test(a.animationName) && a.playState === "running").length);
+    assert.equal(await lite(), false); assert.equal(await moving(), 2);
+    await pick.nth(2).click();
+    assert.ok(await p.evaluate(() => document.getAnimations().some(a => a.effect.pseudoElement === "::before" && !a.animationName)), "gösterge kaymalı");
+    assert.equal(await lite(), true); assert.equal(await moving(), 0);
+    await pick.nth(1).click(); assert.equal(await lite(), false);
+    await p.locator(".toggle-row", { hasText: "Kare ve bellek sayacı" }).click(); await p.locator(".perf-meter", { hasText: /FPS/ }).waitFor();
+    await p.evaluate(() => { document.hasFocus = () => false; dispatchEvent(new Event("blur")); }); await p.waitForTimeout(200); assert.equal(await moving(), 0, "arkadayken durmalı");
+    await p.evaluate(() => { delete document.hasFocus; dispatchEvent(new Event("focus")); }); assert.equal(await moving(), 2);
+    await p.locator(".toggle-row", { hasText: "Kare ve bellek sayacı" }).click(); await p.locator(".choices.four [data-value=yok]").click();
+    await p.keyboard.press("Escape"); await p.locator("dialog").waitFor({ state: "detached" });
+  });
+  await step("temalar: önizleme, seçim, tembel yükleme, sunucu teması", async () => {
+    const look = p => p.evaluate(() => document.documentElement.dataset.char || document.documentElement.dataset.theme), until = (p, want) => p.waitForFunction(t => (document.documentElement.dataset.char || document.documentElement.dataset.theme) === t, want);
+    const p = ayse; await p.goto(`${URL}/#/`); await p.reload(); await p.waitForSelector(".me-row");
+    const loaded = re => p.evaluate(r => performance.getEntriesByType("resource").some(e => new RegExp(r).test(e.name)), re);
+    const first = await look(p); assert.equal(await p.locator("link[href$='themes.css']").count(), 0, "karakterli temalar ilk açılışta inmemeli");
+    await p.locator(".me-row [aria-label=Ayarlar]").click(); await p.locator(".set-nav .side-link", { hasText: "Görünüm" }).click();
+    await p.locator(".tp .segmented button", { hasText: "Karakterli" }).click(); assert.equal(await p.locator(".tp-card").count(), 12); await p.waitForTimeout(300); assert.equal(await loaded("marcellus|vt323"), false, "yazı tipi yalnızca o temada inmeli");
+    await p.locator('[data-value="terminal"]').hover(); await p.mouse.move(700, 430, { steps: 3 }); await p.locator('[data-value="terminal"]').hover({ position: { x: 30, y: 30 } }); await until(p, "terminal"); assert.ok(await p.evaluate(() => document.fonts.ready.then(() => document.fonts.check("16px JetBrains"))));
+    await p.locator(".tp input[type=search]").hover(); await until(p, first); // ayrılınca eskisi
+    await p.locator('[data-value="cay"]').click(); await until(p, "cay"); await p.shot("tema-secici");
+    await p.locator('[data-id="gazete"] [aria-label$="uygulamada dene"]').click(); await p.locator(".try-bar").waitFor(); await until(p, "gazete"); await p.locator(".try-bar button", { hasText: "Vazgeç" }).click(); await until(p, "cay");
+    await p.reload(); await until(p, "cay"); // kaydedildi
+    await p.api("PUT", `/servers/${sid}/theme`, { theme: { id: "uzay" } }); await berk.goto(`${URL}/#/s/${sid}/etkinlikler`); const ask = berk.locator(".toast", { hasText: "için tema" }); await ask.waitFor(); const mine = await look(berk); assert.notEqual(mine, "uzay", "sorulmadan uygulanmamalı");
+    await ask.locator("button", { hasText: "Kullan" }).click(); await until(berk, "uzay"); await berk.goto(`${URL}/#/`); await until(berk, mine);
+    await p.api("PUT", `/servers/${sid}/theme`, { theme: null }); await p.api("PATCH", "/me", { settings: { theme: first } }); await until(p, first);
+  });
+  await step("kaçırdıkların, odakta özel arama, klip izni ve tercihler yenilemede kalır", async () => {
+    const mod = (p, file, body) => p.evaluate(`import(document.querySelector("script[type=module]").src.replace("main.js", "") + "${file}").then(m => ${body})`), ids = { ayse: (await ayse.api("GET", "/auth/me")).id, berk: (await berk.api("GET", "/auth/me")).id };
+    await ayse.goto(`${URL}/#/arkadaslar`); await berk.goto(`${URL}/#/k/${text}`); await berk.waitForSelector(".composer textarea"); await berk.api("POST", `/channels/${text}/messages`, { content: `<@${ids.ayse}> saat kaçta?` });
+    await ayse.evaluate(() => localStorage.setItem("scord_here_at", Date.now() - 5 * 36e5)); await ayse.bringToFront(); await ayse.reload(); await ayse.locator(".toast button", { hasText: "Özeti aç" }).click();
+    await ayse.locator(".cu-item", { hasText: "saat kaçta?" }).click(); await ayse.locator(".msg", { hasText: "saat kaçta?" }).waitFor();
+    await ayse.goto(`${URL}/#/`); await ayse.api("PUT", "/me/focus", { minutes: 30, allow: [`u${ids.berk}`] }); await ayse.locator(".me-row .focus-line").waitFor();
+    await mod(berk, "views/voice.js", `void m.startCall(${dm})`); await ayse.locator("button", { hasText: "Yanıtla" }).click(); // özel arama: mikrofon kontrolü sorulmaz
+    const link = `import(document.querySelector("script[type=module]").src.replace("main.js", "") + "voice/engine.js").then(m => Object.values(m.V.stats.peers)[0]?.state === "connected")`; await berk.waitForFunction(link);
+    await mod(berk, "store.js", 'm.setPref("clipAllow", false)'); await mod(ayse, "store.js", "m.setPref('screenFps', 144)"); await ayse.waitForTimeout(600);
+    await mod(ayse, "socket.js", `m.send("voice_state", { clip: ${ids.berk} })`); await ayse.locator(".toast", { hasText: "klip alınamıyor" }).waitFor(); // arayüz atlansa da sunucu reddeder (izin kuralının tamamı: tests/test_voice_extras.py)
+    for (const p of [ayse, berk]) await mod(p, "views/voice.js", "m.leaveVoice()");
+    await ayse.api("DELETE", "/me/focus"); await ayse.reload(); await ayse.waitForSelector(".me-row"); assert.equal(await mod(ayse, "store.js", "m.pref('screenFps')"), 144); await berk.reload(); await berk.waitForSelector(".me-row"); assert.equal(await mod(berk, "store.js", "m.pref('clipAllow')"), false);
   });
   await step("bütün sayfalar açılır", async () => {
     await berk.api("POST", "/posts", { content: "İlk gönderim! Bu akşam yayındayız.", media: [], visibility: "friends" });

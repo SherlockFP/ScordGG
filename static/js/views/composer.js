@@ -2,18 +2,22 @@
 import * as api from "../api.js";
 import { PERM, S, can, canSend, channel, channelName, display, dmPeer, emit, memberOf, on, pref, relation, user } from "../store.js";
 import { loadMembers, send } from "../socket.js";
-import { avatar, busy, button, duration, field, fileSize, fill, h, icon, iconButton, menu, modal, oops, pickFile, popover, segmented, select, timeOf, toast, toggle } from "../ui.js";
+import { avatar, busy, button, duration, field, fileSize, fill, h, icon, iconButton, menu, modal, oops, pickFile, popover, promptBox, segmented, select, timeOf, toast, toggle } from "../ui.js";
 import { go } from "../router.js";
 import { emojiByCode, emojiPanel, fold, loadEmoji, searchEmoji, useEmoji } from "../emoji.js";
 import { STICKERS, sticker } from "../art.js";
 import { startGameModal } from "./games.js";
-import { statusModal } from "./settings.js";
+import { editImage, statusModal } from "../lazy.js";
 import { summary } from "./message.js";
 import { parseWhen } from "../when.js";
 import { remindText, scheduleMenu, whenText } from "./saved.js";
 import { rolePanelModal } from "./role-panel.js";
 import { sendDirect } from "./direct.js";
 import { MUSIC_COMMANDS, musicCommand } from "./music.js";
+import { plain } from "../format.js";
+import { clashOf, readDraft, settle, writeDraft } from "../drafts.js";
+import { EXT, LANGS, codeLang, isLong, loneUrl, tableOf, toMarkdown } from "../paste.js";
+import { formatBar, hideFormat } from "./format-bar.js";
 import { langName, translate, translating, typingPop } from "./translate.js";
 
 const MAX = 4000, MAX_FILES = 10;
@@ -78,7 +82,7 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
   const el = h("div.text-input", null, input, list);
   let items = [], sel = 0, from = 0;
 
-  const grow = () => { input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; };
+  const grow = CSS.supports("field-sizing", "content") ? () => {} : () => { input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`; }; // bilen tarayıcıda kutuyu CSS büyütür, her tuşta iki kez ölçülmez
   const type = text => { input.focus(); if (!document.execCommand("insertText", false, text)) { input.setRangeText(text, input.selectionStart, input.selectionEnd, "end"); input.dispatchEvent(new Event("input", { bubbles: true })); } }; // execCommand geri al geçmişini korur
   const close = () => { if (!items.length) return; items = []; if (list.matches(":popover-open")) list.hidePopover(); input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
 
@@ -96,9 +100,10 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
       if (c.kind !== "dm" && can(c.server_id, PERM.MENTION_ALL)) found.push(...[["everyone", "Herkese bildirim gönderir"], ["here", "Çevrimiçi olanlara bildirim gönderir"]].filter(([n]) => q && n.startsWith(q)).map(([n, hint]) => ({ node: icon("megaphone", 18), title: `@${n}`, hint, text: `@${n} ` })));
       if (m[1].includes(" ") && !found.length) return close();
     } else if (s && (m = /(?:^|[\s(])#([\p{L}\p{N}_-]*)$/u.exec(before))) found = s.channels.filter(x => fold(x.name).includes(fold(m[1]))).slice(0, 8).map(x => ({ node: icon(x.kind === "voice" ? "volume-2" : "hash", 18), title: x.name, hint: x.category, raw: `<#${x.id}>`, label: `#${x.name}` }));
+    else if ((m = /(?:^|\s);([\p{L}\p{N}_-]*)$/u.exec(before))) found = pref("snippets").filter(x => fold(x.k).startsWith(fold(m[1]))).slice(0, 8).map(x => ({ node: icon("type", 18), title: `;${x.k}`, hint: x.t.split("\n")[0], text: x.t }));
     else if ((m = /(?:^|[\s(]):([\p{L}\p{N}_+-]{2,})$/u.exec(before))) found = searchEmoji(m[1]).slice(0, 8).map(e => ({ node: e.url ? h("img.emoji", { src: e.url, alt: "" }) : h("span.ac-emoji", null, e.value), title: `:${e.name}:`, hint: e.url ? "" : e.label, emoji: e }));
     if (!found.length) return close();
-    items = found; sel = 0; from = m.index + m[0].search(/[@#:/!]/);
+    items = found; sel = 0; from = m.index + m[0].search(/[@#:/!;]/);
     fill(list, items.map((x, i) => h("button.ac-item", { type: "button", role: "option", id: `ac-${i}`, tabIndex: -1, onpointerdown: e => { e.preventDefault(); accept(i); }, onpointermove: () => mark(i) }, x.node, h("b.ellipsis", null, x.title), x.hint && h("span.ellipsis", null, x.hint))));
     if (!list.matches(":popover-open")) list.showPopover();
     const r = (el.closest(".composer-box") || el).getBoundingClientRect(), high = list.offsetHeight;
@@ -120,7 +125,25 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
     if (v.slice(a - n, a) === mark && v.slice(b, b + n) === mark) { input.setSelectionRange(a - n, b + n); type(v.slice(a, b)); input.setSelectionRange(a - n, b - n); }
     else { type(mark + v.slice(a, b) + mark); input.setSelectionRange(a + n, b + n); }
   }
-  input.addEventListener("input", () => { grow(); suggest(); onchange?.(true); });
+  /** ";adres " yazılınca metne açılır. Ctrl+Z kısa haline döndürür. */
+  function expand() {
+    const end = input.selectionStart, m = /(?:^|\s);([\p{L}\p{N}_-]+) $/u.exec(input.value.slice(Math.max(0, end - 40), end)), hit = m && pref("snippets").find(x => fold(x.k) === fold(m[1]));
+    if (hit) { input.setSelectionRange(end - m[1].length - 2, end); type(`${hit.t} `); }
+  }
+  const quoteLines = () => { const v = input.value, a = v.lastIndexOf("\n", input.selectionStart - 1) + 1, b = input.selectionEnd, lines = v.slice(a, b).split("\n"), off = lines.every(l => l.startsWith("> ")), next = lines.map(l => off ? l.slice(2) : `> ${l}`).join("\n"); input.setSelectionRange(a, b); type(next); input.setSelectionRange(a, a + next.length); };
+  const codeWrap = () => { const a = input.selectionStart, b = input.selectionEnd, v = input.value.slice(a, b); if (!v.includes("\n")) return wrap("`"); type(`\`\`\`\n${v}\n\`\`\``); input.setSelectionRange(a + 4, b + 4); };
+  async function linkUp() {
+    const a = input.selectionStart, b = input.selectionEnd, v = input.value.slice(a, b); if (!v.trim() || /[[\]\n]/.test(v)) return toast("Önce tek satırlık bir yazı seç.");
+    const url = await promptBox({ title: "Bağlantı ekle", label: "Adres", placeholder: "https://", max: 2000, ok: "Ekle" }), ok = url && loneUrl(/^[a-z]+:/i.test(url) ? url : `https://${url}`);
+    input.focus(); input.setSelectionRange(a, b); if (url && !ok) return toast("Bu adres geçerli değil. https:// ile başlamalı.", { kind: "error" });
+    if (ok) type(`[${v}](${ok})`);
+  }
+  input.addEventListener("input", e => { if (e.data === " " && !e.isComposing) expand(); grow(); suggest(); onchange?.(true); });
+  input.addEventListener("paste", e => {
+    const url = loneUrl(e.clipboardData.getData("text/plain")), v = input.value.slice(input.selectionStart, input.selectionEnd);
+    if (url && v.trim() && !/[[\]\n]/.test(v) && !loneUrl(v) && pref("smartPaste")) { e.preventDefault(); e.stopImmediatePropagation(); type(`[${v}](${url})`); } // adres, seçili yazının bağlantısı olur
+  });
+  formatBar({ input, wrap, code: codeWrap, quote: quoteLines, link: linkUp });
   input.addEventListener("blur", close);
   input.addEventListener("click", () => items.length && suggest());
   input.addEventListener("keydown", e => {
@@ -131,8 +154,9 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
       else if (e.key === "Tab" || e.key === "Enter" && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); return accept(sel); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return close(); }
     }
-    const mod = e.ctrlKey || e.metaKey, wrapWith = mod && !e.altKey && { b: "**", i: "*", u: "__" }[e.key.toLowerCase()];
+    const mod = e.ctrlKey || e.metaKey, wrapWith = mod && !e.altKey && (e.shiftKey ? { x: "~~" } : { b: "**", i: "*", u: "__" })[e.key.toLowerCase()];
     if (wrapWith) { e.preventDefault(); return wrap(wrapWith); }
+    if (mod && !e.altKey && e.key.toLowerCase() === (e.shiftKey ? "k" : "e")) { e.preventDefault(); return e.shiftKey ? linkUp() : codeWrap(); }
     if (e.key === "Enter" && !e.shiftKey && (mod || always || pref("enterSends") && !matchMedia("(pointer: coarse) and (hover: none)").matches)) { e.preventDefault(); onsubmit?.(); }
     else if (e.key === "Escape" && onescape) { e.preventDefault(); e.stopPropagation(); onescape(); }
     else if (e.key === "ArrowUp" && !input.value && onup) { e.preventDefault(); onup(); }
@@ -143,9 +167,9 @@ export function textInput(channelId, { value = "", label: name = "Mesaj", placeh
     value: () => encode(input.value, tokens, ch()),
     set(text) { tokens.clear(); input.value = decode(text, tokens, ch()); close(); grow(); onchange?.(); },
     focus(end) { input.focus({ preventScroll: true }); if (end) input.setSelectionRange(input.value.length, input.value.length); },
-    insert(text) { type(emojiText(text)); }, type,
+    insert(text) { type(emojiText(text)); }, type, insertRaw(text) { type(decode(text, tokens, ch())); },
     mention(id) { const v = input.value.slice(0, input.selectionStart); type(`${v && !/\s$/.test(v) ? " " : ""}${personLabel(tokens, user(id), ch()?.server_id)} `); },
-    destroy() { close(); list.remove(); },
+    destroy() { close(); hideFormat(); list.remove(); },
   };
 }
 
@@ -156,11 +180,11 @@ on("ready", async () => { for (const m of [...outbox.values()]) if (m.lost) awai
 addEventListener("beforeunload", e => { if (outbox.size) e.preventDefault(); }); // gönderilmemiş mesaj sayfayla birlikte gitmesin
 
 /** p: {content, reply_to?: Message, thread_id?, files?: [yükleme], attachments?: [yüklenmiş dosya], voice?}. silent: listede bekleyen satır göstermez, hatayı fırlatır. */
-export async function sendMessage(channelId, { content = "", reply_to = null, thread_id = null, files = [], attachments = [], voice }, silent = false) {
+export async function sendMessage(channelId, { content = "", reply_to = null, thread_id = null, files = [], attachments = [], voice, draft = false }, silent = false) {
   const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const deliver = async () => {
     const sent = [...attachments, ...await Promise.all(files.map(f => f.ready()))].map(a => ({ url: a.url, w: a.w || undefined, h: a.h || undefined }));
-    return api.post(`/channels/${channelId}/messages`, { content, reply_to: reply_to?.id, thread_id, attachments: sent, nonce, voice });
+    return api.post(`/channels/${channelId}/messages`, { content, reply_to: reply_to?.id, thread_id, attachments: sent, nonce, voice, draft });
   };
   if (silent) return deliver();
   const m = { id: `p${nonce}`, nonce, channel_id: channelId, thread_id, author: user(S.me.id), content, kind: voice ? "voice" : "text", reply_to: reply_to && { ...reply_to, attachments: reply_to.attachments.length }, attachments: files.map(f => ({ url: f.preview, name: f.file.name, size: f.file.size, type: f.file.type || "application/octet-stream", w: f.w, h: f.h })), meta: voice || {}, reactions: [], thread: null, pinned: false, edited_at: null, created_at: Date.now(), pending: true };
@@ -168,7 +192,7 @@ export async function sendMessage(channelId, { content = "", reply_to = null, th
   files.forEach(f => { f.onprogress = () => emit("chat:progress", { nonce, p: files.reduce((n, x) => n + x.p, 0) / files.length }); });
   m.retry = async () => {
     m.failed = null; m.lost = false; m.pending = true; emit("chat:pending", m);
-    try { const message = await deliver(); outbox.delete(nonce); emit("chat:sent", { nonce, message }); setTimeout(() => files.forEach(f => f.dispose()), 30000); }
+    try { const message = await deliver(); outbox.delete(nonce); emit("chat:sent", { nonce, message }); setTimeout(() => files.forEach(f => f.dispose()), 30000); return message; }
     catch (e) { if (!outbox.has(nonce)) return; m.pending = false; m.failed = e.message; m.lost = !e.status; emit("chat:failed", m); if (S.route.channelId !== channelId) toast(`Mesajın gönderilemedi. ${e.message}`, { kind: "error" }); }
   };
   m.discard = () => { outbox.delete(nonce); files.forEach(f => f.dispose()); emit("chat:discard", m); };
@@ -261,16 +285,14 @@ async function record(onfinish, onclose) {
 }
 
 // ── Yazma alanı ──
-const readDrafts = () => JSON.parse(localStorage.getItem("scord_drafts") || "{}"); // her seferinde okunur: başka sekme de yazmış olabilir
-
 export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
-  const id = ch0.id, ch = () => channel(id) || ch0, key = threadId ? `${id}:${threadId}` : id;
-  let reply = null, files = [], recorder = null, slowUntil = 0, slowTimer, draftTimer, lastTyping = 0, shown = null; const typing = new Map();
+  const id = ch0.id, ch = () => channel(id) || ch0, key = threadId ? `${id}:${threadId}` : String(id);
+  let reply = null, files = [], undo = null, recorder = null, slowUntil = 0, slowTimer, draftTimer, lastTyping = 0, shown = null; const typing = new Map();
   const commands = COMMANDS.filter(c => (!threadId || !c.top) && (!c.when || c.when(ch0)));
-  const el = h("div.composer"), replyBar = h("div.reply-bar", { hidden: true }), sched = h("button.sched-bar", { type: "button", hidden: true, onclick: () => go("kaydedilenler/zamanlanmis") }), tray = h("div.tray", { hidden: true }), box = h("div.composer-box"), foot = h("div.composer-foot"), typingEl = h("span.typing", { role: "status" }), note = h("span.composer-note");
+  const el = h("div.composer"), replyBar = h("div.reply-bar", { hidden: true }), offer = h("div.reply-bar.offer", { hidden: true, role: "status" }), clashBar = h("div.reply-bar.clash", { hidden: true, role: "status" }), undoBtn = h("button.undo-send", { type: "button", hidden: true, "aria-label": "Gönderilen mesajı geri al", onclick: () => undoSend() }), sched = h("button.sched-bar", { type: "button", hidden: true, onclick: () => go("kaydedilenler/zamanlanmis") }), tray = h("div.tray", { hidden: true }), box = h("div.composer-box"), foot = h("div.composer-foot"), typingEl = h("span.typing", { role: "status" }), note = h("span.composer-note");
   const title = threadId ? "Konuya yanıt yaz" : ch0.server_id ? `${ch0.kind === "voice" ? "" : "#"}${ch0.name} kanalına yaz` : `${channelName(ch0)} ${ch0.kind === "dm" ? "kişisine" : "grubuna"} yaz`;
 
-  const text = textInput(id, { label: title, placeholder: title, commands, onsubmit: submit, onup, onescape: () => { if (reply) setReply(null); else text.input.blur(); }, onchange(typed) {
+  const text = textInput(id, { label: title, placeholder: title, commands, onsubmit: submit, onup, onescape: () => { if (!offer.hidden) hideOffer(); else if (reply) setReply(null); else text.input.blur(); }, onchange(typed) {
     const v = text.input.value;
     sync();
     if (typed && v && !v.startsWith("/") && Date.now() - lastTyping > 4000) { lastTyping = Date.now(); send("typing", { channel_id: id, thread_id: threadId }); }
@@ -278,9 +300,7 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   } });
   text.input.maxLength = MAX * 2; // görünen ad kimlikten uzun ya da kısa olabilir; asıl sınır gönderirken denetlenir
   function saveDraft() {
-    const v = text.value().trim(), drafts = readDrafts();
-    if (v) drafts[key] = v; else delete drafts[key];
-    localStorage.setItem("scord_drafts", JSON.stringify(drafts)); ondraft?.();
+    clearTimeout(draftTimer); base = text.value().trim(); writeDraft(key, base); ondraft?.();
   }
 
   const plus = iconButton("plus", "Ekle", e => menu(e.currentTarget, [
@@ -304,7 +324,7 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   const mayAttach = () => !!can(ch().server_id, PERM.ATTACH);
 
   function sync() {
-    const some = !!text.input.value.trim() || files.length > 0, left = MAX - text.input.value.length;
+    const some = !!text.input.value.trim() || files.length > 0, shownLength = text.input.value.length, left = MAX - (shownLength > MAX - 900 ? text.value().length : shownLength); // yaklaşınca sunucuya gidecek hali sayılır: "@Ada" orada daha uzundur
     plus.hidden = !!threadId && !mayAttach(); sendBtn.hidden = !some; mic.hidden = some || !mayAttach();
     sendBtn.disabled = slowUntil > Date.now() || busyLang; langBtn.setAttribute("aria-pressed", String(translating(id))); el.classList.toggle("translating", translating(id));
     note.className = `composer-note${left < 0 ? " over" : ""}`;
@@ -330,6 +350,56 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
     sync(); text.grow(); if (had) text.focus();
   }
 
+  // ── Öteki cihazın taslağı ──
+  let base = ""; // kutuya en son kendimizin koyduğu taslak: kutudaki bundan farklıysa kullanıcı değiştirmiştir
+  function paintClash() {
+    const other = clashOf(key); clashBar.hidden = !other; if (!other) return;
+    fill(clashBar, icon("smartphone", 16), h("span.ellipsis", null, h("b", null, "Başka cihazında: "), plain(other)), button("Onu getir", () => { const mine = text.value().trim(); settle(key); text.input.select(); text.insertRaw(other); paintClash(); if (mine) toast("Buradaki metnin değişti. Geri almak için Ctrl+Z.", { ms: 4000 }); }, { kind: "small" }),
+      iconButton("x", "Buradakini tut", () => { settle(key); paintClash(); text.focus(); }, { class: "small" }));
+  }
+  // ── Yapıştırılanı düzenleme önerisi ── Yapıştırma beklemez; öneri kabul edilirse metin yerinde değişir ve Ctrl+Z geri alır.
+  let offerTimer;
+  const hideOffer = () => { clearTimeout(offerTimer); offer.hidden = true; };
+  function showOffer(ic, label, ...actions) {
+    fill(offer, icon(ic, 16), h("span.ellipsis", null, label), actions, iconButton("x", "Olduğu gibi kalsın", () => { hideOffer(); text.focus(); }, { class: "small" }));
+    offer.hidden = false; clearTimeout(offerTimer); offerTimer = setTimeout(hideOffer, 20_000);
+  }
+  /** Yapıştırılan parçayı kutuda bulup değiştirir. */
+  function swap(raw, next) {
+    const v = text.input.value, at = v.lastIndexOf(raw); hideOffer(); if (at < 0) return;
+    text.input.focus(); text.input.setSelectionRange(at, at + raw.length); if (next) text.type(next); else document.execCommand("delete");
+  }
+  const asFile = (raw, full, lang) => { if (raw) swap(raw, ""); else hideOffer(); addFiles([new File([full], `metin.${EXT[lang] || "txt"}`, { type: "text/plain" })]); };
+  function inspect(full) {
+    const src = full.replace(/\r\n?/g, "\n"), raw = src; if (dead || !pref("smartPaste") || !src.trim()) return;
+    const rows = tableOf(src), lang = rows ? null : codeLang(src), long = isLong(src) && mayAttach(), toFile = () => button("Dosya yap", () => asFile(raw, full, lang), { kind: "small", icon: "file-text" });
+    if (rows) return showOffer("table", `${rows.length} satırlık tablo yapıştırdın.`, button("Tablo yap", () => swap(raw, `${toMarkdown(rows)}\n`), { kind: "small soft" }));
+    if (lang !== null) {
+      let pick = lang; const s = select(LANGS, lang, v => { pick = v; }); s.ariaLabel = "Kodun dili";
+      return showOffer("code", "Kod gibi duruyor.", s, button("Kod bloğu yap", () => swap(raw, `\`\`\`${pick}\n${src.replace(/^\n+|\s+$/g, "")}\n\`\`\`\n`), { kind: "small soft" }), long && toFile());
+    }
+    if (long) showOffer("file-text", `Uzun bir metin: ${src.length.toLocaleString("tr")} karakter.`, toFile());
+  }
+  // ── Geri al ── Mesaj hemen gider; süre içinde tek tıkla silinip yanıtı ve dosyalarıyla kutuya döner.
+  function offerUndo(job, back) {
+    clearUndo(); const wait = +pref("undoSend"); if (!wait) return;
+    const mine = undo = { job, back, left: wait, timer: 0 }, paint = () => { undoBtn.hidden = undo !== mine; fill(undoBtn, icon("undo-2", 14), `Geri al (${mine.left})`); };
+    paint();
+    job.then(m => { if (undo !== mine) return; if (!m) return clearUndo(); mine.timer = setInterval(() => { if (--mine.left <= 0) clearUndo(); else paint(); }, 1000); });
+  }
+  function clearUndo() { clearInterval(undo?.timer); undo = null; undoBtn.hidden = true; }
+  async function undoSend() {
+    const u = undo; if (!u) return; clearUndo();
+    const m = await u.job; if (!m || dead) return; // gönderilemediyse satırında kendi "Vazgeç" düğmesi vardır
+    const c = ch(), readers = threadId ? [] : (c.members || []).filter(p => p.id !== S.me.id && (c.seen?.[p.id] || 0) >= m.id).map(p => user(p.id).name);
+    try { await api.del(`/messages/${m.id}`); } catch (e) { return oops(e); }
+    if (dead) return;
+    if (u.back.content) { text.focus(); text.input.setSelectionRange(0, 0); text.insertRaw(u.back.content + (text.input.value.trim() ? "\n" : "")); }
+    if (u.back.reply && !reply) setReply(u.back.reply);
+    if (u.back.files.length) addFiles(u.back.files.map(f => f.file)); // sunucudaki kopyası mesajla silindi, yeniden yüklenir
+    text.focus(); toast(readers.length ? `Mesaj geri alındı ama ${readers.join(", ")} çoktan görmüştü.` : "Mesaj geri alındı.", { kind: readers.length ? "info" : "ok", ms: readers.length ? 5000 : 2000 });
+  }
+
   // ── Dosyalar ──
   function addFiles(list) {
     if (!list?.length) return;
@@ -341,16 +411,25 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
       if (files.length >= MAX_FILES) { toast(`Bir mesaja en fazla ${MAX_FILES} dosya ekleyebilirsin.`, { kind: "error" }); break; }
       if (f.size > S.config.max_upload) { toast(`${f.name} çok büyük. Sınır ${fileSize(S.config.max_upload)}.`, { kind: "error" }); continue; }
       if (!f.size) { toast(`${f.name} boş ya da bir klasör.`, { kind: "error" }); continue; }
-      const item = uploadItem(f, () => paintFile(item)); files.push(item); tray.append(item.el = fileEl(item)); paintFile(item);
+      const item = trayItem(f); files.push(item); tray.append(item.el);
     }
     tray.hidden = !files.length; sync(); text.focus();
     if (big.length) sendDirect(id, big, true);
+  }
+  function trayItem(f) { const item = uploadItem(f, () => paintFile(item)); item.el = fileEl(item); paintFile(item); return item; }
+  /** Vazgeçilen dosya sunucuda da kalmasın: düzenlemeden önceki hali gizli bir şey gösteriyor olabilir. */
+  const discard = item => { item.dispose(); item.task?.then(a => api.del(`/uploads/${a.url.split("/").at(-1)}`)).catch(() => {}); };
+  async function edit(item) {
+    const out = await editImage(item.file); text.focus();
+    if (!out || dead || !files.includes(item)) return;
+    const next = trayItem(out); files[files.indexOf(item)] = next; item.el.replaceWith(next.el); discard(item); sync();
   }
   function fileEl(item) {
     const kind = item.file.type.split("/")[0];
     return h("figure.tray-item", null, h("div.tray-view", null, kind === "image" ? h("img", { src: item.preview, alt: "" }) : kind === "video" ? h("video", { src: item.preview, muted: true, preload: "metadata" }) : icon(kind === "audio" ? "audio-lines" : "file-text", 26)),
       h("figcaption", null, h("b.ellipsis", null, item.file.name), h("small")), h("i.tray-bar"),
-      iconButton("x", `${item.file.name} dosyasını çıkar`, () => { files = files.filter(f => f !== item); item.dispose(); item.el.remove(); tray.hidden = !files.length; sync(); text.focus(); }, { class: "small" }));
+      /^image\/(png|jpeg|webp|avif)$/.test(item.file.type) && iconButton("pencil", `${item.file.name}: kırp, çiz ya da gizle`, () => edit(item).catch(oops), { class: "small edit" }),
+      iconButton("x", `${item.file.name} dosyasını çıkar`, () => { files = files.filter(f => f !== item); discard(item); item.el.remove(); tray.hidden = !files.length; sync(); text.focus(); }, { class: "small" }));
   }
   function paintFile(item) {
     if (!item.el) return;
@@ -361,9 +440,10 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   }
 
   // ── Gönder ──
-  function deliver(p) {
+  function deliver(p, back = {}) {
     if (slowUntil > Date.now()) { box.animate?.([{ translate: "0" }, { translate: "-5px" }, { translate: "5px" }, { translate: "0" }], { duration: 220 }); return false; }
-    sendMessage(id, { ...p, reply_to: reply, thread_id: threadId }); setReply(null); lastTyping = 0;
+    offerUndo(sendMessage(id, { ...p, reply_to: reply, thread_id: threadId }), { content: back.content || "", files: p.files || [], reply });
+    hideOffer(); setReply(null); lastTyping = 0;
     return true;
   }
   async function run(cmd, args) { try { await cmd.run(ch(), args); } catch (e) { oops(e); return false; } }
@@ -397,7 +477,7 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
     text.type(`${v && !v.endsWith("\n") ? "\n" : ""}${part.replace(/@(everyone|here)\b/g, "@\u200b$1").split("\n").map(l => `> ${l}`).join("\n")}\n`);
   }
   async function submit() {
-    let content = text.value().trim();
+    let content = text.value().trim(); const written = content;
     const song = musicCommand(content);
     if (song) { const old = content; text.set(""); saveDraft(); if (await run(song, song.args) === false) text.set(old); return; }
     const c = /^\/(\p{L}+)(?:\s+([^]*))?$/u.exec(content), cmd = c && commands.find(x => x.name === fold(c[1]));
@@ -414,7 +494,7 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
     }
     if (!content && !files.length) return;
     if (content.length > MAX) return toast(`Mesaj en fazla ${MAX} karakter olabilir, şu an ${content.length}.`, { kind: "error" });
-    if (!deliver({ content, files })) return;
+    if (!deliver({ content, files, draft: true }, { content: written })) return;
     files = []; fill(tray); tray.hidden = true; text.set(""); saveDraft(); text.focus();
   }
   function setReply(m) {
@@ -444,15 +524,28 @@ export function composer(ch0, { threadId = null, onup, ondraft } = {}) {
   ];
   // Pano: dosya varsa ek olur, düz metin tarayıcıya kalır
   offs.push(on("ready scheduled", paintSched)); paintSched();
-  text.input.addEventListener("paste", e => { const list = [...e.clipboardData.files]; if (list.length) { e.preventDefault(); addFiles(list); } });
+  offs.push(on("draft:clash", k => k === key && paintClash()), on("draft:remote", d => {
+    if (d.key !== key || text.value().trim() === d.text) return;
+    if (text.value().trim() === base && !recorder) { const had = document.activeElement === text.input; text.set(d.text); base = d.text; clearTimeout(draftTimer); if (had) text.focus(true); }
+  }));
+  text.input.addEventListener("paste", e => {
+    const list = [...e.clipboardData.files], full = e.clipboardData.getData("text/plain"), cells = tableOf(full); // Excel hücreleri panoya resim olarak da koyar
+    if (list.length && !cells) { e.preventDefault(); return addFiles(list); }
+    const room = text.input.maxLength - text.input.value.length + (text.input.selectionEnd - text.input.selectionStart);
+    if (full.length > room && mayAttach()) { e.preventDefault(); return showOffer("file-text", `Metin buraya sığmıyor: ${full.length.toLocaleString("tr")} karakter.`, button("Dosya yap", () => asFile("", full, codeLang(full)), { kind: "small soft", icon: "file-text" }), button("Sığanı yapıştır", () => { hideOffer(); text.type(full.slice(0, room)); }, { kind: "small" })); }
+    if (full) setTimeout(inspect, 0, full);
+  });
+  text.input.addEventListener("input", () => { if (!offer.hidden && !text.input.value) hideOffer(); });
+  text.input.addEventListener("keydown", e => { if (undo && !text.input.value && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoSend(); } });
 
-  fill(foot, typingEl, note); fill(el, sched, replyBar, tray, box, foot);
-  if (readDrafts()[key]) text.set(readDrafts()[key]);
+  fill(foot, typingEl, h("span.grow"), undoBtn, note); fill(el, sched, clashBar, offer, replyBar, tray, box, foot);
+  if (readDraft(key)) text.set(base = readDraft(key));
+  paintClash();
   layout();
   if (ch0.server_id) loadMembers(ch0.server_id).catch(() => {}); // @tamamlama ve adlar için
   loadEmoji().catch(() => {}); // ":ad:" yazımı için
   return {
     el, focus: () => text.focus(), insert: v => text.insert(v), mention: uid => text.mention(uid), setReply, quote, addFiles, wantsText: () => !why() && !recorder,
-    destroy() { dead = true; saveDraft(); offs.forEach(f => f()); clearInterval(slowTimer); clearTimeout(draftTimer); typing.forEach(clearTimeout); recorder?.cancel(); files.forEach(f => f.dispose()); text.destroy(); },
+    destroy() { dead = true; saveDraft(); offs.forEach(f => f()); clearInterval(slowTimer); clearTimeout(draftTimer); clearTimeout(offerTimer); clearUndo(); typing.forEach(clearTimeout); recorder?.cancel(); files.forEach(f => f.dispose()); text.destroy(); },
   };
 }

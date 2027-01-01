@@ -1,7 +1,7 @@
 """Satırları istemciye giden JSON'a çevirir. Biçimlerin tamamı docs/API.md içinde."""
 import json
 
-from . import db, hub, progress, voice
+from . import db, focus, hub, progress, voice
 from .core import INVITE, MANAGE_MESSAGES, can_view, id_at, id_time, now, perms, site_admins
 
 
@@ -14,12 +14,13 @@ def user(uid_or_row) -> dict:
     status = hub.presence(u["id"], u["status"])
     return {"id": u["id"], "username": u["username"], "name": u["name"], "avatar": u["avatar"], "accent": u["accent"],
             "status": status, "custom": {"emoji": u["custom_emoji"], "text": u["custom_text"]},
+            "quiet_until": (focus.of(u["id"]) or {}).get("until") if status == "dnd" else None,
             "activity": voice.activity(u["id"]) if status != "offline" else None}
 
 
 def me(u) -> dict:
     return user(u) | {"site_admin": u["username"] in site_admins(), "status": u["status"], "banner": u["banner"], "bio": u["bio"], "pronouns": u["pronouns"],
-                      "birthday": u["birthday"], "dm_policy": u["dm_policy"], "settings": json.loads(u["settings"])}
+                      "birthday": u["birthday"], "dm_policy": u["dm_policy"], "settings": json.loads(u["settings"]), "focus": focus.of(u["id"])}
 
 
 def role(r) -> dict:
@@ -62,18 +63,23 @@ def emoji(e) -> dict:
     return {"id": e["id"], "name": e["name"], "url": e["url"]}
 
 
+def server_theme(sid: int) -> dict | None:
+    t = db.one("SELECT theme, name, colors FROM server_themes WHERE server_id=?", sid)
+    return {"id": t["theme"], "name": t["name"], "colors": t["colors"]} if t else None
+
+
 def server(s, uid: int) -> dict:
     """Bir üyenin gördüğü haliyle sunucu; göremediği kanallar listede yoktur."""
-    from . import moderation  # moderation → messages → views döngüsü
+    from . import moderation, sounds  # moderation → messages → views döngüsü
     sid, p = s["id"], perms(s["id"], uid)
     return {"id": sid, "name": s["name"], "icon": s["icon"], "banner": s["banner"], "description": s["description"],
             "owner_id": s["owner_id"], "invite": s["invite"] if p & INVITE else "", "public": bool(s["public"]), "welcome": s["welcome"],
-            "welcome_channel": s["welcome_channel"], "perms": p,
+            "welcome_channel": s["welcome_channel"], "theme": server_theme(sid), "perms": p,
             "reports": moderation.waiting(sid, uid) if p & MANAGE_MESSAGES else 0,
             "member_count": db.val("SELECT count(*) FROM members WHERE server_id=?", sid),
             "my_roles": [r[0] for r in db.rows("SELECT role_id FROM member_roles WHERE server_id=? AND user_id=?", sid, uid)],
             "roles": [role(r) for r in db.rows("SELECT * FROM roles WHERE server_id=? ORDER BY position DESC, id", sid)],
-            "emojis": [emoji(e) for e in db.rows("SELECT * FROM emojis WHERE server_id=? ORDER BY name", sid)],
+            "emojis": [emoji(e) for e in db.rows("SELECT * FROM emojis WHERE server_id=? ORDER BY name", sid)], "voice_rules": sounds.rules(sid),
             "channels": [channel(c, uid) for c in db.rows("SELECT * FROM channels WHERE server_id=? ORDER BY position, id", sid)
                          if can_view(c, uid)]}
 
@@ -154,7 +160,7 @@ def dms(uid: int) -> list[dict]:
 
 
 def bootstrap(u) -> dict:
-    from . import music, saved, scheduled  # messages → views döngüsü
+    from . import drafts, music, saved, scheduled  # messages → views döngüsü
     uid = u["id"]
     servers = [server(s, uid) for s in db.rows(
         "SELECT s.* FROM servers s JOIN members m ON m.server_id=s.id WHERE m.user_id=? ORDER BY m.position, m.joined_at", uid)]
@@ -163,4 +169,4 @@ def bootstrap(u) -> dict:
     return {"me": me(u), "servers": servers, "dms": dm_list, "relations": relations(uid), "streaks": progress.streaks(uid),
             "unseen": db.val("SELECT count(*) FROM notifications WHERE user_id=? AND seen=0 AND kind<>'friend_request'", uid),  # istekler relations ile sayılır
             "voice": {cid: voice.states(cid) for cid in seen if voice.rooms.get(cid)}, "music": music.briefs(seen),
-            "calls": voice.ringing(uid), "saved": saved.ids(uid), "reminders": saved.reminders(uid), "scheduled": scheduled.listing(uid)}
+            "calls": voice.ringing(uid), "saved": saved.ids(uid), "reminders": saved.reminders(uid), "scheduled": scheduled.listing(uid), "drafts": drafts.listing(uid)}

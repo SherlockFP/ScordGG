@@ -2,7 +2,7 @@
 import * as api from "../api.js";
 import { PERM, S, can, display, on, user } from "../store.js";
 import { loadMembers } from "../socket.js";
-import { add, avatar, busy, button, confirmBox, copy, empty, field, fill, fullTime, h, icon, iconButton, menu, modal, oops, spinner, timeOf, toast } from "../ui.js";
+import { add, avatar, busy, button, confirmBox, copyLink, empty, field, fill, fullTime, h, icon, iconButton, menu, modal, oops, spinner, timeOf, toast } from "../ui.js";
 import { scene } from "../art.js";
 import { registerView } from "../router.js";
 import { topbar } from "../shell.js";
@@ -52,7 +52,7 @@ registerView("events", (el, { serverId }) => {
         h("div.event-text", null,
           h("div.event-top", null, h("h3", null, e.title), iconButton("ellipsis", "Etkinlik işlemleri", ev => menu(ev.currentTarget, [
             { label: "Takvime ekle", icon: "calendar-plus", run: () => download(e, s.name) },
-            { label: "Bağlantıyı kopyala", icon: "link", run: () => copy(`${location.origin}/#/s/${serverId}/etkinlikler`) },
+            { label: "Bağlantıyı kopyala", icon: "link", run: () => copyLink(`s/${serverId}/etkinlikler`, "Etkinlik bağlantısı") },
             manage() && "-", manage() && { label: "Düzenle", icon: "pencil", run: () => eventModal(serverId, events.get(e.id)) },
             manage() && { label: "Etkinliği sil", icon: "trash-2", danger: true, run: async () => { if (await confirmBox({ title: "Etkinlik silinsin mi?", body: `${e.title} herkes için silinir.`, label: "Sil", danger: true })) api.del(`/events/${e.id}`).catch(oops); } }]))),
           h("div.event-meta", null, h("span", { title: fullTime(e.starts_at) }, icon("clock", 15), `${d.toLocaleDateString("tr-TR", { weekday: "long" })}, ${timeOf(e.starts_at)}`), e.location && h("span", null, icon("map-pin", 15), e.location), count),

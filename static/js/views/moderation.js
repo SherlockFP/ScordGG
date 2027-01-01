@@ -2,13 +2,12 @@
 import * as api from "../api.js";
 import { PERM, S, can, user } from "../store.js";
 import { ago, avatar, busy, button, confirmBox, empty, field, fill, fullTime, h, icon, iconButton, modal, oops, segmented, select, spinner, toast } from "../ui.js";
-import { format } from "../format.js";
+import { REASONS, format, reasonText } from "../format.js";
 import { goMessage } from "./chat.js";
 import { messageEl, summary } from "./message.js";
 import { loadError } from "./server-modals.js";
 
-const REASONS = [["spam", "Spam ya da istenmeyen içerik"], ["harassment", "Taciz ya da nefret söylemi"], ["safety", "Güvenlik riski"], ["other", "Diğer"]];
-export const reasonText = id => REASONS.find(r => r[0] === id)?.[1] || "Rapor";
+export { reasonText };
 
 /** Başkasının sunucu mesajını yetkililere bildirir. */
 export function reportModal(m) {

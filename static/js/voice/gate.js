@@ -1,4 +1,5 @@
 // Ses düzeyi, ses filtresi, mikrofon kazancı ve gürültü kapısı. Worker ile AudioWorklet aynı hesabı kullanır.
+import { effect } from "./effects.js";
 
 /** WebAudio'nun BiquadFilterNode katsayıları: bas = lowshelf 200 Hz +15 dB, radyo = bandpass 1000 Hz Q 2. → [b0, b1, b2, a1, a2] | null */
 export function biquad(kind, rate) {
@@ -28,18 +29,20 @@ export class Gate {
     else if ((this.hold -= n) <= 0) this.speak(false);
 
     const target = !this.threshold || this.voice ? 1 : 0, step = target > this.gain ? 1 / (.002 * rate) : 1 / (.09 * rate), from = this.gain;
-    if (this.filter !== this.made) { this.made = this.filter; this.coef = biquad(this.filter, rate); this.memory = []; }
-    const f = this.coef;
+    if (this.filter !== this.made) { this.made = this.filter; this.coef = biquad(this.filter, rate); this.memory = []; this.fx = []; }
+    const f = this.coef, coloured = !f && this.filter !== "yok";
     let g = from;
     for (let c = 0; c < output.length; c++) {
       const src = input[c] || input[0], out = output[c];
       g = from;
-      const m = this.memory[c] ||= [0, 0];
+      const m = this.memory[c] ||= [0, 0], fx = coloured ? this.fx[c] ??= effect(this.filter, rate) : null;
       for (let i = 0; i < n; i++) {
         if (g !== target) g = target > g ? Math.min(target, g + step) : Math.max(target, g - step);
         let x = src[i];
         if (f) { const y = f[0] * x + m[0]; m[0] = f[1] * x - f[3] * y + m[1]; m[1] = f[2] * x - f[4] * y; x = y; }
-        out[i] = Math.max(-1, Math.min(1, x * this.volume * g));
+        x *= this.volume * g;
+        if (fx) x = fx(x); // kapıdan sonra: yankının kuyruğu kelime bitince de sürer
+        out[i] = Math.max(-1, Math.min(1, x));
       }
     }
     this.gain = g;

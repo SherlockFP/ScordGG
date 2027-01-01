@@ -5,11 +5,11 @@ import { loadMembers } from "../socket.js";
 import { add, avatar, busy, button, confirmBox, copy, empty, field, fill, h, icon, iconButton, modal, oops, pickFile, range, select, serverIcon, spinner, toast, toggle } from "../ui.js";
 import { go, goChannel } from "../router.js";
 import { openServer } from "../shell.js";
+import { inviteCode } from "../format.js";
 import { scene } from "../art.js";
 import { timeLeft } from "./message.js";
 
 export const inviteLink = code => `${location.origin}/i/${code}`;
-export const inviteCode = value => value.trim().replace(/[/?#]+$/, "").split(/[/#]/).pop();
 /** Sunucuyu açar; WebSocket haberi henüz gelmediyse gelince açar. */
 export function enterServer(id, then) {
   const enter = () => { openServer(id); then?.(); };

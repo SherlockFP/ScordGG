@@ -1,25 +1,29 @@
 // Ctrl+K paleti ve genel klavye kısayolları.
 import * as api from "./api.js";
-import { PERM, S, can, channel, channelName, dmPeer, isMuted, isUnread, on, pref, relation, serverOf, user } from "./store.js";
+import { PERM, S, can, channel, channelName, dmPeer, focusHour, isMuted, isUnread, on, pref, relation, serverOf, user } from "./store.js";
 import { add, avatar, fill, h, icon, modal, oops, serverIcon, statusName, toast } from "./ui.js";
 import { fold } from "./emoji.js";
 import { go, goChannel } from "./router.js";
 import { openServer, toggleMuted } from "./shell.js";
-import { SECTIONS, openSettings, setTheme, statusModal } from "./views/settings.js";
-import { createChannelModal, createServerFlow, inviteModal } from "./views/server-settings.js";
+import { SECTIONS } from "./views/settings-nav.js";
+import { createChannelModal, createServerFlow, focusHours, inviteModal, openCatchup, openSettings, setTheme, statusModal } from "./lazy.js";
 import { newDmModal, startDM } from "./views/friends.js";
 import { activeTheme, allThemes, focusMode, setFocusMode } from "./look.js";
 import { openProfile } from "./views/profile.js";
-import { goMessage } from "./views/chat.js";
+import { goMessage, jumpMark, jumpMention, jumpUnread } from "./views/chat.js";
 import { summary } from "./views/message.js";
 import { V, joinVoice, leaveVoice, toggleDeaf, toggleMute } from "./views/voice.js";
+import { canMini, micCheck, toggleMini } from "./voice/stage.js";
+import { takeClip } from "./voice/clip.js";
+import { replayLast } from "./voice/replay.js";
+import { pressed } from "./hotkeys.js";
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform), CTRL = mac ? "⌘" : "Ctrl", ALT = mac ? "⌥" : "Alt";
-/** Ayarlardaki kısayol listesi: [[başlık, [[tuşlar, açıklama]]]]. "PTT" yerine seçili bas konuş tuşu yazılır. */
+/** Ayarlardaki kısayol listesi: [[başlık, [[tuşlar, açıklama]]]]. "PTT" yerine seçili bas konuş tuşu, "HK:eylem" yerine seçili ses kısayolu yazılır. */
 export const SHORTCUTS = [
-  ["Gezinme", [[[CTRL, "K"], "Ara ve geç"], [[ALT, "↑"], "Önceki kanal"], [[ALT, "↓"], "Sonraki kanal"], [[ALT, "Shift", "↑"], "Önceki okunmamış"], [[ALT, "Shift", "↓"], "Sonraki okunmamış"], [["Esc"], "Pencereyi kapat"]]],
-  ["Sohbet", [[[CTRL, "F"], "Kanalda ara"], [["Shift", "Enter"], "Alt satıra geç"], [["↑"], "Kutu boşken son mesajını düzenle"], [[CTRL, "B"], "Kalın"], [[CTRL, "I"], "İtalik"], [[CTRL, "U"], "Altı çizili"], [["Esc"], "Kanalı okundu say"], [["R"], "Seçili mesajı yanıtla"], [["E"], "Seçili mesajını düzenle"], [["Delete"], "Seçili mesajı sil"]]],
-  ["Ses", [[[CTRL, "Shift", "M"], "Mikrofonu aç ya da kapat"], [[CTRL, "Shift", "D"], "Sağırlaştır ya da sesi aç"], [[ALT, "V"], "Sese katıl ya da ayrıl"], [["PTT"], "Bas konuş (açıksa)"], [["M"], "Mikrofon (tek tuş açıksa)"], [["V"], "Sese katıl ya da ayrıl (tek tuş açıksa)"]]],
+  ["Gezinme", [[[CTRL, "K"], "Ara ve geç"], [[ALT, "↑"], "Önceki kanal"], [[ALT, "↓"], "Sonraki kanal"], [[ALT, "Shift", "↑"], "Önceki okunmamış"], [[ALT, "Shift", "↓"], "Sonraki okunmamış"], [[ALT, "U"], "İlk okunmamış mesaj"], [[ALT, "B"], "En eski okunmamış bahsetme"], [[ALT, "K"], "Kaldığın yer"], [["Esc"], "Pencereyi kapat"]]],
+  ["Sohbet", [[[CTRL, "F"], "Kanalda ara"], [["Shift", "Enter"], "Alt satıra geç"], [["↑"], "Kutu boşken son mesajını düzenle"], [[CTRL, "B"], "Kalın"], [[CTRL, "I"], "İtalik"], [[CTRL, "U"], "Altı çizili"], [[CTRL, "Shift", "X"], "Üstü çizili"], [[CTRL, "E"], "Kod"], [[CTRL, "Shift", "K"], "Seçili yazıya bağlantı ekle"], [[CTRL, "Z"], "Kutu boşken az önce gönderdiğini geri al"], [["Esc"], "Kanalı okundu say"], [["R"], "Seçili mesajı yanıtla"], [["E"], "Seçili mesajını düzenle"], [["Delete"], "Seçili mesajı sil"]]],
+  ["Ses", [[["HK:mute"], "Mikrofonu aç ya da kapat"], [["HK:deaf"], "Sağırlaştır ya da sesi aç"], [["HK:replay"], "Ne dedi? Son sesleri tekrar dinle"], [["HK:clip"], "Klip al"], [[ALT, "V"], "Sese katıl ya da ayrıl"], [["PTT"], "Bas konuş (açıksa)"], [["M"], "Mikrofon (tek tuş açıksa)"], [["V"], "Sese katıl ya da ayrıl (tek tuş açıksa)"]]],
   ["Uygulama", [[[CTRL, "Shift", "F"], "Odak modu"], [[CTRL, ","], "Ayarlar"], [[CTRL, "/"], "Bu liste"]]],
 ];
 
@@ -69,7 +73,8 @@ function actions() {
   return [
     a("mic", V.muted ? "Mikrofonu aç" : "Mikrofonu kapat", V.muted ? "mic" : "mic-off", () => toggleMute(), "ses sustur"),
     a("deaf", V.deaf ? "Sesi aç" : "Sağırlaştır", V.deaf ? "headphones" : "headphone-off", () => toggleDeaf(), "kulaklık"),
-    V.channelId && a("leave", "Sesten ayrıl", "phone-off", () => leaveVoice(), "kapat arama"),
+    V.channelId && a("leave", "Sesten ayrıl", "phone-off", () => leaveVoice(), "kapat arama"), V.channelId && a("replay", "Ne dedi? Son sesleri tekrar dinle", "history", () => replayLast(), "tekrar geri sar duymadım"), V.channelId && a("clip", "Klip al", "scissors", () => takeClip(), "yayın kaydet son 30 saniye"),
+    V.channelId && canMini && a("mini", "Mini pencere", "picture-in-picture-2", () => toggleMini(), "üstte oyun küçük"), a("micheck", "Mikrofon kontrolü", "ear", () => micCheck(), "dene test ses gelmiyor"),
     a("server", "Yeni sunucu oluştur", "plus", () => createServerFlow(), "ekle kur"), a("dm", "Yeni sohbet başlat", "message-circle", () => newDmModal(), "grup mesaj"), a("status", "Özel durumunu ayarla", "smile", () => statusModal(), "emoji etkinlik oynuyor"),
     c && a("mutech", `${c.server_id ? "#" : ""}${channelName(c)}: ${isMuted(c.id) ? "sesini aç" : "sessize al"}`, isMuted(c.id) ? "bell" : "bell-off", () => toggleMuted(c.id), "bildirim kanal sustur"),
     s && a("mutesv", `${s.name}: ${isMuted(s.id) ? "sesini aç" : "sessize al"}`, isMuted(s.id) ? "bell" : "bell-off", () => toggleMuted(s.id), "bildirim sunucu sustur"),
@@ -78,6 +83,8 @@ function actions() {
     s && can(s.id, PERM.MANAGE_CHANNELS) && a("channel", `${s.name}: kanal oluştur`, "hash", () => createChannelModal(s.id)),
     ...[["", "Ana sayfa", "home"], ["arkadaslar", "Arkadaşlar", "users"], ["akis", "Akış", "newspaper"], ["kesfet", "Keşfet", "compass"], ["bildirimler", "Bildirimler", "bell"], ["kelime", "Günün kelimesi", "spell-check"], ["kaydedilenler", "Kaydedilenler", "bookmark"]].map(([p, l, ic]) => a(`go${p}`, l, ic, () => go(p), "git sayfa")),
     ...["online", "idle", "dnd", "invisible"].map(v => a(`st${v}`, `Durum: ${statusName(v)}`, "circle-dot", () => api.patch("/me", { status: v }).catch(oops))),
+    a("catchup", "Kaçırdıkların", "history", () => openCatchup(), "özet okunmamış neler oldu"), a("unread", "İlk okunmamış mesaja git", "arrow-up", firstUnread, "atla"), a("mention", "En eski bahsetmeye git", "at-sign", () => jumpMention(), "atla"), a("mark", "Kaldığın yere git", "book-marked", () => jumpMark(), "buraya kadar okudum işaret"),
+    focusHour() ? a("quiet", "Odağı bitir", "moon-star", () => api.del("/me/focus").catch(oops), "odak saati") : a("quiet", "Odak saati başlat", "moon-star", () => focusHours(), "rahatsız etme süre pomodoro"),
     a("focus", focusMode() ? "Odak modundan çık" : "Odak modu", focusMode() ? "minimize" : "focus", () => setFocusMode(!focusMode()), "üyeleri kenar çubuğunu gizle sade"),
     ...allThemes().filter(([id]) => id !== activeTheme()).map(([id, n]) => a(`th${id}`, `Tema: ${n}`, "palette", () => setTheme(id), "tema değiştir görünüm")),
     ...SECTIONS.filter(([id]) => id !== "site" || S.me.site_admin).map(([id, n, ic]) => a(`set${id}`, `Ayarlar: ${n}`, ic, () => openSettings(id))),
@@ -85,7 +92,7 @@ function actions() {
   ].filter(Boolean);
 }
 const RECENT = "scord_recent", recent = () => { try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch { return []; } };
-const remember = key => localStorage.setItem(RECENT, JSON.stringify([key, ...recent().filter(k => k !== key)].slice(0, 12)));
+const remember = key => localStorage.setItem(RECENT, JSON.stringify([key, ...recent().filter(k => k !== key)].slice(0, 40)));
 on("route", r => { if (r?.name === "channel" && channel(r.channelId)) remember(`k${r.channelId}`); });
 
 // ── Palet ──
@@ -133,7 +140,9 @@ export function openSwitcher(start = "") {
     else if (p) groups = [["", pool.sort((a, b) => !!b.unread - !!a.unread || (b.boost || 0) - (a.boost || 0)).slice(0, 80)]];
     else {
       const unread = all.filter(i => i.unread && i.key !== here).sort((a, b) => (b.mentions || 0) - (a.mentions || 0)).slice(0, 6), taken = new Set([here, ...unread.map(i => i.key)]);
-      groups = [["Okunmamış", unread], ["Son gittiklerin", recent().map(k => byKey.get(k)).filter(i => i && !taken.has(i.key)).slice(0, 6)], ["Hızlı eylemler", actions().slice(0, 6)]];
+      const been = recent().map(k => byKey.get(k)).filter(Boolean), past = been.filter(i => !taken.has(i.key)), home = i => i.key[0] === "s" ? i.key : i.type === "#" && `s${channel(+i.key.slice(1))?.server_id}`, now = `s${serverOf(channel(S.route.channelId))?.id || S.route.serverId}`;
+      const servers = [...new Set(been.map(home))].filter(k => k && k !== now).map(k => byKey.get(k)).filter(Boolean);
+      groups = [["Okunmamış", unread], ["Son gittiklerin", past.filter(i => i.type === "#").slice(0, 5)], ["Son konuştukların", past.filter(i => i.type === "@").slice(0, 5)], ["Son sunucuların", servers.slice(0, 4)], ["Hızlı eylemler", actions().slice(0, 6)]];
     }
     rows = groups.flatMap(g => g[1]);
     let i = 0;
@@ -170,6 +179,8 @@ function step(dir, unreadOnly) {
   }
   if (unreadOnly) toast("Hepsini okudun.", { kind: "ok", ms: 1800 });
 }
+const firstUnread = () => { if (!jumpUnread()) step(1, true); }; // açık sohbette yoksa okunmamışı olan sıradaki sohbet
+const JUMPS = { KeyU: firstUnread, KeyB: () => jumpMention().catch(oops), KeyK: jumpMark };
 /** Sesteyse ayrılır; değilse açık ses kanalına, yoksa sunucunun önce dolu, sonra ilk ses kanalına girer. */
 function switchVoice() {
   if (V.channelId) return leaveVoice();
@@ -181,11 +192,12 @@ document.addEventListener("keydown", e => {
   const bare = S.me && pref("voiceKeys") && S.route.name !== "word" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && !e.target.closest?.("input, textarea, select, [contenteditable], .msg") && !document.querySelector("dialog[open], .popover");
   if (bare && (e.code === "KeyM" || e.code === "KeyV") && e.code !== pref("pttKey")) { e.preventDefault(); return e.code === "KeyM" ? toggleMute() : switchVoice(); }
   if (!S.me || e.isComposing || e.repeat && !e.altKey) return;
+  if (pressed(e)) return;
   const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey, key = e.key.toLowerCase();
   const run = ctrl && !e.shiftKey && key === "k" ? () => openSwitcher()
-    : ctrl && e.shiftKey && key === "m" ? toggleMute : ctrl && e.shiftKey && key === "d" ? toggleDeaf
     : ctrl && e.shiftKey && key === "f" ? () => setFocusMode(!focusMode())
     : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyV" && !document.querySelector("dialog[open]") ? switchVoice
+    : e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !document.querySelector("dialog[open]") && JUMPS[e.code] ? JUMPS[e.code]
     : ctrl && key === "," ? () => openSettings() : ctrl && key === "/" ? () => openSettings("kisayol")
     : e.altKey && !e.ctrlKey && !e.metaKey && (key === "arrowup" || key === "arrowdown") && !document.querySelector("dialog[open]") ? () => step(key === "arrowup" ? -1 : 1, e.shiftKey) : null;
   if (!run) return;

@@ -3,13 +3,15 @@
 Arkadaş grupları için sohbet, ses ve paylaşım uygulaması. FastAPI + SQLite sunucu, derleme gerektirmeyen JavaScript arayüz.
 
 - **Sohbet:** özel mesaj ve gruplar (çevrimdışıyken de ulaşır, görüldü bilgisi), sunucular ve kanallar, konular, yanıtlar, tepkiler, anket, sesli mesaj, dosya, çıkartma, arama; kaydedilenler, hatırlatıcılar, zamanlanmış mesajlar, medya galerisi, sohbete özel bildirim düzeyi
+- **Kolaylıklar:** yokken kaçırdıklarının özeti, cevap bekleyen mesajlar, gönderdiğini 5 saniye içinde geri alma, cihazlar arasında eşitlenen taslaklar, süreli odak saati, kod ve Excel tablosu tanıyan yapıştırma, göndermeden önce fotoğrafta kırpma ve gizleme, metin kısayolları (`;adres`), favoriler, "buraya kadar okudum" işareti
 - **Ses ve görüntü:** susarken ya da ekrana bakılmazken veri harcamaz, doğrudan kişiden kişiye, kanal başına 256 kbps'e kadar, 360p'den 4K'ya ve 15'ten 300 FPS'e ekran paylaşımı (seçimler yayın kesilmeden değişir, gerçek değerler kutucukta yazar), kamera, birlikte YouTube izleme, ses efektleri, canlı ping ve paket kaybı
+- **Ses kolaylıkları:** ses dengeleme, kaçırılan lafı tekrar dinleme (Ne dedi?), yayından son 30 saniyelik klip, oyunun üstünde duran mini pencere (Chrome ve Edge), ses değiştirici, mikrofon kontrolü ve sorun ipuçları, kendi ses efektlerin, kişiye özel düzey ve bağlantı özeti, ayarlanabilir kısayollar
 - **Müzik botu:** `!çal şarkı`, `!geç`, `!dur`, `!sıra` (`!p`, `!skip`, `!stop` de olur) ya da çaların kendisi: YouTube ve bilgisayardaki ses dosyaları herkeste aynı anda, sürüklenen sıra, tekrar, karıştırma, oylama, DJ modu, çalma listeleri, geçmiş, dosyalarda ekolayzer
 - **Kişiden kişiye:** özel sohbette her boyutta dosyayı sunucuya yüklemeden doğrudan gönderme (kopunca kaldığı yerden sürer), ses kanalında ve aramada ortak çizim tahtası
 - **Sosyal:** arkadaş bağlantısı, akış, 24 saatlik hikâyeler, profiller, seviye sıralaması, etkinlikler, sohbet içi oyunlar
 - **Oyunlar:** birlikte Çiz Bakalım ve bilgi yarışması, her gün yeni bir Günün Kelimesi, ikili XOX, Dörtle ve taş-kağıt-makas
 - **Seri ve rozetler:** arkadaşlarla her gün yazışınca uzayan seriler, gerçek olaylardan kazanılan profil rozetleri
-- **Görünüm:** 25 hazır tema ve tema stüdyosu (kendi renklerin, kodla ya da sohbette paylaşma), sisteme ya da saate göre otomatik tema, arka plan görseli ve hareketli zeminler, balonlu ya da düz sohbet, yazı tipi, ölçek, yüksek kontrast, odak ve yayıncı modu
+- **Görünüm:** 37 hazır tema (12'si kendi yazı tipi, çizimleri ve sesi olan karakterli tema), üzerine gelince önizleme, favoriler, sunucuya özel tema, tema stüdyosu (kendi renklerin, kodla ya da sohbette paylaşma), sisteme ya da saate göre otomatik tema, arka plan görseli ve hareketli zeminler, balonlu ya da düz sohbet, yazı tipi, ölçek, yüksek kontrast, odak ve yayıncı modu, performans modu (yavaş bilgisayarda kendiliğinden açılır), kare sayacı
 - **Yönetim:** roller ve yetkiler, özel kanallar, üyelerin kendi seçtiği roller, otomatik koruma (kelime, bağlantı, davet, spam), mesaj raporları ve uyarılar, zaman aşımı, atma, yasaklama, süreli davetler, denetim kaydı, istatistik, sunucu yedeği indirme ve yedekten kurma
 
 ## Çalıştırma
@@ -81,11 +83,17 @@ node tests/voice_tune.mjs && node tests/board.mjs && node tests/theme.mjs
 ```
 
 ```bash
-node tests/when.mjs
+node tests/when.mjs && node tests/motion.mjs && node tests/paste.mjs && node tests/webm.mjs
 ```
 
 ```bash
-node tests/e2e.cjs
+node tests/e2e.cjs && node tests/comfort.cjs
 ```
 
-Simgeler [Lucide](https://lucide.dev) (ISC), yazı tipleri Onest ve Bricolage Grotesque (OFL).
+Hız ölçümü (ağır örnek veri, yavaşlatılmış işlemci):
+
+```bash
+node tests/perf.cjs
+```
+
+Simgeler [Lucide](https://lucide.dev) (ISC), yazı tipleri Onest, Bricolage Grotesque ve karakterli temalarınki (OFL, metinleri `static/fonts/OFL-*.txt`). Tema çizimleri (`static/art`) bu proje için çizildi.

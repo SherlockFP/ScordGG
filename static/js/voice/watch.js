@@ -2,6 +2,7 @@
 import { S, emit, on } from "../store.js";
 import { send } from "../socket.js";
 import { button, duration, fill, h, icon, iconButton, popover, toast } from "../ui.js";
+import { duckOptions, ducked } from "./duck.js";
 import { V } from "./engine.js";
 
 let room = null, offset = 0; // room: {channel_id, state}; offset: sunucu saati - bizim saatimiz
@@ -69,7 +70,7 @@ export function watchQueue(anchor) {
   };
   const off = on("voice:watch", draw);
   draw();
-  const p = popover(anchor, h("div.watch-pop", null, h("h3", null, "Birlikte izle"), addForm(), list), { side: "top", onclose: off });
+  const p = popover(anchor, h("div.watch-pop", null, h("h3", null, "Birlikte izle"), addForm(), list, duckOptions()), { side: "top", onclose: off });
   above(p.el, anchor); p.el.querySelector("input").focus();
 }
 
@@ -85,7 +86,7 @@ export function watchPlayer() {
   const paint = el => el.style.setProperty("--p", `${el.value / (el.max || 1) * 100}%`);
   seek.oninput = () => { dragging = true; paint(seek); time.textContent = duration(+seek.value); };
   seek.onchange = () => { dragging = false; act("seek", { pos: +seek.value }); };
-  const vol = h("input.range.watch-vol", { type: "range", min: 0, max: 100, value: volume, "aria-label": "Video sesi (yalnızca sende)", oninput: () => { volume = +vol.value; paint(vol); localStorage.setItem(VOLUME, volume); player?.setVolume?.(volume); if (volume) player?.unMute?.(); } });
+  const vol = h("input.range.watch-vol", { type: "range", min: 0, max: 100, value: volume, "aria-label": "Video sesi (yalnızca sende)", oninput: () => { volume = +vol.value; paint(vol); localStorage.setItem(VOLUME, volume); player?.setVolume?.(volume * ducked()); if (volume) player?.unMute?.(); } });
   paint(vol);
   const el = h("div.watch", null, holder, cover, h("div.watch-bar", null, play, iconButton("skip-forward", "Sonraki video", () => act("skip")), title, seek, time,
     icon("volume-2", 17), vol, iconButton("list", "Sıra", e => watchQueue(e.currentTarget)), iconButton("x", "Birlikte izlemeyi bitir", () => act("stop"))));
@@ -116,13 +117,13 @@ export function watchPlayer() {
       player = new YT.Player(slot, { host: "https://www.youtube-nocookie.com", width: "100%", height: "100%",
         playerVars: { autoplay: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0, iv_load_policy: 3, origin: location.origin },
         events: {
-          onReady: () => { ready = true; player.setVolume(volume); say(); tick(true); },
+          onReady: () => { ready = true; player.setVolume(volume * ducked()); say(); tick(true); },
           onStateChange: e => { if (e.data === YT.PlayerState.ENDED && state()?.queue[state().index]?.id === loadedId) act("skip"); },
           onError: () => say(h("p", null, "Bu video burada oynatılamıyor."), button("Sonrakine geç", () => act("skip"), { icon: "skip-forward" })),
         } });
     }).catch(e => { if (!dead) say(h("p", null, e.message), button("Tekrar dene", mount, { icon: "refresh-cw" })); });
   };
   mount();
-  const timer = setInterval(tick, 500), off = on("voice:watch", () => tick(true));
-  return { el, destroy() { dead = true; clearInterval(timer); off(); player?.destroy?.(); } };
+  const timer = setInterval(tick, 500), offs = [on("voice:watch", () => tick(true)), on("voice:duck", () => ready && player.setVolume(volume * ducked()))];
+  return { el, destroy() { dead = true; clearInterval(timer); offs.forEach(f => f()); player?.destroy?.(); } };
 }

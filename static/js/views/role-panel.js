@@ -5,7 +5,7 @@ import { busy, button, field, fill, h, icon, iconButton, menu, modal, oops, segm
 import { emojiNode } from "../format.js";
 import { pickEmoji } from "../emoji.js";
 import { assignable } from "./profile.js";
-import { openServerSettings } from "./server-settings.js";
+import { openServerSettings } from "../lazy.js";
 
 const ORDINARY = PERM.SEND | PERM.ATTACH | PERM.CONNECT | PERM.SPEAK | PERM.STREAM | PERM.INVITE; // sunucudaki DEFAULT_PERMS
 const safe = r => !(r.perms & ~ORDINARY);

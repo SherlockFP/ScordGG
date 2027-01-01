@@ -1,12 +1,14 @@
 // Ses arayüzü: katılma, aramalar, kenar çubuğundaki ses paneli. Motor voice/engine.js, sahne voice/stage.js içindedir.
-import { PERM, S, can, channel, channelName, emit, on, pref, serverOf, setPref, user } from "../store.js";
-import { send } from "../socket.js";
+import { PERM, S, can, channel, channelName, emit, on, pref, serverOf, setPref, user, hushed } from "../store.js";
+import { reconnect, send } from "../socket.js";
 import { avatar, button, busy, fill, h, icon, iconButton, oops, popover, toast } from "../ui.js";
 import { goChannel } from "../router.js";
 import { play, playSound } from "../sfx.js";
 import * as engine from "../voice/engine.js";
 import { mic } from "../voice/mic.js";
-import { MIC_TEXT, soundboard, voiceStage } from "../voice/stage.js";
+import { MIC_TEXT, canMini, lostText, micCheck, soundboard, toggleMini, voiceStage, watchers } from "../voice/stage.js";
+import "../voice/hints.js";
+import { onHotkey } from "../hotkeys.js";
 import { above } from "../voice/watch.js";
 import { openMusic } from "./music.js";
 import { cameraDialog, screenDialog } from "../voice/share.js";
@@ -14,11 +16,18 @@ import { cameraDialog, screenDialog } from "../voice/share.js";
 export const V = engine.V;
 export { voiceStage };
 
+let asking = false;
 export async function joinVoice(id) {
   const ch = channel(id);
   if (!ch || V.channelId === id) return;
   if (!S.online) return toast("Sunucuya bağlı değilsin. Bağlantı gelince tekrar dene.", { kind: "error" });
   if (!can(ch.server_id, PERM.CONNECT)) return toast("Bu ses kanalına bağlanma yetkin yok.", { kind: "error" });
+  if (ch.server_id && !pref("micChecked") && navigator.mediaDevices?.getUserMedia) { // ilk katılıştan önce bir kez; çalan arama bekletilmez
+    if (asking) return;
+    asking = true;
+    try { if (!await micCheck({ join: ch.name })) return; } catch (e) { console.warn(e); } finally { asking = false; }
+    setPref("micChecked", true); if (V.channelId === id || !S.online) return;
+  }
   stopRinging(); closeIncoming(id);
   try { await engine.join(id); } catch (e) { oops(e); }
 }
@@ -26,6 +35,7 @@ export function leaveVoice() {
   if (!V.channelId) return;
   engine.leave(); stopRinging(); play("end");
 }
+onHotkey("mute", () => toggleMute()); onHotkey("deaf", () => toggleDeaf());
 let mutedBefore = false;
 export function toggleMute() {
   const muted = !(V.muted || V.deaf);
@@ -101,7 +111,7 @@ on("call", ({ channel_id: id, from, age = 0 }) => {
   const ch = channel(id);
   if (!ch || V.channelId === id) return;
   closeIncoming();
-  const quiet = S.me.status === "dnd", group = ch.kind === "group";
+  const quiet = hushed(from.id), group = ch.kind === "group";
   const el = h("div.incoming", { popover: "manual", role: "alertdialog", "aria-label": `${from.name} arıyor` },
     h("div.incoming-face", null, avatar(user(from.id), 72)), h("h3.ellipsis", null, from.name), h("p.muted.ellipsis", null, group ? `${channelName(ch)} grubunu arıyor` : "Seni arıyor"),
     h("div.incoming-acts", null,
@@ -136,18 +146,55 @@ on("voice_kicked", d => {
   stopRinging();
   if (called) { rang = 0; play("end"); toast(`${ch ? channelName(ch) : "Karşı taraf"} aramayı reddetti.`); }
   else if (d.reason === "elsewhere") toast("Başka bir sekmede ya da cihazda sese katıldın, buradaki bağlantı kapandı.");
-  else if (d.reason === "moved") toast(`${ch?.name || "Başka bir"} kanalına taşındın.`);
-  else { play("end"); toast(ch && !ch.server_id ? "Arama sona erdi." : "Ses kanalından çıkarıldın."); }
+  else if (d.reason === "moved") toast(d.by ? `${d.by.name} seni ${ch?.name || "başka bir"} kanalına taşıdı.` : `${ch?.name || "Başka bir"} kanalına taşındın.`, { title: "Kanalın değişti" });
+  else { play("end"); toast(ch && !ch.server_id ? "Arama sona erdi." : d.by ? `${d.by.name} seni ${ch?.name || "ses"} kanalından çıkardı.` : "Ses kanalından çıkarıldın."); }
+});
+on("voice_muted", d => { // yönetici kararı: kendi düğmesiyle açılmaz, nedeni söylenmeli
+  play(d.muted ? "mute" : "unmute");
+  toast(d.muted ? `${d.by.name} mikrofonunu kapattı. O açana kadar kimse seni duymaz, sen herkesi duyarsın.` : `${d.by.name} mikrofonunu açtı, konuşabilirsin.`, { ms: 8000 });
 });
 on("voice:mic", state => { if (state !== shownMic && MIC_TEXT[state]) toast(MIC_TEXT[state], { kind: "error", ms: 8000 }); if (state !== "pending") shownMic = state; });
 on("voice_stop", d => toast(d.what === "screen" ? `Yayının ${d.by.name} tarafından durduruldu.` : `Kameran ${d.by.name} tarafından kapatıldı.`));
-on("sound", d => { if (d.channel_id === V.channelId && !V.deaf) playSound(d.sound); });
+on("sound", d => { if (d.channel_id === V.channelId && !V.deaf) playSound(d.sound, d.url).catch(oops); });
 // Kapalı mikrofona konuşan kişiye bir kez haber ver
 on("voice:mic-voice", voice => {
   clearTimeout(talk);
   if (voice && V.channelId && V.muted && !V.deaf && !warned) talk = setTimeout(() => {
     if (!mic.voice || !V.muted || !V.channelId) return;
     warned = true; toast("Mikrofonun kapalı, seni duymuyorlar.", { action: { label: "Aç", run: () => V.muted && toggleMute() } });
+  }, 1200);
+});
+
+// Bas konuş açıkken tuşa basmadan konuşana bir kez hatırlat
+let hintedPtt = false;
+on("voice:mic-voice", voice => {
+  if (!voice || hintedPtt || !V.channelId || V.muted || V.deaf || V.ptt || pref("voiceMode") !== "ptt") return;
+  setTimeout(() => { if (!mic.voice || V.ptt || hintedPtt || !V.channelId || V.muted) return; hintedPtt = true; toast("Bas konuş açık: konuşurken tuşunu ya da sahnedeki Bas konuş düğmesini basılı tut."); }, 1500);
+});
+
+// Odadakilerin haberi olsun: biri "Ne dedi?" açtı ya da yayınımdan klip tutuyor
+let told = new Set();
+on("voice:me", () => { if (!V.channelId) told = new Set(); });
+on("voice", d => {
+  if (d.channel_id !== V.channelId) return;
+  const now = new Set(d.states.filter(s => s.user.id !== S.me.id).flatMap(s => [s.replay && `r${s.user.id}`, s.clip === S.me.id && `k${s.user.id}`].filter(Boolean)));
+  for (const k of now) if (!told.has(k)) { const name = user(+k.slice(1)).name; toast(k[0] === "r" ? `${name} "Ne dedi?" kullanıyor: konuşulanların son 15 saniyesi onun belleğinde duruyor, kaydedilmiyor.` : `${name} yayınının son 30 saniyesinden klip alabilir. İstemiyorsan Yayın ayarları'ndan kapat.`, { ms: 7000 }); }
+  told = now;
+});
+
+// ── Sayfa yenilenince geri dönüş ──
+const LAST = "scord_last_voice";
+on("voice:me voice_joined", () => { if (V.channelId) localStorage.setItem(LAST, JSON.stringify({ id: V.channelId, me: S.me.id, muted: V.muted, deaf: V.deaf, at: Date.now() })); else if (V.status === "idle") localStorage.removeItem(LAST); });
+setInterval(() => { const s = V.channelId && localStorage.getItem(LAST); if (s) localStorage.setItem(LAST, JSON.stringify({ ...JSON.parse(s), at: Date.now() })); }, 30_000); // uzun görüşmede de zamanı taze kalsın
+let last = null; try { last = JSON.parse(localStorage.getItem(LAST)); } catch { /* bozuk kayıt */ }
+const offLast = on("ready", () => {
+  offLast(); const l = last; last = null;
+  if (!l || l.me !== S.me.id || Date.now() - l.at > 10 * 60_000) return;
+  setTimeout(() => {
+    const ch = channel(l.id);
+    if (!ch || V.channelId || [...S.voice.values()].flat().some(s => s.user.id === S.me.id)) return; // başka sekmede zaten seste
+    if (!ch.server_id && !S.voice.get(l.id)?.length) return; // biten özel aramayı yeniden çaldırma
+    toast(`Az önce ${channelName(ch)} ${ch.server_id ? "kanalındaydın" : "ile konuşuyordun"}.`, { ms: 20_000, action: { label: "Tekrar katıl", run: () => { engine.setAudio({ muted: l.muted, deaf: l.deaf }); goChannel(l.id); joinVoice(l.id); } } });
   }, 1200);
 });
 
@@ -207,8 +254,13 @@ export function voiceDock() {
   const line = h("b"), ping = h("small"), room = h("button.vd-room.ellipsis", { type: "button", onclick: () => goChannel(V.channelId) });
   const status = h("button.vd-status", { type: "button", "aria-label": "Bağlantı ayrıntıları", onclick: () => statsPop(status) }, icon("signal", 18), h("span.vd-text", null, line, ping));
   const cam = iconButton("video", "", busy(toggleCamera)), screen = iconButton("monitor-up", "", busy(toggleScreen));
+  const notes = h("div.vd-notes", { role: "status" }); let noted = "", beat;
+  const drawNotes = () => {
+    const lost = lostText(), list = [lost && ["wifi-off", lost, ""], ...watchers()].filter(Boolean), sig = list.map(n => n[0] + n[1]).join(); if (sig === noted) return; noted = sig;
+    fill(notes, list.map(([ic, text, tip]) => h("p", { title: tip }, icon(ic, 14), h("span", null, text))), lost && !S.online && button("Şimdi dene", reconnect, { kind: "small" }));
+  };
   const el = h("section.voice-dock", { hidden: true, "aria-label": "Ses bağlantısı" },
-    h("div.vd-top", null, h("div.vd-main", null, status, room), iconButton("phone-off", "Ayrıl", leaveVoice, { class: "vd-leave" })),
+    h("div.vd-top", null, h("div.vd-main", null, status, room), canMini && iconButton("picture-in-picture-2", "Mini pencere", toggleMini), iconButton("phone-off", "Ayrıl", leaveVoice, { class: "vd-leave" })), notes,
     h("div.vd-acts", null, cam, screen, iconButton("music", "Ses efektleri", e => soundboard(e.currentTarget)), iconButton("disc-3", "Müzik botu", () => openMusic())));
   const set = (b, on, ic, label) => { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", label); b.dataset.tip = label; b.replaceChildren(icon(ic)); };
   const stats = () => {
@@ -224,8 +276,9 @@ export function voiceDock() {
     cam.hidden = !allowed; screen.hidden = !allowed || !navigator.mediaDevices?.getDisplayMedia;
     set(cam, V.video, V.video ? "video" : "video-off", V.video ? "Kamerayı kapat" : "Kamerayı aç");
     set(screen, V.screen, V.screen ? "monitor-off" : "monitor-up", V.screen ? "Yayını durdur" : "Ekranını paylaş");
-    stats();
+    stats(); drawNotes(); clearInterval(beat); beat = V.status === "reconnecting" ? setInterval(drawNotes, 500) : 0;
   };
+  on("retry offline voice", () => V.channelId && drawNotes());
   on("voice:me voice:ringing channel_update server_update ready", draw);
   on("voice:stats voice", () => V.channelId && stats());
   draw();
